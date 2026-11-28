@@ -461,7 +461,8 @@ export class Renderer {
     } else if (e.type === 'explosion') {
       const pos = e.data.pos as Vec3 | undefined;
       const k = e.data.kind;
-      if (pos) this.addBoom(pos, k === 'charge' ? 2 : k === 'rocket' ? 3.6 : k === 'barrel' ? 5 : k === 'propane' ? 4.6 : 4);
+      // A frag's fireball is a quick small flash (gunFx adds its core, shockwave and fragments), not a slow 4 m ball.
+      if (pos) this.addBoom(pos, k === 'charge' ? 2 : k === 'rocket' ? 3.6 : k === 'barrel' ? 5 : k === 'propane' ? 4.6 : k === 'grenade' ? 2.4 : 4, k === 'grenade' ? 260 : 450);
       if (typeof e.data.hazard === 'number') this.world.hazardEvent(e);
     } else if (e.type === 'smoke' || e.type === 'flash') {
       const pos = e.data.pos as Vec3 | undefined;
@@ -480,17 +481,31 @@ export class Renderer {
     const { dust, sparks } = this.world.pieceFx.particles;
     const rr = (a: number, b: number) => a + Math.random() * (b - a);
     if (kind === 'smoke') {
+      // Deploy: a pop of grey from the vents, a ring rolling out along the ground, and a jet climbing off the can.
       for (let i = 0; i < 14; i++) {
         const a = Math.random() * Math.PI * 2, v = rr(1.5, 4);
         dust.spawn(pos.x, pos.y + 0.15, pos.z, Math.cos(a) * v, rr(0.6, 2.2), Math.sin(a) * v, rr(1.2, 2), rr(0.4, 0.7), rr(1.8, 2.8), 0.8, 0.8, 0.82, 0.7, -0.2, 1.4);
       }
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2 + rr(-0.15, 0.15), v = rr(3.5, 6);
+        dust.spawn(pos.x, pos.y + 0.08, pos.z, Math.cos(a) * v, rr(0.05, 0.4), Math.sin(a) * v, rr(1.4, 2.2), rr(0.25, 0.4), rr(1.4, 2.2), 0.86, 0.86, 0.88, 0.6, -0.05, 2.6);
+      }
+      for (let i = 0; i < 6; i++)
+        dust.spawn(pos.x, pos.y + 0.1, pos.z, rr(-0.3, 0.3), rr(3, 5), rr(-0.3, 0.3), rr(0.9, 1.4), 0.12, rr(0.7, 1.1), 0.92, 0.92, 0.94, 0.65, -0.3, 1.8);
       return;
     }
+    // Flash: a white-hot core that blooms, a hard starburst of streaks, then a few embers twinkling down.
     sparks.spawn(pos.x, pos.y + 0.15, pos.z, 0, 0, 0, 0.15, 1.6, 4.2, 1.6, 1.6, 1.6, 1, 0, 0);
     sparks.spawn(pos.x, pos.y + 0.15, pos.z, 0, 0, 0, 0.09, 0.6, 1.8, 2, 2, 2, 1, 0, 0);
-    for (let i = 0; i < 10; i++) {
-      const a = Math.random() * Math.PI * 2, v = rr(3, 8);
-      sparks.spawn(pos.x, pos.y + 0.15, pos.z, Math.cos(a) * v, rr(1, 5), Math.sin(a) * v, rr(0.15, 0.35), 0.06, 0.02, 1, 0.95, 0.85, 1, 9, 0.5);
+    sparks.spawn(pos.x, pos.y + 0.15, pos.z, 0, 0, 0, 0.32, 0.5, 0.9, 1.3, 1.25, 1.1, 0.6, 0, 0); // afterglow
+    for (let i = 0; i < 22; i++) {
+      const a = Math.random() * Math.PI * 2, u = rr(-0.3, 0.9), v = rr(10, 20);
+      const c = Math.sqrt(1 - u * u);
+      sparks.spawn(pos.x, pos.y + 0.15, pos.z, Math.cos(a) * c * v, u * v, Math.sin(a) * c * v, rr(0.12, 0.24), 0.08, 0.02, 1.6, 1.55, 1.4, 1, 2, 2.5);
+    }
+    for (let i = 0; i < 12; i++) {
+      const a = Math.random() * Math.PI * 2, v = rr(1.5, 4);
+      sparks.spawn(pos.x, pos.y + 0.25, pos.z, Math.cos(a) * v, rr(1.5, 4), Math.sin(a) * v, rr(0.5, 0.9), 0.05, 0.02, 1, 0.95, 0.8, 1, 5, 1.2);
     }
     dust.spawn(pos.x, pos.y + 0.2, pos.z, 0, 0.3, 0, 1.4, 0.5, 1.6, 0.75, 0.75, 0.75, 0.5, -0.1, 1);
   }
@@ -498,13 +513,13 @@ export class Renderer {
   /** Template for explosion fireballs (each boom clones it: same shader, its own opacity). */
   private boomMat = new THREE.MeshBasicNodeMaterial({ color: boosted(0xffa040), transparent: true, opacity: 0.85, depthWrite: false });
 
-  private addBoom(pos: Vec3, radius: number) {
+  private addBoom(pos: Vec3, radius: number, life = 450) {
     const mat = this.boomMat.clone();
     const m = new THREE.Mesh(this.boomGeo, mat);
     m.position.set(pos.x, pos.y, pos.z);
     m.scale.setScalar(0.2);
     this.scene.add(m);
-    this.fx.push({ mesh: m, mat, born: performance.now(), life: 450, grow: radius });
+    this.fx.push({ mesh: m, mat, born: performance.now(), life, grow: radius });
   }
 
   /**
