@@ -1,0 +1,20 @@
+{
+ "params": {
+  "cognition.live.easy": 1,
+  "cognition.live.medium": 1,
+  "cognition.live.hard": 1,
+  "cognition.live.pro": 1,
+  "cognition.bias.push.bridge": 0,
+  "cognition.bias.sealNow.bridge": 0,
+  "cognition.bias.hunt.bridge": 0,
+  "cognition.bias.flank.bridge": 0,
+  "cognition.regearShort.easy": 1,
+  "cognition.regearShort.medium": 1,
+  "cognition.regearShort.hard": 1,
+  "cognition.regearShort.pro": 1,
+  "cognition.bankAll.easy": 1,
+  "cognition.bankAll.medium": 1,
+  "cognition.bankAll.hard": 1,
+  "cognition.bankAll.pro": 1
+ }
+}

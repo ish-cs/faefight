@@ -40,6 +40,9 @@ export type IntentGoal =
 export type CognitionParams = {
   live: Record<Difficulty, number>;
   commitSec: Record<Difficulty, number>;
+  /** Switches (≥ 0.5 on, not tuned): REGEAR also on a partial kit (fewer walls than the target's open doors), BANK on any tier. */
+  regearShort: Record<Difficulty, number>;
+  bankAll: Record<Difficulty, number>;
   bias: Record<Macro, Partial<Record<IntentGoal, number>>>;
 };
 
@@ -105,7 +108,7 @@ export type CommandFacts = {
   /** A rifle user out-ranges me (beliefs): REGEAR wants a long gun. */
   outranged: boolean;
   /** Carried cash above which a bank trip comes first (discipline.bankTripAt), and whether this tier banks before a push at all (discipline.bankRisk). */
-  bankAt: number; banks: boolean;
+  bankAt: number; banks: boolean; regearShort: boolean;
   /** HP (+ shield) under which, hurt lately, it's time to break off and heal (heal.safeHp). */
   healAt: number;
   rivals: RivalBrief[];
@@ -144,7 +147,7 @@ export function decide(f: CommandFacts, commitSec: number): StrategicIntent {
   if (!f.offensive) return mk('hold', null, `building up ($${Math.round(f.cash)})`, 0.2);
   const tgt = f.target === null ? null : live.find((r) => r.id === f.target) ?? null;
   // (A partial kit still goes: the brain plugs what it can and shops for the rest, drive.kitlessAttack.)
-  if (f.kit === 0) return mk('regear', f.target, 'no seal kit: shop for one', 0.3, { range: f.outranged ? 'long' : 'mid' });
+  if (f.kit === 0 || (f.regearShort && tgt && f.kit < tgt.openDoors)) return mk('regear', f.target, 'no seal kit: shop for one', 0.3, { range: f.outranged ? 'long' : 'mid' });
   if (f.banks && f.cash >= f.bankAt) return mk('bankThenPush', f.target, `$${Math.round(f.cash)} carried: bank it, then push`, 0.3);
   const brawl = live.find((r) => r.alive && r.busy && r.reach && r.id !== f.target);
   if (brawl && (!tgt || !tgt.reach)) return mk('thirdParty', brawl.id, 'they are busy in another fight: join in', 0.6);
