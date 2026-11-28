@@ -5,6 +5,7 @@ import { Cosmetics } from '../sim/cosmetics';
 import { Docks } from '../sim/docks';
 import { HitboxHistory } from '../sim/lagComp';
 import { Bot } from '../sim/bots/bot';
+import { DEFAULT_BOT_PARAMS } from '../sim/bots/params';
 import { Aim } from '../sim/bots/aim';
 import { Nav, WalkGrid } from '../sim/bots/nav';
 import { Beliefs } from '../sim/bots/belief';
@@ -94,6 +95,8 @@ class Encoder {
     }
     if (typeof v !== 'object') throw new Error(`checkpoint: can't save a ${typeof v} at ${path}`);
     if (v === this.physics) return ['p'];
+    // The default bot params (a frozen constant every default bot shares): a tag, not ~10 KB of tables.
+    if (v === DEFAULT_BOT_PARAMS) return ['B'];
     // gameplay props: their own Rapier world, saved as a snapshot + plain data (PropSim.save)
     if (v instanceof PropSim) return ['P', this.id(v), this.value(v.save(), `${path}.save()`)];
     if (Array.isArray(v)) {
@@ -164,6 +167,7 @@ class Decoder {
       }
       case 'f': return staleViewFn;
       case 'p': return this.physics;
+      case 'B': return DEFAULT_BOT_PARAMS;
       case 'P': {
         const out = PropSim.load(this.physics, this.value(j[2] as J) as PropSimSave);
         this.refs[j[1] as number] = out;

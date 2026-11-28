@@ -160,8 +160,12 @@ export type CommandEvents = {
   cashBand: number; storm: boolean; suddenDeath: boolean;
 };
 
-export function eventsKey(e: CommandEvents): string {
-  return `${e.deaths}|${e.alive ? 1 : 0}|${e.kills}|${e.others}|${e.sealed}|${e.cashBand}|${e.storm ? 1 : 0}|${e.suddenDeath ? 1 : 0}`;
+/** The events as one 32-bit FNV-1a hash (a number: it rides in every bot's checkpoint, net/matchCheckpoint.ts budget). */
+export function eventsKey(e: CommandEvents): number {
+  const s = `${e.deaths}|${e.alive ? 1 : 0}|${e.kills}|${e.others}|${e.sealed}|${e.cashBand}|${e.storm ? 1 : 0}|${e.suddenDeath ? 1 : 0}`;
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0;
+  return h;
 }
 
 /**

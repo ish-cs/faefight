@@ -407,7 +407,7 @@ export class Bot {
    */
   private intent: StrategicIntent | null = null;
   private extIntent: StrategicIntent | null = null;
-  private cmdKey = '';
+  private cmdKey = 0;
   private cmdAt = -Infinity;
   private lastHealDropAt = -Infinity;
   private healDrops: { pos: Vec3; t: number }[] = [];

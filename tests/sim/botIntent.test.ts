@@ -65,7 +65,7 @@ describe('rule commander (intent.ts decide)', () => {
   });
 });
 
-type BotInside = { intent: StrategicIntent | null; cmdKey: string; cmdAt: number; mem: { lastHurtAt: number }; command(c: unknown): void };
+type BotInside = { intent: StrategicIntent | null; cmdKey: number; cmdAt: number; mem: { lastHurtAt: number }; command(c: unknown): void };
 const inside = (b: Bot) => b as unknown as BotInside;
 const seat = (d: Difficulty, i: number) => ({ name: `b${i}`, isBot: true, difficulty: d });
 const MIXED: Difficulty[] = ['pro', 'hard', 'medium', 'easy', 'pro', 'hard'];
@@ -97,7 +97,7 @@ describe('intent layer in the bot', { timeout: 600_000 }, () => {
   });
 
   it('intent persistence: a plan changes only when it expires or an event fires (no flip-flop inside the window)', async () => {
-    const was = new Map<number, { i: StrategicIntent; key: string; at: number }>();
+    const was = new Map<number, { i: StrategicIntent; key: number; at: number }>();
     let changes = 0, holds = 0;
     await run(11, 30 * 180, undefined, (bots) => {
       for (const b of bots) {
