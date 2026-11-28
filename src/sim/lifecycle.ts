@@ -1,6 +1,6 @@
 import { GRAPPLE, LIFECYCLE, MAP, PLAYER, SEAL, WEAPONS } from './constants';
 import { emptyInventory, grantLockedGuns, mergeInventory } from './economy';
-import { addKind, countOf, emptyHotbar, heldKinds, isGunItem, takeOut } from './hotbar';
+import { addKind, canAdd, countOf, emptyHotbar, heldKinds, isGunItem, takeOut } from './hotbar';
 import { spawnYaw, type IslandLayout } from './map';
 import type { Physics } from './physics';
 import { refillStamina, STAMINA } from './movement';
@@ -78,6 +78,21 @@ export function pickUp(p: PlayerState, bag: Inventory, ammoOnly = false): boolea
     if (taken) mergeInventory(p.inv, taken);
   }
   return isEmpty(bag);
+}
+
+/**
+ * Would pickUp take anything from `bag` for `p` right now (and the drop delay lets them)? Cash, a kind they hold, or a new
+ * kind with a free hotbar slot; crate ammo only for an owned gun. Bots use it to skip bags they'd only stand on (replay
+ * 711c27: a PRO with a full hotbar stood on a flashbang-only bag ~30 s, in a sniper's sight).
+ */
+export function canPickUp(p: PlayerState, bag: LootBag, now: number): boolean {
+  if (bag.noPickup && bag.noPickup.id === p.id && now < bag.noPickup.until) return false;
+  if (bag.inv.cash > 0) return true;
+  for (const kind of heldKinds(bag.inv)) {
+    if (bag.ammoOnly && isGunItem(kind) && !p.inv.weapons[kind]) continue;
+    if (countOf(p.inv, kind) > 0 || canAdd(p.hotbar, kind)) return true;
+  }
+  return false;
 }
 
 /**

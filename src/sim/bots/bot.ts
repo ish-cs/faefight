@@ -28,7 +28,7 @@ import { Memory, commitment, rivalScore, type RivalFacts, type Sighting } from '
 import { HOP_UP, Nav, insideBunker, islandAt, landEdge, lane, laneAt, laneS, type Lane } from './nav';
 import { rollPersonality, type Personality, type Traits } from './personality';
 import {
-  GUNS, TALL, bestGun, doorBlocked, doorPieces, hasAmmo, isHard, nextPurchase, ownsGun, plugFor, plugSpot, potionAction, sealKit,
+  GUNS, TALL, bestGun, doorBlocked, doorPieces, dryGun, hasAmmo, isHard, nextPurchase, ownsGun, plugFor, plugSpot, potionAction, sealKit,
   shoppingPlan,
   type Needs, type ShopStyle,
 } from './plans';
@@ -71,6 +71,8 @@ const BUY_RETRIES = 2;
 const BUY_BACKOFF_SEC = 20;
 const ARRIVE = 0.6;
 const USE_RANGE = ECONOMY.interactRadius - 0.2;
+/** A dry sniper drawn at the counter for its box stays in hand this long (a buy gap or two). */
+const RESTOCK_DRAW_SEC = 2;
 /** Vault this close (m), e.g. from the shop next to it: the level is bought on the same trip (VaultParams.upgradeNear). */
 const UPGRADE_NEAR_M = 12;
 const COLLECT_AT = 40;
@@ -434,6 +436,12 @@ export class Bot {
   private aimSince = 0;
   private aimAt: Vec3 | null = null;
   private aimLost: { at: Vec3; until: number } | null = null;
+  /** Last time my aim left someone for whoever just hit me (aim.hurtSec), for the brain panel. */
+  answerNote: { t: number; text: string } | null = null;
+  /** Drew my dry sniper at the counter for its box (until then it stays in hand). */
+  private restockDrawUntil = 0;
+  /** Where sdHoldAct holds out (brain panel). */
+  sdHoldNote = '';
   private barrelPlan: { id: number; until: number } | null = null;
   private nextBarrelRollAt = 0;
   /** Grappling hook: what I'm about to use it for, when I next weigh it, and the last use (spectators). */
@@ -788,7 +796,7 @@ export class Bot {
     if (me.equipped !== 'sniper' || !foe) this.steadySince = null;
     // Weapons: hold the best gun, reload when nobody is in sight.
     const ammo = me.equipped === 'fists' ? null : me.inv.weapons[me.equipped];
-    const slot = this.weaponSlot(ctx, act, best, !!torch, dock?.weapon === 'rocket', grapple);
+    let slot = this.weaponSlot(ctx, act, best, !!torch, dock?.weapon === 'rocket', grapple);
     if (slot) fire = false;
     // An empty mag gets reloaded whoever is in sight (a full one only tops up when nobody is).
     const reload = !slot && !!ammo && me.reloadUntil === 0 && ammo.spare > 0 &&
@@ -893,6 +901,17 @@ export class Bot {
     const cv = view.center;
     const interact = view.map.some((isl) => view.generators[isl.index] >= 1 && dist2D(me.pos, isl.generator) <= USE_RANGE) ||
       (!!cv && ((cv.gold >= 1 && dist2D(me.pos, cv.island.goldGen) <= USE_RANGE) || (cv.bags + cv.steel > 0 && dist2D(me.pos, cv.island.supplyGen) <= USE_RANGE)));
+    // A box for my dry sniper (plans.dryGun): draw it at the counter first; the box goes into the gun in hand.
+    // (The shop act comes once per buy gap: the draw holds RESTOCK_DRAW_SEC, else weaponSlot puts the empty gun away.)
+    const sn = me.inv.weapons.sniper;
+    if (!enemy && me.equipped === 'sniper' && sn && sn.mag + sn.spare === 0 && now < this.restockDrawUntil) slot = null;
+    if (act.shop === 'ammo' && !enemy && !useMedkit && !drink) {
+      const dry = dryGun(me, { sniperAmmo: this.P.sniper.restock[this.difficulty] >= 0.5 });
+      const inHand = me.equipped === 'fists' ? null : me.inv.weapons[me.equipped];
+      if (dry && !(inHand && inHand.mag + inHand.spare < WEAPONS[me.equipped].mag)) {
+        act = { ...act, shop: undefined }; slot = dry; fire = false; this.restockDrawUntil = now + RESTOCK_DRAW_SEC;
+      }
+    }
     if (act.shop) this.pendingBuy = { item: act.shop, cash: funds(me), at: now };
     if (act.shop || act.build || act.vault || act.placeCharge || act.trap || fire || throwGrenade || throwUtil) this.lastDidAt = now;
     if (act.build) {
@@ -1152,13 +1171,25 @@ export class Bot {
     }
     if (!cur && this.aimLost && now >= this.aimLost.until) { this.aimLost = null; this.aimId = null; }
     // While holding on someone I just lost, only a clearly closer enemy takes my eyes off where they were.
-    if (!cur && this.aimLost && nearest && dist2D(nearest.pos, me.pos) >= A.switchRatio * dist2D(this.aimLost.at, me.pos)) nearest = null;
+    if (!cur && this.aimLost && nearest && dist2D(nearest.pos, me.pos) >= A.switchRatio * dist2D(this.aimLost.at, me.pos) &&
+        !this.answering(view, nearest.id)) nearest = null;
     if (cur && nearest && nearest.id !== cur.id && now - this.aimSince >= A.commitSec &&
         dist2D(nearest.pos, me.pos) < A.switchRatio * dist2D(cur.pos, me.pos)) cur = null;
+    // Someone else just hit me (aim.hurtSec): my gun goes to them at once, past the stickiness.
+    if (cur && nearest && nearest.id !== cur.id && this.answering(view, nearest.id)) {
+      cur = null;
+      this.answerNote = { t: now, text: `@${nearest.id} hit me: turning on them` };
+    }
     if (!cur && nearest) { cur = nearest; this.aimId = nearest.id; this.aimSince = now; }
     if (cur) { this.aimAt = add(cur.pos, v3(0, CHEST, 0)); this.aimLost = null; }
     else if (this.aimLost && now >= this.aimLost.until) this.aimLost = null;
     return cur;
+  }
+
+  /** `id` hit me within aim.hurtSec. */
+  private answering(view: BotView, id: number): boolean {
+    const s = this.P.aim.hurtSec;
+    return s > 0 && this.mem.lastHurtBy === id && view.now - this.mem.lastHurtAt < s;
   }
 
   /** Did the last purchase go through? A buy that keeps failing (e.g. nowhere to carry it) is left alone a while. */
@@ -1539,6 +1570,8 @@ export class Bot {
       // The kill leader is the threat to stop (strength.leaderFocus).
       eff /= 1 + this.leaderFocus(view, e);
       if (this.shutInIgnored(view, e, d)) continue;
+      // Whoever just hit me comes first (aim.hurtSec): answer them, not someone I'd only stare at.
+      if (this.answering(view, e.id)) eff = 0;
       if (e.alive && eff < pickD) { enemy = e; enemyDist = d; pickD = eff; }
     }
     // Off any island (a bridge, a pier): from wherever that walk starts (a dock off a dead rival's island is not home;
@@ -1649,6 +1682,7 @@ export class Bot {
       sniper: sniperNext && total >= this.P.sniper.buyAt[this.difficulty],
       // The slot is kept only once its price is within reach: kept from the start, it cost smokes/flashes in every game.
       sniperSlot: sniperNext && total >= WEAPONS.sniper.price,
+      sniperAmmo: this.P.sniper.restock[this.difficulty] >= 0.5,
     };
   }
 
@@ -1997,6 +2031,8 @@ export class Bot {
         if (this.stormLeave(c)) return 1.5;
         // No way onto the center island yet: the ring will end there, so the bridge comes first.
         if (this.needCenterBridge(c)) return 1.2;
+        // ...unless that bridge can't be finished (drive.sdHold): hold a defensive spot instead.
+        if (this.centerBridgeShort(c)) return this.P.drive.sdHold[this.difficulty];
         // Final circle, nobody in sight: the last rivals are in here too, so close in on its centre and find them
         // (CI storm medium seed 2: two armed bots stood 15 m apart behind cover on the center island until the cap).
         return this.finalHunt(c) ? FINAL_HUNT : 0;
@@ -2154,7 +2190,7 @@ export class Bot {
       }
       case 'bridge': {
         const have = me.inv.pieces.scaffold ?? 0;
-        if (c.bridgeTo === null || have === 0 || view.now < this.bridgeHoldUntil) return 0;
+        if (c.bridgeTo === null || have === 0 || view.now < this.bridgeHoldUntil || this.centerBridgeShort(c)) return 0;
         // Bridges are one-way (see Nav.bridge): don't finish one to a rival before carrying a full seal kit.
         const need = this.scaffoldsNeeded(c);
         const toRival = c.bridgeTo !== this.nav.centerNode && !this.allyIsland(view, c.bridgeTo);
@@ -2321,7 +2357,8 @@ export class Bot {
 
   outrangedBy(c: Ctx): PlayerState | null {
     const o = this.outranged;
-    if (!o || c.view.now - o.t > this.P.strength.outrangedSec || c.view.suddenDeath) return null;
+    // Sudden death too (replay 711c27: a PRO stood in a human sniper's sight 16 s with the glint on it, and died there).
+    if (!o || c.view.now - o.t > this.P.strength.outrangedSec) return null;
     const e = c.view.enemies.find((x) => x.id === o.id && x.alive);
     return e && !this.sameGround(c.me.pos, e.pos) && this.outgunned(e.equipped === 'sniper' ? 'sniper' : 'rifle', c.me.inv, dist2D(e.pos, c.me.pos)) ? e : null;
   }
@@ -3986,11 +4023,11 @@ export class Bot {
     const restock = this.restockHeal(c);
     if (restock) return restock;
     const away = norm(flat(sub(me.pos, from)));
-    if (c.homeReach) {
+    // (Not when the lee of my bunker lies out past the ring's safe line: stormFence would pin me at the edge in their sight.)
+    const lee = c.homeReach ? this.bunkerLee(c, from) : null;
+    if (lee) {
       // Behind my bunker, not inside it (inside, one plug per door seals me in); once there, stay in its lee.
-      const b = c.home.bunker;
-      const behind = add(b.center, scale(norm(flat(sub(b.center, from))), BUNKER_OUT));
-      const spot = v3(behind.x, c.home.groundY, behind.z);
+      const spot = lee;
       const home = this.goTo(spot, 1.5);
       if (!home.dir && dist2D(me.pos, spot) <= 1.5) { this.flee!.home = true; return { dir: null }; }
       // The way there may lead round the bunker toward them for a bit: once on it, keep on it (no swapping between it
@@ -4006,6 +4043,14 @@ export class Bot {
     // landed from a hook escape on an island rim and ran on into the sea).
     const dir = this.landward(me.pos, away);
     return dir ? { dir, sprint: true } : IDLE;
+  }
+
+  /** The spot behind my bunker from `from` (its lee); null when that lies out past the storm's safe line. */
+  private bunkerLee(c: Ctx, from: Vec3): Vec3 | null {
+    const b = c.home.bunker, st = c.view.storm;
+    const behind = add(b.center, scale(norm(flat(sub(b.center, from))), BUNKER_OUT));
+    if (st && Math.hypot(behind.x - st.x, behind.z - st.z) > this.stormSafeR(st)) return null;
+    return v3(behind.x, c.home.groundY, behind.z);
   }
 
   /** `want`, or the heading closest to it whose ground 2.5 m ahead is dry land or a deck; null if none is. */
@@ -4112,6 +4157,11 @@ export class Bot {
       const walk = this.goTo(go.to, 1.5);
       if (walk.dir) return { ...walk, sprint: true };
     }
+    // No finishable bridge onto the center island (drive.sdHold): hold out where they can't see me, not out on the decks.
+    if (this.centerBridgeShort(c) && Math.hypot(me.pos.x - st.x, me.pos.z - st.z) <= this.stormSafeR(st)) {
+      const hold = this.sdHoldAct(c);
+      if (hold) return hold;
+    }
     const ctr = v3(st.x, me.pos.y, st.z);
     const want = this.stormSafeR(st) - 1;
     const d = dist2D(me.pos, ctr);
@@ -4189,9 +4239,40 @@ export class Bot {
     return { ...walk, shop: 'scaffold' };
   }
 
-  /** Sudden death and no walkable route onto the center island (medium+). */
+  /** Sudden death and no walkable route onto the center island (medium+), and a bridge there I can finish. */
   private needCenterBridge(c: Ctx): boolean {
-    return !!c.view.storm && this.nav.centerNode >= 0 && !c.centerReach && this.stormPrep(c.view);
+    return !!c.view.storm && this.nav.centerNode >= 0 && !c.centerReach && this.stormPrep(c.view) && !this.centerBridgeShort(c);
+  }
+
+  /**
+   * Sudden death (drive.sdHold on), bridging to the center island, and the decks I carry plus all I could buy (a shop I
+   * can walk to, vault included) fall short: generators are off, so that bridge is a dead end.
+   */
+  private centerBridgeShort(c: Ctx): boolean {
+    if (this.P.drive.sdHold[this.difficulty] <= 0 || !c.view.suddenDeath || c.centerReach || c.bridgeTo === null || c.bridgeTo !== this.nav.centerNode) return false;
+    const have = c.me.inv.pieces.scaffold ?? 0;
+    const buy = this.shopSpot(c) ? Math.floor(funds(c.me) / PIECES.scaffold.price) : 0;
+    return have + buy < this.scaffoldsNeeded(c);
+  }
+
+  /**
+   * Holding out with no way onto the center island (centerBridgeShort): behind cover from whoever I saw last (10 s),
+   * else in the lee of my bunker away from the centre (where the last rivals are). Null when neither is to be had.
+   */
+  private sdHoldAct(c: Ctx): Act | null {
+    const st = c.view.storm!, now = c.view.now;
+    let seen: { pos: Vec3; t: number } | null = null;
+    for (const o of c.view.others) {
+      const s = o.eliminated ? null : this.mem.recent(o.id, now, 10);
+      if (s && (!seen || s.t > seen.t)) seen = s;
+    }
+    const cover = seen ? this.coverFrom(c, seen) : null;
+    if (cover) { this.sdHoldNote = 'behind cover from where I last saw a rival'; return this.holdCover(c, cover, null); }
+    const lee = c.homeReach ? this.bunkerLee(c, v3(st.x, c.home.groundY, st.z)) : null;
+    if (!lee) return null;
+    this.sdHoldNote = 'in the lee of my bunker, away from the centre';
+    const walk = this.goTo(lee, 1.5);
+    return walk.dir ? { ...walk, sprint: true } : { dir: null, face: v3(st.x, c.me.pos.y + 1.5, st.z) };
   }
 
   /** Bridging to the center island ahead of the storm (medium+, from STORM_PREP_SEC before sudden death). */
