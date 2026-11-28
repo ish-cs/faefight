@@ -1846,7 +1846,8 @@ export class Bot {
       trapped: this.trapped(c), intruder,
       hurtAgo: now - this.mem.lastHurtAt, offensive: this.offensive(c), target: this.targetId,
       window: this.respawnWindow, outranged: this.outrangedLately(now) || !!this.beliefs.rifleUser(this.P.strength.outrangedM),
-      bankAt: this.P.discipline.bankTripAt, banks: this.P.discipline.bankRisk[this.difficulty] > 0, healAt: this.P.heal.safeHp[this.difficulty],
+      bankAt: this.P.discipline.bankTripAt, banks: this.P.discipline.bankRisk[this.difficulty] > 0 || this.P.cognition.bankAll[this.difficulty] >= 0.5,
+      regearShort: this.P.cognition.regearShort[this.difficulty] >= 0.5, healAt: this.P.heal.safeHp[this.difficulty],
       rivals: view.others.filter((o) => o.island !== me.island).map((o) => {
         const f = facts.find((x) => x.id === o.id);
         return {
