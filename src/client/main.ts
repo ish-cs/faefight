@@ -2391,6 +2391,7 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
       renderer.throwArc.update(predictor!.world, thrower, input.chargeKind!, charge);
     } else renderer.throwArc.hide();
     hud.setThrowCharge(throwShown ? charge : -1);
+    fpv.setThrow(throwShown ? charge : -1, input.thrownAt);
     probe.lap(S.build);
     // Lag compensation: tell the host which moment of everyone else we were looking at when we fired.
     const viewT = renderer.renderTime;
