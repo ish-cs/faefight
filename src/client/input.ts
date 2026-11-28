@@ -78,6 +78,8 @@ export class InputController {
   /** Charging a throw (grenade / smoke / flash in hand, left button held): when it started (performance.now()) and what. */
   private chargeAt: number | null = null;
   chargeKind: 'grenade' | UtilityKind | null = null;
+  /** When the last throw left the hand (performance.now(), ms; the viewmodel's throw animation). */
+  thrownAt = -1e9;
 
   constructor(private canvas: HTMLCanvasElement, private hooks: InputHooks) {
     window.addEventListener('keydown', (e) => this.onKey(e, true));
@@ -281,6 +283,7 @@ export class InputController {
     const throwPower = this.chargePower();
     if (this.chargeKind === 'grenade') this.queue({ throwGrenade: true, throwPower });
     else this.queue({ throwUtil: this.chargeKind, throwPower });
+    this.thrownAt = performance.now();
     this.chargeAt = null;
     this.chargeKind = null;
   }
