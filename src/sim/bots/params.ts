@@ -444,13 +444,15 @@ export type StrengthParams = {
  * - useM: draw it for a target at least this far; holding it, keep it down to useM - hystM (no flip-flop).
  * - steadySec: scoped and on target this long before the shot (wait for a steady shot); the aim cone is scaled by
  *   scopeAim while scoped (a scope steadies the hand); while steadying the bot stands still when nothing is chasing it.
+ * - settleDeg: and hold the shot until the gun's scoped cone (base + the last shot's bloom, gunplay.spreadDeg) is down
+ *   to this (deg): a patient shooter lets the crosshair settle after the bolt instead of firing into the bloom.
  * - crossShots: >= 0.5 lets it take the across-the-water shots other guns hold back (drive.crossFire).
  * - glint: score of breaking line of sight when a rival's scope glints at me from past strength.outrangedM (before the
  *   shot lands), via the same strength.outranged break-LOS goal; 0 = ignores glints.
  */
 export type SniperParams = {
   taste: Record<Difficulty, number>; buyAt: Record<Difficulty, number>; longM: number; useM: number; hystM: number;
-  steadySec: Record<Difficulty, number>; scopeAim: Record<Difficulty, number>; crossShots: Record<Difficulty, number>; glint: Record<Difficulty, number>;
+  steadySec: Record<Difficulty, number>; scopeAim: Record<Difficulty, number>; settleDeg: Record<Difficulty, number>; crossShots: Record<Difficulty, number>; glint: Record<Difficulty, number>;
 };
 
 /**
@@ -680,7 +682,7 @@ export const STRENGTH: StrengthParams = {
 
 export const SNIPER: SniperParams = {
   taste: D(1.05, 0.9, 0.7, 0.6), buyAt: D(1200, 1100, 950, 900), longM: 70, useM: 40, hystM: 8,
-  steadySec: D(0.9, 0.7, 0.5, 0.35), scopeAim: D(0.8, 0.6, 0.3, 0.2), crossShots: D(0, 0, 1, 1), glint: D(0, 0, 0.8, 0.9),
+  steadySec: D(0.9, 0.7, 0.7, 0.55), scopeAim: D(0.8, 0.6, 0.5, 0.4), settleDeg: D(9, 1.5, 0.5, 0.25), crossShots: D(0, 0, 1, 1), glint: D(0, 0, 0.8, 0.9),
 };
 
 // PRO only by default: on Hard too, the 1v1 PRO > Hard step fell to 70-90% (main 100%) and Hard sat at home up to
@@ -840,7 +842,7 @@ const RANGE_RULES: [string, [number, number]][] = [
   ['strength.endgameLeft', [2, 4]], ['strength.leaderFocus.*', [0, 1.5]],
   ...UTIL_RANGES,
   ['sniper.taste.*', [0.3, 1.1]], ['sniper.buyAt.*', [700, 2500]], ['sniper.longM', [30, 150]], ['sniper.useM', [25, 80]], ['sniper.hystM', [0, 20]],
-  ['sniper.steadySec.*', [0, 2]], ['sniper.scopeAim.*', [0.1, 1]], ['sniper.crossShots.*', [0, 1]], ['sniper.glint.*', [0, 1.5]],
+  ['sniper.steadySec.*', [0, 2]], ['sniper.scopeAim.*', [0.1, 1]], ['sniper.settleDeg.*', [0.1, 9]], ['sniper.crossShots.*', [0, 1]], ['sniper.glint.*', [0, 1.5]],
   ['team.follow', [0, 2]], ['team.assistLowHp', [0, 1]], ['team.focusFire', [1, 3]], ['team.waitM', [8, 60]], ['team.waitSec', [0, 20]],
 ];
 const ruleMatch = (pattern: string, key: string) => {

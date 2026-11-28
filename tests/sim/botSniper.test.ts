@@ -4,7 +4,9 @@ import { debugBrain } from '../../src/sim/bots/introspect';
 import { DEFAULT_BOT_PARAMS, PARAM_RANGES, withParams } from '../../src/sim/bots/params';
 import { preset } from '../../src/sim/bots/personality';
 import { Match } from '../../src/sim/match';
-import type { Difficulty, PlayerState } from '../../src/sim/types';
+import type { Physics } from '../../src/sim/physics';
+import { NO_INPUT, type Difficulty, type PlayerInput, type PlayerState, type Vec3 } from '../../src/sim/types';
+import { v3 } from '../../src/sim/vec';
 
 /**
  * Bots and the sniper rifle (user: bots must use every new item like a strong human). A long-range-minded rich Hard/PRO
@@ -24,7 +26,7 @@ async function game(seats: Seat[], seed: number, setup: (m: Match, bots: Map<num
 
 describe('bots and the sniper rifle', () => {
   test('knobs are tunable and listed', () => {
-    for (const k of ['sniper.taste.pro', 'sniper.buyAt.hard', 'sniper.useM', 'sniper.hystM', 'sniper.steadySec.pro', 'sniper.scopeAim.hard', 'sniper.glint.pro', 'sniper.longM', 'sniper.crossShots.pro'])
+    for (const k of ['sniper.taste.pro', 'sniper.buyAt.hard', 'sniper.useM', 'sniper.hystM', 'sniper.steadySec.pro', 'sniper.scopeAim.hard', 'sniper.settleDeg.pro', 'sniper.glint.pro', 'sniper.longM', 'sniper.crossShots.pro'])
       expect(PARAM_RANGES[k], k).toBeDefined();
     expect(withParams({ 'sniper.useM': 50 }).sniper.useM).toBe(50);
     // Easy/Medium hardly ever: the taste bar sits above (nearly) every personality's range trait.
@@ -76,5 +78,62 @@ describe('bots and the sniper rifle', () => {
     expect(far).toBeGreaterThan(0);
     expect(steadyNotes).toBeGreaterThan(0);
     expect(glintNotes).toBeGreaterThan(0);
+  }, 600_000);
+});
+
+/**
+ * Hit rate at 100 m (balance 2026-11-28: a PRO went 11/11 at 54-104 m in match 711c27). A scoped bot shoots a target
+ * standing still in the open across the water, 100 m out, for `secs`; both are held on their spots and kept at full
+ * health, so every shot is the same 100 m chest shot.
+ */
+async function hitRate100(d: Difficulty, seed: number, secs: number) {
+  const m = await Match.create({ players: [{ name: '', isBot: true, difficulty: d }, { name: 'target', isBot: false }], seed },
+    { makeBot: (id, dd, rng) => new Bot(id, dd, rng, preset('Sniper')) });
+  let snap = m.tick(new Map());
+  const a = snap.players.find((p) => p.id === 1)!.pos, b = snap.players.find((p) => p.id === 2)!.pos;
+  const L = Math.hypot(b.x - a.x, b.z - a.z), ux = (b.x - a.x) / L, uz = (b.z - a.z) / L;
+  // Spawns are 110 m apart; step 5 m in from each (100 m apart) and to the side until the sight line is clear.
+  const at = (t: number, side: number): Vec3 => v3(a.x + ux * t - uz * side, a.y, a.z + uz * t + ux * side);
+  const ph = (m as unknown as { physics: Physics }).physics;
+  const clear = (side: number) => {
+    const e = at(5, side), c = at(L - 5, side);
+    if (m.debugGroundAt(e.x, e.z) === null || m.debugGroundAt(c.x, c.z) === null) return false;
+    e.y += 1.6; c.y += 1.2;
+    const dd = Math.hypot(c.x - e.x, c.y - e.y, c.z - e.z);
+    return !ph.raycast(e, v3((c.x - e.x) / dd, (c.y - e.y) / dd, (c.z - e.z) / dd), dd - 0.6, 1, true);
+  };
+  const side = [4, -4, 7, -7, 10, -10, 13, -13, 16, -16].find(clear);
+  if (side === undefined) throw new Error(`hitRate100: no clear 100 m sight line on seed ${seed}`);
+  const botAt = at(5, side), targetAt = at(L - 5, side);
+  m.debugGive(1, { weapons: { sniper: { mag: 5, spare: 200 } } });
+  const idle: PlayerInput = { ...NO_INPUT };
+  let shots = 0, hits = 0;
+  for (let i = 0; i < secs * 30; i++) {
+    m.debugTeleport(1, botAt); m.debugTeleport(2, targetAt);
+    m.debugSetHp(1, 100); m.debugSetHp(2, 100);
+    snap = m.tick(new Map([[2, idle]]));
+    for (const e of snap.events) {
+      if (e.data.by !== 1 || e.data.weapon !== 'sniper') continue;
+      if (e.type === 'shot') shots++;
+      if (e.type === 'hit' && e.data.target === 2) hits++;
+    }
+  }
+  m.dispose();
+  return { shots, hits };
+}
+
+describe('sniper accuracy at 100 m', () => {
+  test('a scoped PRO is a good shot, not a laser; Hard hits less', async () => {
+    const r: Record<string, { shots: number; hits: number }> = {};
+    for (const d of ['pro', 'hard'] as const) {
+      r[d] = { shots: 0, hits: 0 };
+      for (const seed of [1, 2, 3]) { const g = await hitRate100(d, seed, 60); r[d].shots += g.shots; r[d].hits += g.hits; }
+    }
+    const rate = (d: string) => r[d].hits / Math.max(1, r[d].shots);
+    console.log(`100 m sniper hit rate: pro ${r.pro.hits}/${r.pro.shots} = ${rate('pro').toFixed(2)}, hard ${r.hard.hits}/${r.hard.shots} = ${rate('hard').toFixed(2)}`);
+    expect(r.pro.shots).toBeGreaterThan(30);
+    expect(rate('pro')).toBeGreaterThan(0.3); // old tuning: 0.82 here (59/72), 11/11 in match 711c27
+    expect(rate('pro')).toBeLessThan(0.75);
+    expect(rate('hard')).toBeLessThan(rate('pro'));
   }, 600_000);
 });

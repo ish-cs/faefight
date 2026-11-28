@@ -6,7 +6,7 @@ import { bodyMaterial } from './characters/charMaterials';
 import { handGeometry } from './characters/hands';
 import { buildMuzzleFlash, buildWeapon } from './characters/weapons';
 import {
-  adsFov, angleDelta, approach, blastShake, bobOffset, bobRate, cameraBob, heavyHit, HIT_STOP, hitStopScale, idleSway, PUNCH_SCALE, recoilKick,
+  adsFov, angleDelta, approach, blastShake, bobOffset, bobRate, cameraBob, heavyHit, HIT_STOP, hitStopScale, idleSway, PUNCH_SCALE, recoilKick, shotPunch,
   reloadClock, reloadPose, toggleMode, type CameraMode,
 } from './firstPerson';
 import { activeKeymap, bindingLabel, isAction } from './keymap';
@@ -326,7 +326,7 @@ export class FirstPersonView {
       const weapon = (e.data.weapon as WeaponKind) ?? 'pistol';
       this.kickKind = weapon;
       const s = PUNCH_SCALE[weapon] ?? 1;
-      this.shake(0.0012 * s, 0.006 * s * (this.adsK > 0.5 ? 0.6 : 1));
+      this.shake(0.0012 * s, shotPunch(weapon, this.adsK > 0.5));
       this.shotAt = this.vnow;
       this.punchSide = this.punchSide === 1 ? -1 : 1;
       if (this.rig?.flash) {

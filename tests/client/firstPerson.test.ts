@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import {
   angleDelta, bobOffset, bobRate, CAMERA_MODE_KEY, eyePosition, idleSway, loadCameraMode, recoilKick, reloadDip,
-  saveCameraMode, toggleMode, viewDir,
+  saveCameraMode, shotPunch, toggleMode, viewDir,
 } from '../../src/client/firstPerson';
 import { moveForAim } from '../../src/client/aim';
 import { PLAYER } from '../../src/sim/constants';
@@ -94,5 +94,13 @@ describe('viewmodel motion curves', () => {
   });
   test('angleDelta wraps', () => {
     expect(angleDelta(Math.PI - 0.1, -Math.PI + 0.1)).toBeCloseTo(-0.2, 9);
+  });
+});
+
+describe('shot punch', () => {
+  test('aiming softens the punch, but a scoped sniper shot kicks far harder than anything else', () => {
+    expect(shotPunch('rifle', true)).toBeLessThan(shotPunch('rifle', false));
+    for (const w of ['pistol', 'smg', 'shotgun', 'rifle', 'rocket'] as const) expect(shotPunch('sniper', true)).toBeGreaterThan(2 * shotPunch(w, true));
+    expect(shotPunch('sniper', true)).toBeGreaterThan(2 * shotPunch('sniper', false) * 0.6);
   });
 });

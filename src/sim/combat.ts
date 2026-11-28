@@ -47,7 +47,7 @@ export const aimDir = (yaw: number, pitch: number): Vec3 => {
 };
 
 /** Scope glint: full when a scoped sniper points within `fullDeg` of you, gone past `coneDeg`. */
-export const GLINT = { fullDeg: 2.5, coneDeg: 10 };
+export const GLINT = { fullDeg: 4, coneDeg: 15 };
 type Aimer = Pick<PlayerState, 'pos' | 'yaw' | 'pitch' | 'ads' | 'equipped'>;
 /**
  * How brightly `p`'s scope glints toward the point `at` (0..1): only a scoped sniper glints, brightest straight down

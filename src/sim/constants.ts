@@ -114,14 +114,17 @@ export const WEAPONS: Record<WeaponKind, WeaponSpec> = {
     recoil: { up: 3.5, upGrow: 0, side: 0.6, sideBias: 0 }, adsZoom: 1.5, adsMove: 0.65,
   },
   sniper: {
-    // Bolt-action (2026-11-27, "add sniper gun to game"): one aimed shot every 1.33 s. Body 85 (a second hit or any
+    // Bolt-action (2026-11-27, "add sniper gun to game"): one aimed shot every 1.67 s. Body 85 (a second hit or any
     // follow-up kills), head x2 = 170 (kills from full health, and through a small shield). Falls off only past 90 m
-    // and keeps 85% beyond 180 m. Hipfire is a guess (7 deg); scoped 0.03 deg standing still. Scope 3.5x, slow walk.
-    // Counterplay: scope glint toward whoever it points at (client), loud crack + tracer, $650, 5-round mags, thin ammo.
-    price: 650, dmg: 85, pellets: 1, rps: 0.75, mag: 5, reloadSec: 3.0, reloadEmptySec: 3.6, chamber: true, range: 250,
+    // and keeps 85% beyond 180 m. Hipfire is a guess (7 deg); scoped 0.10 deg standing still, ~1.8 deg walking.
+    // Balance (2026-11-28, user: "more expensive, slightly higher delay, way more recoil"): $800, 0.6 rps, 6 deg kick,
+    // and a shot's bloom (perShot 7 at 3.5 deg/s) is still ~1 deg scoped when the bolt is back, so spamming costs
+    // accuracy and the patient shot (~2.1 s) is the pinpoint one.
+    // Counterplay: scope glint toward whoever it points at (client), loud crack + tracer, $800, 5-round mags, thin ammo.
+    price: 800, dmg: 85, pellets: 1, rps: 0.6, mag: 5, reloadSec: 3.0, reloadEmptySec: 3.6, chamber: true, range: 250,
     falloff: { start: 90, end: 180, minMult: 0.85 },
-    spread: { base: 7, ads: 0.03, perShot: 5, max: 8, recover: 6, move: 3, sprint: 8, air: 10 },
-    recoil: { up: 4.5, upGrow: 0, side: 0.8, sideBias: 0.2 }, adsZoom: 3.5, adsMove: 0.45,
+    spread: { base: 7, ads: 0.1, perShot: 7, max: 8, recover: 3.5, move: 8, sprint: 8, air: 10 },
+    recoil: { up: 6, upGrow: 0, side: 0.8, sideBias: 0.2 }, adsZoom: 3.5, adsMove: 0.45,
   },
 };
 /** Sniper ammo is scarce: 2 spare mags on buy (others: SPARE_MAGS_ON_BUY), 1 mag per ammo box at a higher price. */

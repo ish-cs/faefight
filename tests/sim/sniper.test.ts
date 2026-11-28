@@ -1,8 +1,8 @@
 import { beforeAll, describe, expect, test } from 'vitest';
 import { scopeGlint, tryFire, tickReload, type CombatCtx } from '../../src/sim/combat';
-import { HEAD, SHIELD_POTIONS, SNIPER_AMMO, WEAPONS } from '../../src/sim/constants';
+import { HEAD, PLAYER, SHIELD_POTIONS, SNIPER_AMMO, WEAPONS } from '../../src/sim/constants';
 import { ammoPerBox, ammoPrice, buy } from '../../src/sim/economy';
-import { shotDamage, spreadDeg } from '../../src/sim/gunplay';
+import { bloomAfterShot, DEG, shotDamage, spreadDeg } from '../../src/sim/gunplay';
 import { buildMap, type IslandLayout } from '../../src/sim/map';
 import { Match } from '../../src/sim/match';
 import { Physics } from '../../src/sim/physics';
@@ -45,9 +45,10 @@ describe('sniper rifle: numbers', () => {
   test('distinct from the rifle: pricier, slower, harder hitting, longer reach, stronger zoom', () => {
     const s = WEAPONS.sniper, r = WEAPONS.rifle;
     expect(s.price).toBeGreaterThan(r.price);
-    expect(s.price).toBeGreaterThanOrEqual(600);
-    expect(1 / s.rps).toBeGreaterThanOrEqual(1.2);
-    expect(1 / s.rps).toBeLessThanOrEqual(1.4);
+    // Balance 2026-11-28 (user: "more expensive, slightly higher delay, way more recoil"): $800, 1.67 s bolt, 6° kick.
+    expect(s.price).toBe(800);
+    expect(1 / s.rps).toBeCloseTo(1 / 0.6, 5);
+    expect(s.recoil.up).toBe(6);
     expect(s.mag).toBe(5);
     expect(s.dmg).toBeGreaterThanOrEqual(75);
     expect(s.dmg).toBeLessThanOrEqual(85);
@@ -72,12 +73,31 @@ describe('sniper rifle: numbers', () => {
     expect(2 * shotDamage('sniper', 150).amount).toBeGreaterThanOrEqual(100);
   });
 
-  test('scoped and still: pinpoint; hipfire and moving: wide', () => {
-    const still = { speed: 0, grounded: true }, walk = { speed: 5, grounded: true };
+  test('scoped and still: pinpoint (0.10°); scoped walking ~1.8°; hipfire wide', () => {
+    const still = { speed: 0, grounded: true };
+    const scopedWalk = { speed: PLAYER.walk * WEAPONS.sniper.adsMove, grounded: true };
     const st = (ads: boolean) => ({ ads, bloom: 0, lastShotAt: -1e9 });
-    expect(spreadDeg('sniper', st(true), 0, still)).toBeLessThanOrEqual(0.05);
+    expect(spreadDeg('sniper', st(true), 0, still)).toBeCloseTo(0.1, 5);
     expect(spreadDeg('sniper', st(false), 0, still)).toBeGreaterThanOrEqual(5);
-    expect(spreadDeg('sniper', st(true), 0, walk)).toBeGreaterThan(10 * spreadDeg('sniper', st(true), 0, still));
+    expect(spreadDeg('sniper', st(true), 0, scopedWalk)).toBeCloseTo(0.1 + 8 * WEAPONS.sniper.adsMove * 0.5, 5);
+    expect(spreadDeg('sniper', st(true), 0, scopedWalk)).toBeGreaterThan(1.7);
+  });
+
+  test('spamming costs accuracy: a follow-up as soon as the bolt is back is far wider than a patient shot', () => {
+    const still = { speed: 0, grounded: true };
+    const gap = 1 / WEAPONS.sniper.rps;
+    const fired = { ads: true, bloom: bloomAfterShot('sniper', { ads: true, bloom: 0, lastShotAt: -1e9 }, 0), lastShotAt: 0 };
+    const fast = spreadDeg('sniper', fired, gap, still), patient = spreadDeg('sniper', fired, 3, still);
+    console.log(`scoped cone: follow-up at ${gap.toFixed(2)} s ${fast.toFixed(2)}°, patient (3 s) ${patient.toFixed(2)}°`);
+    expect(patient).toBeCloseTo(WEAPONS.sniper.spread.ads, 5);
+    expect(fast).toBeGreaterThan(8 * patient); // ~1.05° vs 0.10°: at 100 m a ~1.8 m cone vs ~0.17 m
+    // Keep spamming and it widens further (bloom stacks to the cap).
+    const second = { ads: true, bloom: bloomAfterShot('sniper', fired, gap), lastShotAt: gap };
+    expect(spreadDeg('sniper', second, 2 * gap, still)).toBeGreaterThan(fast);
+    // Hit odds at 100 m on a ~0.3 m-radius chest (centre-weighted cone: P(hit) = r / cone radius).
+    const p = (cone: number) => Math.min(1, 0.3 / (100 * Math.tan(cone * DEG)));
+    expect(p(patient)).toBe(1);
+    expect(p(fast)).toBeLessThan(0.25);
   });
 
   test('scarce ammo: 2 spare mags on buy, 1 mag per box at a higher price', () => {
@@ -110,16 +130,16 @@ describe('sniper rifle: in the sim', () => {
     expect(b.hp).toBeLessThanOrEqual(0);
   });
 
-  test('bolt-action: one shot per 1.33 s however fast the trigger is pulled', async () => {
+  test('bolt-action: one shot per 1.67 s however fast the trigger is pulled', async () => {
     const { ctx, a } = await setup(0, 60);
     let shots = 0;
-    for (let i = 0; i <= 120; i++) { // 4 s at 30 Hz
+    for (let i = 0; i <= 150; i++) { // 5 s at 30 Hz
       const t = i / 30;
       tickReload(a, t);
       shots += tryFire(ctx, a, t).filter((e: MatchEvent) => e.type === 'shot').length;
       a.pitch = 0;
     }
-    expect(shots).toBe(4); // t = 0, 1.33, 2.67, 4.0
+    expect(shots).toBe(4); // t = 0, 1.67, 3.33, 5.0
   });
 
   test('scope glint: only a scoped sniper, brightest straight down the barrel', async () => {
