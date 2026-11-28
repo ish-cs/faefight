@@ -147,7 +147,7 @@ export const BURST_RESET_SEC = 0.2;
  * sea surface); `fuseSec` is only the fallback for one that never touches anything. An input without a charge
  * (old replays, scripted tests) throws at the kind's legacy `throwSpeed`.
  */
-export const THROW = { minSpeed: 6, maxSpeed: 18, chargeSec: 1.1, up: 3, fuseSec: 4 };
+export const THROW = { minSpeed: 6, maxSpeed: 25, chargeSec: 1.1, up: 3, fuseSec: 5 };
 export const GRENADE = { price: 100, dmg: 100, radius: 4, fuseSec: THROW.fuseSec, throwSpeed: 14 };
 /**
  * Smoke grenade (sim/utility.ts): thrown like a grenade (THROW), deploys where it first lands, then a cloud blooms over `bloomSec`
