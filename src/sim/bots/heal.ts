@@ -85,6 +85,11 @@ export function healPlan(s: HealSituation, H: HealParams): HealPlan | null {
   if (H.midFight[s.diff] < 0.5) return null;
   const burst = s.burst >= H.burst;
   const low = eff <= H.fightHp[s.diff] || (burst && eff <= H.fightHp[s.diff] + H.burstHp);
+  // Shield broken with a shield potion held and nobody close (heal.fightShield): drink it, not just hp heals when low.
+  if (!low && me.shield <= H.fightShield[s.diff] && (!foe || s.sheltered || foe.dist >= H.openDist)) {
+    const sh = (['shieldBig', 'shieldSmall'] as const).find((k) => usable(me, k, now));
+    if (sh) return use(me, sh, foe ? 'shield broken, they are far: drinking a shield' : 'shield broken: drinking a shield');
+  }
   if (!low) return null;
   // Commitment: one heal per exchange. Healed a moment ago: trade (or get out) instead, unless a burst just landed.
   if ((s.sinceFightHeal ?? Infinity) < H.reHealSec && !burst) return { act: 'wait', why: 'healed a moment ago: trading instead' };
