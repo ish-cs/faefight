@@ -59,7 +59,12 @@ test('vs bot: the menu map choice is played and remembered', async ({ page }) =>
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto('/?debug=1');
-  await expect(page.locator('select')).toHaveCount(0);
+  // The map picker is a segmented control (radio tiles), not a dropdown. Scoped to the picker: the
+  // menu's Watch bots row has its own count/difficulty dropdowns.
+  const picker = page.getByTestId('menu-map');
+  await expect(picker).toHaveAttribute('role', 'radiogroup');
+  await expect(picker.getByTestId('menu-map-random')).toHaveAttribute('role', 'radio');
+  await expect(picker.locator('select')).toHaveCount(0);
   await page.getByTestId('menu-map-yard').click();
   await page.getByTestId('play-easy').click();
   await expect.poll(async () => (await dbg<Def | null>(page, 'mapDef'))?.template ?? null, { timeout: 30_000 }).toBe('yard');
