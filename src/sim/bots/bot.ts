@@ -1,4 +1,5 @@
 import * as dm from '../dmath';
+import { spreadDeg } from '../gunplay';
 import { AMMO_BOX, CHARGE, DT, ECONOMY, GRAPPLE, GRENADE, HEAD, LIFECYCLE, MAP, MEDKIT, PIECES, PLAYER, ROCKET, SEAL, STORM, TRAP, WEAPONS } from '../constants';
 import { eyePos, glintsAt } from '../combat';
 import { isFlammable, steerFromFire } from '../fire';
@@ -396,6 +397,8 @@ export class Bot {
   private outranged: { id: number; t: number } | null = null;
   /** Sniper: since when the scoped crosshair has been on the current target (null = not steadying). */
   private steadySince: number | null = null;
+  /** Sniper: the scoped cone is down to sniper.settleDeg (shown in the brain panel while it is not). */
+  private sniperSettled = true;
   /** Last scope glint that sent me for cover (brain panel). */
   glintNote: { t: number; id: number } | null = null;
   /** Per-enemy beliefs (belief.ts): their gun and range against me, damage to me, kills. */
@@ -716,7 +719,10 @@ export class Bot {
       if (me.equipped === 'sniper') {
         const steady = scoped && r.ready && r.onTarget && gunReady(foeDist) && !across;
         this.steadySince = steady ? this.steadySince ?? now : null;
-        if (fire) fire = steady && now - this.steadySince! >= this.P.sniper.steadySec[this.difficulty] - 1e-9;
+        // ...and the crosshair settled: the last shot's bloom down to sniper.settleDeg (no firing into the bloom).
+        const cone = spreadDeg('sniper', me, now, { speed: Math.hypot(me.vel.x, me.vel.z), grounded: true });
+        this.sniperSettled = cone <= this.P.sniper.settleDeg[this.difficulty] + 1e-9;
+        if (fire) fire = steady && this.sniperSettled && now - this.steadySince! >= this.P.sniper.steadySec[this.difficulty] - 1e-9;
       }
       if (hook?.why === 'yank' && hook.target === foe.id && r.ready && r.onTarget) { grapple = true; fire = false; }
     } else if (nade) {
@@ -903,7 +909,7 @@ export class Bot {
     let want = best;
     let why = torch ? 'rocket: torch a wooden base' : dock ? 'rocket: blow the pier out under them' : `${best}: best at this range`;
     if (best === 'sniper' && me.equipped === 'sniper' && enemy)
-      why = this.steadySince !== null ? `sniper: scoped, steadying ${(now - this.steadySince).toFixed(1)}/${this.P.sniper.steadySec[this.difficulty]} s` : `sniper: scoping @${enemy.id} at ${Math.round(c.enemyDist)} m`;
+      why = this.steadySince !== null ? `sniper: scoped, steadying ${(now - this.steadySince).toFixed(1)}/${this.P.sniper.steadySec[this.difficulty]} s${this.sniperSettled ? '' : ', crosshair settling'}` : `sniper: scoping @${enemy.id} at ${Math.round(c.enemyDist)} m`;
     if (want === 'rocket' && rocket && rocket.mag === 0 && enemy) {
       want = bestGun(me.inv, c.enemyDist, 8, this.sniperM(me));
       why = `${want}: no time to reload the rocket`;

@@ -4,7 +4,7 @@ import { NEEDS_GPU, ON_CI } from './gpu';
 test.skip(ON_CI, NEEDS_GPU);
 
 /**
- * Sniper rifle: buy it at the shop ($650), draw it, scope in (3.5x zoom + the sniper overlay), and drop a bot with a
+ * Sniper rifle: buy it at the shop ($800), draw it, scope in (3.5x zoom + the sniper overlay), and drop a bot with a
  * scoped headshot. Screenshots: the model (hip, first person), the scope view, a bot's scope glint aimed at us.
  * SNIPER_SHOTS=<dir> also copies them there (for review).
  */
@@ -54,7 +54,7 @@ test('sniper: buy, scope, one-shot headshot; glint', async ({ page }) => {
   await expect(page.getByText('E  Shop')).toBeVisible();
   await page.keyboard.press('KeyE');
   await expect(page.getByTestId('panel')).toBeVisible();
-  await expect(page.getByTestId('buy-sniper')).toHaveAttribute('aria-label', /^Sniper rifle, \$650/);
+  await expect(page.getByTestId('buy-sniper')).toHaveAttribute('aria-label', /^Sniper rifle, \$800/);
   await page.getByTestId('buy-sniper').hover();
   await page.waitForTimeout(300);
   await shot(page, 'shop');

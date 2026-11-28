@@ -191,3 +191,14 @@ export function adsFov(baseFov: number, kind: WeaponKind, ads: number): number {
 
 /** Recoil kick in view (camera punch) for `since` s after a shot: snappier, larger for big guns. */
 export const PUNCH_SCALE: Record<WeaponKind, number> = { fists: 0, pistol: 1, smg: 0.55, shotgun: 2.2, rifle: 0.9, rocket: 2.8, sniper: 2.4 };
+/**
+ * Camera punch impulse (rad) for one shot. Aiming softens it (0.6×), except the scoped sniper (balance 2026-11-28,
+ * user: "way more recoil"): through the scope the bolt gun bucks hard, ~1.4° of visual jump on top of the 6° aim
+ * climb (that one moves the real aim; recoil.ts recovers part of it), springing back over ~0.3 s.
+ */
+export function shotPunch(weapon: WeaponKind, scoped: boolean): number {
+  const s = PUNCH_SCALE[weapon] ?? 1;
+  if (weapon === 'sniper' && scoped) return SNIPER_SCOPE_PUNCH;
+  return 0.006 * s * (scoped ? 0.6 : 1);
+}
+export const SNIPER_SCOPE_PUNCH = 0.036;
