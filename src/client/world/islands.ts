@@ -17,7 +17,7 @@ import { dressBackdrop, dressIsland } from './dressing';
 import type { Scatter } from './scatter';
 import { centerPlacements, islandPlacements, quayClusters, quayFrame } from './clusters';
 import type { PropLayer } from './propLayer';
-import { pbrAlbedo, pbrSample, worldNoise } from './pbr';
+import { pbrAlbedo, pbrSample, worldNoise, worldNoise2 } from './pbr';
 import { applyWet } from './wetness';
 import { type Footprint, islandSurface, makeRng, yardTopTex } from './textures';
 import { raycastProxies } from './raycastProxy';
@@ -72,18 +72,21 @@ function islandTopMaterial(R: number) {
   const halo = texture(surf.masks, uv()).level(float(3)); // ~0.7 m/texel: a wide soft halo around the beds
   // the scan's relief (luminance ≈ 1 on average): trowel ridges / pits drive edge breakup, paint wear, roughness
   const conL = luminance(con.albedo).div(0.13);
-  const edgeN = worldNoise(0.8).mul(0.6).add(worldNoise(2.9, 'g').mul(0.4)).sub(0.5);
+  // GPU budget: the slab covers most of the screen; noises share fetches (r + g of one sample) and the overlay is
+  // sampled once (each worldNoise / texture() call is its own fetch)
+  const n08 = worldNoise2(0.8), n03 = worldNoise2(0.03), n16 = worldNoise2(0.16), ovS = ov(surf);
+  const edgeN = n08.r.sub(0.5);
   const gk = smoothstep(0.3, 0.6, mk.a.add(edgeN.mul(0.5)));
   const ks = smoothstep(0.3, 0.6, mk.r.add(edgeN.mul(0.45)).add(luminance(snd.albedo).div(0.181).sub(1).mul(0.12)));
   const kg = smoothstep(0.3, 0.6, mk.g.add(edgeN.mul(0.5)));
-  // macro: ~140 m warm/cool drift, ~33 m and ~9 m brightness (no visible repeat of the 2.6 m tile)
-  const m1 = worldNoise(0.03), m2 = worldNoise(0.11, 'g'), m3 = worldNoise(0.007);
+  // macro: ~33 m warm/cool drift and brightness, ~6 m brightness (no visible repeat of the 2.6 m tile)
+  const m1 = n03.r, m2 = n16.g, m3 = n03.g;
   // a little of the scan's own hue (brown aggregate, rust spots) over a neutral warm grey
   const hue = con.albedo.div(luminance(con.albedo).max(1e-3)).pow(vec3(0.35, 0.35, 0.35));
   let alb: THREE.Node<'vec3'> = vec3(0.3, 0.3, 0.295).mul(hue).mul(conL.pow(0.9)).mul(mix(float(0.84), float(1.1), m1)).mul(mix(float(0.86), float(1.07), m2));
   alb = alb.mul(mix(vec3(1.03, 1.0, 0.95), vec3(0.97, 0.98, 1.0), m3));
   // traffic grime: soft dark-brown patches a few metres across, darkest in the slab's pits
-  const grime = smoothstep(0.5, 0.78, worldNoise(0.21)).mul(smoothstep(1.25, 0.7, conL).mul(0.5).add(0.5));
+  const grime = smoothstep(0.5, 0.78, n16.r).mul(smoothstep(1.25, 0.7, conL).mul(0.5).add(0.5));
   alb = mix(alb, alb.mul(vec3(0.66, 0.6, 0.52)), grime.mul(0.42));
   // sand blown into the slab's low spots near the beds
   const spill = smoothstep(0.04, 0.35, halo.r).mul(smoothstep(1.05, 0.8, conL)).mul(float(1).sub(ks));
@@ -94,11 +97,11 @@ function islandTopMaterial(R: number) {
   const wet = mk.b;
   alb = alb.mul(mix(float(1), float(0.45), wet));
   // overlay paint / stains: thinner where the slab is pitted (worn markings), shaded by the slab's relief
-  const ovA = ov(surf).a.mul(conL.mul(1.6).sub(0.45).clamp(0.3, 1)).mul(float(1).sub(gk.mul(0.6)));
-  alb = mix(alb, ov(surf).rgb.mul(conL.pow(0.5)), ovA);
+  const ovA = ovS.a.mul(conL.mul(1.6).sub(0.45).clamp(0.3, 1)).mul(float(1).sub(gk.mul(0.6)));
+  alb = mix(alb, ovS.rgb.mul(conL.pow(0.5)), ovA);
   // spray zone: the last ~1.5 m toward the quay edge stays damp (darker, glossier, patchy)
   const r = uv().sub(0.5).length().mul(2 * R);
-  const damp = smoothstep(R - 1.6, R - 0.1, r).mul(worldNoise(0.45, 'g').mul(0.6).add(0.4)).add(smoothstep(0.06, 0.4, halo.b).mul(0.35)).clamp(0, 1).mul(float(1).sub(wet));
+  const damp = smoothstep(R - 1.6, R - 0.1, r).mul(n08.g.mul(0.6).add(0.4)).add(smoothstep(0.06, 0.4, halo.b).mul(0.35)).clamp(0, 1).mul(float(1).sub(wet));
   alb = alb.mul(mix(float(1), float(0.74), damp));
   m.colorNode = alb;
   let nrm = mix(con.normal, grv.normal, gk);
@@ -120,6 +123,7 @@ function islandTopMaterial(R: number) {
   return applyWet(m, { puddles: true });
 }
 const ov = (surf: ReturnType<typeof islandSurface>) => texture(surf.overlay, uv());
+
 
 export type IslandsOut = { collidables: THREE.Object3D[]; root: THREE.Group };
 

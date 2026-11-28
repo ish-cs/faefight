@@ -6,7 +6,7 @@ import { CENTER_PROP_HALF, centerPropYaw } from '../../sim/physics';
 import { mat, StaticBatch } from './geo';
 import { goldGenProp, potionProp, supplyProp } from './mapProps';
 import { mats } from './materials';
-import { type PbrName, pbrSample, worldNoise } from './pbr';
+import { type PbrName, pbrSample, worldNoise, worldNoise2 } from './pbr';
 import { applyWet } from './wetness';
 import { centerTopTex } from './textures';
 
@@ -30,16 +30,18 @@ export function paintedTopMaterial(name: string, painted: THREE.Texture, set: Pb
   // paint = markings much brighter than the ground around them; the canvas's low mip ≈ that ground
   const ground = texture(painted, uv()).level(float(5)).rgb;
   const paint = smoothstep(0.08, 0.25, luminance(canvas).sub(luminance(ground)));
-  const wear = paint.mul(float(1).sub(smoothstep(0.55, 0.95, d.add(worldNoise(1.7, 'g').sub(0.5).mul(0.5)))));
-  const macro = mix(float(0.84), float(1.08), worldNoise(0.04)).mul(mix(float(0.93), float(1.04), worldNoise(0.13, 'g')));
+  // GPU budget: noises share fetches (r + g of one sample)
+  const n17 = worldNoise2(1.7), n13 = worldNoise2(0.13);
+  const wear = paint.mul(float(1).sub(smoothstep(0.55, 0.95, d.add(n17.g.sub(0.5).mul(0.5)))));
+  const macro = mix(float(0.84), float(1.08), worldNoise(0.04)).mul(mix(float(0.93), float(1.04), n13.g));
   const detail = d.pow(mix(float(set === 'asphalt' ? 0.55 : 0.8), float(0.3), paint));
   let col: THREE.Node<'vec3'> = mix(canvas, ground, wear.mul(0.85)).mul(detail).mul(macro);
   const r = uv().sub(0.5).length().mul(2 * R);
-  const damp = smoothstep(R - 1.6, R - 0.1, r).mul(worldNoise(0.45, 'g').mul(0.6).add(0.4));
+  const damp = smoothstep(R - 1.6, R - 0.1, r).mul(n17.r.mul(0.6).add(0.4));
   col = col.mul(mix(float(1), float(0.74), damp));
   m.colorNode = col;
   m.normalNode = normalMap(s.normal, vec2(1, 1));
-  let rough: THREE.Node<'float'> = float(0.88).sub(d.sub(1).mul(0.12)).add(worldNoise(0.12, 'g').sub(0.5).mul(0.16));
+  let rough: THREE.Node<'float'> = float(0.88).sub(d.sub(1).mul(0.12)).add(n13.r.sub(0.5).mul(0.16));
   rough = mix(rough, float(0.62), paint.sub(wear).clamp(0, 1)); // road paint is smoother than the ground
   m.roughnessNode = mix(rough, float(0.5), damp).clamp(0.05, 1);
   m.metalnessNode = float(0);

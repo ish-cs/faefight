@@ -172,6 +172,12 @@ export function noiseTex(): THREE.DataTexture {
   return noise;
 }
 
+/** worldNoise's two channels from ONE texture fetch (r and g are independent noises at the same scale). */
+export function worldNoise2(scale = 0.02): THREE.Node<'vec4'> {
+  const p = positionWorld;
+  return texture(noiseTex(), vec2(p.x.add(p.y.mul(0.71)), p.z.sub(p.y.mul(0.53))).mul(scale)) as unknown as THREE.Node<'vec4'>;
+}
+
 /** Low-frequency world noise (0..1) for macro variation; `scale` = cycles per metre / 1 tile = 1/scale m. */
 export function worldNoise(scale = 0.02, ch: 'r' | 'g' = 'r'): F {
   const p = positionWorld;

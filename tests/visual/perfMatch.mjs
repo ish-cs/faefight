@@ -39,10 +39,10 @@ async function run(quality) {
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.addInitScript((q) => {
     try {
-      localStorage.setItem('faefight.settings.v1', JSON.stringify({ v: 2, onboarding: { howToSeen: true }, video: { quality: q.q, dynamicResolution: false, competitive: q.c, motionBlur: q.mb } }));
+      localStorage.setItem('faefight.settings.v1', JSON.stringify({ v: 2, onboarding: { howToSeen: true }, video: { quality: q.q, dynamicResolution: false, competitive: q.c, motionBlur: q.mb, power: q.pw } }));
       if (q.m) localStorage.setItem('faefight.map', q.m); // --map=yard: the container-heavy template
     } catch { /* fresh profile */ }
-  }, { q: quality, c: competitive, m: arg('map', ''), mb: mblur });
+  }, { q: quality, c: competitive, m: arg('map', ''), mb: mblur, pw: arg('power', undefined) }); // --power=quality: no saver trims
   await page.goto(`${url}/?debug=1&bots=7&gputime=1${stress > 1 ? `&stress=${stress}` : ''}${arg('query', '') ? `&${arg('query', '')}` : ''}${params ? `&${params}` : ''}`);
   const t0 = Date.now();
   await page.getByTestId('play-easy').click();
