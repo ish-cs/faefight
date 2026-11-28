@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { cameraPosition, color, dot, exp, float, fog, luminance, max, mix, normalize, pmremTexture, positionView, positionWorld, pow, smoothstep, uniform, vec3, vec4 } from 'three/tsl';
+import { cameraPosition, color, dot, exp, float, fog, Fn, If, luminance, max, mix, normalize, pmremTexture, positionView, positionWorld, pow, smoothstep, uniform, vec3, vec4 } from 'three/tsl';
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
 import { SkyMesh } from 'three/addons/objects/SkyMesh.js';
 import { perfOff } from './perfFlags';
@@ -231,8 +231,15 @@ export class Lighting {
       if (!this.envNode) {
         const u = this.u;
         const a = pmremTexture(this.envSlots[0].texture).mul(u.envGainA), b = pmremTexture(this.envSlots[1].texture).mul(u.envGainB);
-        const env = mix(a, b, u.envW);
-        this.envNode = mix(env, vec3(luminance(env)), u.envDesat);
+        // a uniform branch: outside a blend (envW 0 or 1: noon, and between segments) only one probe is sampled;
+        // every PBR fragment evaluates the env node twice (radiance + irradiance), two probes doubled that cost
+        this.envNode = Fn(() => {
+          const env = vec3(0).toVar();
+          If(u.envW.lessThanEqual(0), () => { env.assign(a); })
+            .ElseIf(u.envW.greaterThanEqual(1), () => { env.assign(b); })
+            .Else(() => { env.assign(mix(a, b, u.envW)); });
+          return mix(env, vec3(luminance(env)), u.envDesat);
+        })();
         this.scene.environmentNode = this.envNode;
       }
       this.scene.environmentIntensity = this.envIntensity();
