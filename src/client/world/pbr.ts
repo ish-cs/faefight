@@ -62,7 +62,7 @@ export async function preloadPbr(gpu: THREE.WebGPURenderer, quality: 'low' | 'hi
  * createImageBitmap (flipped at decode, so no flipY copy) before the world builds; a plain <img> texture is decoded
  * synchronously on the main thread at its first GPU upload. On failure the lazy TextureLoader path in load() runs.
  */
-const JPEG_SETS: PbrName[] = ['container', 'structure', 'apron'];
+const JPEG_SETS: PbrName[] = ['container', 'structure'];
 let bitmaps: THREE.ImageBitmapLoader | null = null; // made on first use (the constructor warns where createImageBitmap is missing, e.g. node tests)
 
 async function preloadJpeg(name: string, srgb: boolean) {

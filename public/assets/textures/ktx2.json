@@ -1,5 +1,8 @@
 {
  "maps": [
+  "apron/albedo",
+  "apron/normal",
+  "apron/arm",
   "asphalt/albedo",
   "asphalt/normal",
   "asphalt/arm",

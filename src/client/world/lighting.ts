@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { cameraPosition, color, dot, exp, float, fog, Fn, If, luminance, max, mix, normalize, pmremTexture, positionView, positionWorld, pow, smoothstep, uniform, vec3, vec4 } from 'three/tsl';
+import { cameraPosition, color, cubeTexture, dot, exp, float, fog, If, luminance, max, mix, normalize, pmremTexture, positionView, positionWorld, positionWorldDirection, pow, smoothstep, uniform, vec3, vec4 } from 'three/tsl';
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
 import { SkyMesh } from 'three/addons/objects/SkyMesh.js';
 import { perfOff } from './perfFlags';
@@ -136,28 +136,29 @@ export class Lighting {
     hazeHeightFalloff: uniform(0.012),
     /** brightness of the bounce hemisphere baked into the environment map (tweak, then buildEnvironment()) */
     envGround: uniform(12),
-    /** blend of the second env probe over the first (setDay: the cycle phase between two day keys) */
-    envW: uniform(0),
-    /** brightness normalisation of the two probes in use (each key's mean radiance → noon's; measured at load) */
-    envGainA: uniform(1),
-    envGainB: uniform(1),
     /** overcast: how far the ambient colour goes toward grey (setWeather) */
     envDesat: uniform(0),
   };
   /**
-   * The scene's IBL: two day-key env probes blended by the time of day, greyed by the storm. Set as
-   * scene.environmentNode (and the water's envNode); every input is a uniform or a fixed texture whose texels are
-   * replaced (GPU copy) when the cycle enters the next pair of keys: never a recompile or a rebinding (render
-   * bundles keep their bind groups).
+   * The scene's IBL: ONE env probe (envMix) whose texels are the time-of-day blend of two day keys, greyed by the
+   * storm. Set as scene.environmentNode (and the water's envNode); every input is a uniform or a fixed texture whose
+   * texels are re-rendered (blendEnv) as the cycle moves: never a recompile or a rebinding (render bundles keep their
+   * bind groups). Blending in the shader instead cost every PBR fragment a second probe (+~0.5 ms GPU at ultra,
+   * even behind a uniform If: TSL hoists the samples out of the branches).
    */
   envNode: THREE.Node<'vec3'> | null = null;
-  /** the two probes the env node samples (fixed textures; contents = the current segment's keys) */
-  private envSlots: THREE.RenderTarget[] = [];
+  private envPmrem: ReturnType<typeof pmremTexture> | null = null;
+  /** the probe every PBR fragment samples: blend of keys seg / seg+1 at w, each normalised to noon's level */
+  private envMix: THREE.RenderTarget | null = null;
+  /** renders envMix one mip level (6 faces) per call: a cube camera over a back-faced box sampling both keys */
+  private envRig: { cam: THREE.CubeCamera; box: THREE.Mesh; a: THREE.CubeTextureNode; b: THREE.CubeTextureNode; gA: THREE.UniformNode<'float', number>; gB: THREE.UniformNode<'float', number>; w: THREE.UniformNode<'float', number>; lod: THREE.UniformNode<'float', number> } | null = null;
+  /** blend state envMix should hold / mip levels of it still to render for that state */
+  private envWant = '';
+  private envMipsLeft = 0;
   /** one prefiltered env map per day key */
   private envKeys: THREE.RenderTarget[] = [];
   /** each key's mean radiance ÷ noon's (1 until measured) */
   private envLevel: number[] = ENV_KEYS.map(() => 1);
-  private envSeg = 0;
   /** current weather 0 (clear) .. 1 (storm) */
   weather = 0;
   /** time of day: 0 day → 1 night (setDay) */
@@ -220,28 +221,23 @@ export class Lighting {
    */
   buildEnvironment() {
     try {
-      for (const rt of [...this.envKeys, ...this.envSlots]) rt.dispose();
+      for (const rt of this.envKeys) rt.dispose();
+      this.envMix?.dispose();
       const pmrem = new THREE.PMREMGenerator(this.gpu);
       const scenes = ENV_KEYS.map((k) => this.envScene(k));
       this.envKeys = scenes.map((sc) => pmrem.fromScene(sc, 0.02));
-      // the two sampled slots start as noon → golden hour
-      this.envSlots = [pmrem.fromScene(scenes[0], 0.02), pmrem.fromScene(scenes[1], 0.02)];
-      this.envSeg = 0;
-      this.scene.environment = this.envSlots[0].texture;
-      if (!this.envNode) {
-        const u = this.u;
-        const a = pmremTexture(this.envSlots[0].texture).mul(u.envGainA), b = pmremTexture(this.envSlots[1].texture).mul(u.envGainB);
-        // a uniform branch: outside a blend (envW 0 or 1: noon, and between segments) only one probe is sampled;
-        // every PBR fragment evaluates the env node twice (radiance + irradiance), two probes doubled that cost
-        this.envNode = Fn(() => {
-          const env = vec3(0).toVar();
-          If(u.envW.lessThanEqual(0), () => { env.assign(a); })
-            .ElseIf(u.envW.greaterThanEqual(1), () => { env.assign(b); })
-            .Else(() => { env.assign(mix(a, b, u.envW)); });
-          return mix(env, vec3(luminance(env)), u.envDesat);
-        })();
+      // the sampled probe starts as noon (same PMREM target layout as the keys: blendEnv renders into its mips)
+      this.envMix = pmrem.fromScene(scenes[0], 0.02);
+      this.scene.environment = this.envMix.texture;
+      if (this.envPmrem) this.envPmrem.value = this.envMix.texture;
+      else {
+        this.envPmrem = pmremTexture(this.envMix.texture);
+        this.envNode = mix(this.envPmrem, vec3(luminance(this.envPmrem)), this.u.envDesat);
         this.scene.environmentNode = this.envNode;
       }
+      // compile + run the blend once now, synchronously (noon), so no pipeline is built mid-match
+      this.envWant = '';
+      this.blendEnv(0, 0, Infinity);
       this.scene.environmentIntensity = this.envIntensity();
       pmrem.dispose();
       void this.measureEnvLevels(scenes);
@@ -300,7 +296,7 @@ export class Lighting {
       if (!lv.every((x) => x > 1e-5 && Number.isFinite(x))) throw new Error(`bad levels ${lv.join(',')}`);
       this.envLevel = lv.map((x) => x / lv[0]);
       console.info(`[world/lighting] env probe levels (÷ noon): ${this.envLevel.map((x) => x.toFixed(3)).join(' ')}; peak ÷ mean ${hot.map((x) => x.toFixed(1)).join(' ')}`);
-      this.applyEnvGains();
+      this.envWant = ''; // re-blend with the measured gains
     } catch (err) {
       console.warn('[world/lighting] env probe levels not measured: probes blend unnormalised', err);
     } finally {
@@ -308,25 +304,46 @@ export class Lighting {
     }
   }
 
-  private applyEnvGains() {
-    this.u.envGainA.value = 1 / this.envLevel[this.envSeg];
-    this.u.envGainB.value = 1 / this.envLevel[this.envSeg + 1];
-  }
-
-  /** Point the two env slots at keys seg / seg+1: GPU copies of every face + mip into the same textures. */
-  private setEnvSegment(seg: number) {
-    if (seg === this.envSeg || this.envSlots.length < 2 || this.envKeys.length < ENV_KEYS.length) return;
-    for (let s = 0; s < 2; s++) {
-      const src = this.envKeys[seg + s].texture, dst = this.envSlots[s].texture;
-      const mips = Math.min(src.mipmaps.length, dst.mipmaps.length);
-      for (let l = 0; l < mips; l++) {
-        // a cube texture's `image` is its six faces (no width): the size comes from the PMREM mip chain
-        const size = src.mipmaps[l].width;
-        this.gpu.copyTextureToTexture(src, dst, new THREE.Box3(new THREE.Vector3(0, 0, 0), new THREE.Vector3(size, size, 6)), null, l, l);
-      }
+  /**
+   * Bring envMix toward the blend of keys seg / seg+1 at w (quantised to 1/64: ~1.5 % ambient steps, invisible),
+   * rendering at most `budget` mip levels (6 faces each) per call; per frame 1 keeps the cost to a few tiny draws.
+   */
+  private blendEnv(seg: number, w: number, budget = 1) {
+    const mix0 = this.envMix, keys = this.envKeys;
+    if (!mix0 || keys.length < ENV_KEYS.length) return;
+    const wq = Math.round(w * 64) / 64;
+    const gA = 1 / this.envLevel[seg], gB = 1 / this.envLevel[seg + 1];
+    const want = `${seg}:${wq}:${gA}:${gB}`;
+    if (want !== this.envWant) { this.envWant = want; this.envMipsLeft = mix0.texture.mipmaps.length || 1; }
+    if (!this.envMipsLeft) return;
+    // PMREM targets are cube render targets (six faces × mips); the typings call their texture a plain Texture
+    const cubeOf = (rt: THREE.RenderTarget) => rt.texture as unknown as THREE.CubeTexture;
+    let rig = this.envRig;
+    if (!rig) {
+      const a = cubeTexture(cubeOf(keys[0])), b = cubeTexture(cubeOf(keys[1]));
+      const gAu = uniform(1), gBu = uniform(1), wu = uniform(0), lod = uniform(0);
+      const dir = positionWorldDirection;
+      const m = new THREE.NodeMaterial();
+      m.name = 'envBlend';
+      m.fragmentNode = vec4(mix(a.sample(dir).level(lod).rgb.mul(gAu), b.sample(dir).level(lod).rgb.mul(gBu), wu), 1);
+      m.side = THREE.BackSide;
+      m.blending = THREE.NoBlending;
+      m.depthTest = m.depthWrite = false;
+      const box = new THREE.Mesh(new THREE.BoxGeometry(), m);
+      rig = { cam: new THREE.CubeCamera(0.1, 100, mix0 as unknown as ConstructorParameters<typeof THREE.CubeCamera>[2]), box, a, b, gA: gAu, gB: gBu, w: wu, lod };
+      this.envRig = rig;
     }
-    this.envSeg = seg;
-    this.applyEnvGains();
+    rig.cam.renderTarget = mix0 as unknown as typeof rig.cam.renderTarget;
+    rig.a.value = cubeOf(keys[seg]);
+    rig.b.value = cubeOf(keys[seg + 1]);
+    rig.gA.value = gA; rig.gB.value = gB; rig.w.value = wq;
+    const mips = mix0.texture.mipmaps.length || 1;
+    for (; this.envMipsLeft > 0 && budget > 0; this.envMipsLeft--, budget--) {
+      const l = mips - this.envMipsLeft;
+      rig.lod.value = l;
+      rig.cam.activeMipmapLevel = l;
+      rig.cam.update(this.gpu, rig.box);
+    }
   }
 
   /** How bright the ambient is now relative to the clear late-morning key (time of day × weather). */
@@ -362,8 +379,7 @@ export class Lighting {
   setDay(look: DayLook, phase = 0) {
     const d = this.day, r = DAY0, k = look.light / r.light, amb = look.env / r.env;
     const eb = envBlend(phase);
-    this.setEnvSegment(eb.seg);
-    this.u.envW.value = eb.w;
+    this.blendEnv(eb.seg, eb.w);
     d.sun = CLEAR.sun * k;
     ratioTint(CLEAR.sunColor, look.lightC, r.lightC, d.sunColor);
     d.hemi = CLEAR.hemi * amb;

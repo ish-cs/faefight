@@ -57,14 +57,16 @@ function labelSprite(text: string, bg: string): THREE.Sprite {
  * toward the quay edge.
  */
 function islandTopMaterial(R: number) {
-  // Texture budget: a WebGPU fragment stage may bind 16 textures and ultra is at exactly 16 (2 env probes, 4 shadow
-  // cascades, wetness, apron/gravel albedo + normal, sand + grass albedo, masks, overlay, noise): any new sample here
-  // breaks the ultra slab (shoot ultra after touching this).
+  // Texture budget: a WebGPU fragment stage may bind 16 textures; ultra is at 15 (env probe, 4 shadow cascades,
+  // wetness, apron/gravel albedo + normal, sand + grass albedo, masks, overlay, noise): over 16 the pipeline fails and
+  // the slab vanishes (shoot ultra after touching this). GPU: the slab covers most of the screen, keep fetches lean.
   const surf = islandSurface(R, ISLAND_DECOR);
   const m = new THREE.MeshStandardNodeMaterial();
   m.name = 'islandTop';
   const w = positionWorld.xz;
-  const con = pbrSample('apron', w.div(2.6), true, true);
+  // no texture bombing on the apron (GPU budget: −3 fetches over most of the screen); the three macro noises below
+  // and the decor already hide its 2.6 m repeat
+  const con = pbrSample('apron', w.div(2.6), false, true);
   const grv = pbrSample('gravel', w.div(1.6), true, true);
   const snd = pbrSample('sand', w.div(2.2), true, true);
   const grass = pbrAlbedo('grass', w.div(2.6));
@@ -105,8 +107,7 @@ function islandTopMaterial(R: number) {
   alb = alb.mul(mix(float(1), float(0.74), damp));
   m.colorNode = alb;
   let nrm = mix(con.normal, grv.normal, gk);
-  // sand: the gravel's grain, flattened (a sand normal map is the 17th texture on ultra since the env is two probes;
-  // WebGPU's per-stage limit is 16 → the slab pipeline fails and the slab vanishes)
+  // sand: the gravel's grain, flattened (no sand normal map: one fetch + one binding less)
   nrm = mix(nrm, mix(grv.normal, vec3(0.5, 0.5, 1), 0.55), ks);
   nrm = mix(nrm, vec3(0.5, 0.5, 1), kg.mul(0.5));
   nrm = mix(nrm, vec3(0.5, 0.5, 1), wet.mul(0.9));

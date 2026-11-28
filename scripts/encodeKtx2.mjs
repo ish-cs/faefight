@@ -19,7 +19,11 @@ const ROOT = 'public/assets/textures';
 const only = process.argv.slice(2);
 // JPEG-only sets: the baked container atlas (unique UVs, crisp stencils, livery mask in arm.b) came out visibly
 // blocky as KTX2 in every mode tried (ETC1S, UASTC ± RDO) while its JPEGs are clean, and its 3 × 1K maps are small
-const JPEG_ONLY = new Set(['container', 'structure', 'apron']); // structure: same baked-atlas pipeline (bunker + quay); apron: island slab scan (KTX2 blockiness up close)
+const JPEG_ONLY = new Set(['container', 'structure']); // structure: same baked-atlas pipeline (bunker + quay)
+// albedo as UASTC (→ BC7) instead of ETC1S: the island slab repaints the apron scan from its luminance ÷ 0.13 and its
+// chroma ÷ luminance, which magnified ETC1S's 4×4 endpoint quantisation into visible blocks (2K JPEG was 4× the VRAM
+// and cost ~0.25 ms GPU on high; 1K UASTC looks the same up close)
+const UASTC_ALBEDO = new Set(['apron']);
 const sets = readdirSync(ROOT).filter((d) => statSync(join(ROOT, d)).isDirectory() && !JPEG_ONLY.has(d) && (!only.length || only.includes(d)));
 // Block-compressed GPU formats need the base level to be a multiple of 4 in both axes (WebGPU rejects the texture
 // otherwise: linen is 1024×1026). Resample (nearest, keeps tiling) down to the multiple of 4 below.
@@ -41,6 +45,7 @@ const imageDecoder = async (buf) => {
 const OPTS = {
   albedo: { isUASTC: false, qualityLevel: 200, compressionLevel: 2, isPerceptual: true },
   arm: { isUASTC: false, qualityLevel: 200, compressionLevel: 2, isPerceptual: false },
+  albedoUastc: { isUASTC: true, needSupercompression: true, uastcLDRQualityLevel: 2, enableRDO: true, rdoQualityLevel: 1.0, isPerceptual: true },
   // UASTC + rate-distortion optimisation: keeps normal precision, RDO makes the Zstd stage effective
   normal: { isUASTC: true, isNormalMap: true, needSupercompression: true, uastcLDRQualityLevel: 2, enableRDO: true, rdoQualityLevel: 1.5, isPerceptual: false },
 };
@@ -51,7 +56,8 @@ for (const set of sets) {
     let buf;
     try { buf = readFileSync(src); } catch { continue; }
     const t0 = Date.now();
-    const out = await encodeToKTX2(new Uint8Array(buf), { ...OPTS[map], generateMipmap: true, isYFlip: true, imageDecoder });
+    const opts = map === 'albedo' && UASTC_ALBEDO.has(set) ? OPTS.albedoUastc : OPTS[map];
+    const out = await encodeToKTX2(new Uint8Array(buf), { ...opts, generateMipmap: true, isYFlip: true, imageDecoder });
     writeFileSync(join(ROOT, set, `${map}.ktx2`), out);
     jpgBytes += buf.length; ktxBytes += out.length;
     console.log(`${set}/${map}: ${(buf.length / 1024).toFixed(0)} KB jpg → ${(out.length / 1024).toFixed(0)} KB ktx2 (${Date.now() - t0} ms)`);
