@@ -16,7 +16,7 @@ const rival = (o: Partial<RivalBrief> = {}): RivalBrief => ({
 const facts = (o: Partial<CommandFacts> = {}): CommandFacts => ({
   now: 100, diff: 'hard', storm: false, suddenDeath: false, hp: 100, shield: 50, cash: 200, gun: true, kit: 3,
   trapped: false, intruder: null, hurtAgo: 30, offensive: true, target: 2, window: null, outranged: false,
-  bankAt: 500, healAt: 65, rivals: [rival()], ...o,
+  bankAt: 500, banks: true, healAt: 65, rivals: [rival()], ...o,
 });
 
 describe('rule commander (intent.ts decide)', () => {
@@ -47,6 +47,8 @@ describe('rule commander (intent.ts decide)', () => {
     expect(decide(facts({ gun: false }), 4).macro).toBe('regear');
     expect(decide(facts({ kit: 0, outranged: true }), 4)).toMatchObject({ macro: 'regear', range: 'long' });
     expect(decide(facts({ cash: 800 }), 4).macro).toBe('bankThenPush');
+    expect(decide(facts({ cash: 800, banks: false }), 4).macro).toBe('push');
+    expect(decide(facts({ kit: 1 }), 4).macro).toBe('push'); // a partial kit still pushes
     expect(decide(facts(), 4)).toMatchObject({ macro: 'push', target: 2 });
     expect(decide(facts({ offensive: false }), 4).macro).toBe('hold');
   });
