@@ -255,3 +255,44 @@ describe('fix 6: Hard holds rifle fire across the water past drive.crossFire', (
     expect(pulls('hard', v3(0, 2, -13), v3(0, 2, 13))).toBeGreaterThan(0);
   });
 });
+
+describe('fix 3b / 4b: no standing still on a bag out of reach, or on a bridge tip with no decks', () => {
+  test('walking at a bag 6 s+ without getting closer: given up a while (a bag on a deck it cannot get onto)', () => {
+    const b = bot('pro');
+    const bagAt = at(3, 24);
+    b.nearestLoot = () => bagAt; b.nearestCrate = () => null; b.goTo = () => ({ dir: v3(0, 0, 1) });
+    const c = (now: number) => ({ me: { pos: at(3, 13), equipped: 'rifle' }, view: { now } }) as never;
+    expect(b.doLoot(c(100)).dir).not.toBeNull();
+    expect(b.doLoot(c(103)).dir).not.toBeNull();
+    expect(b.doLoot(c(106.5)).dir).toBeNull();
+    expect(b.lootBans.length).toBe(1);
+  });
+  test('idle on a bridge with 0 decks for drive.tipSec: walk back to its island; cut off: swim home unless that death is final', () => {
+    expect(PARAM_RANGES['drive.tipSec']).toBeDefined();
+    const mk = (stand: number[]) => {
+      const b = bot('pro');
+      b.nav = { ...b.nav, nodeAt: () => -1, standNodes: () => stand, nodes: [{ center: at(40, 0), groundY: 2, radius: 20 }] };
+      b.goTo = (p: Vec3) => ({ dir: v3(Math.sign(p.x), 0, 0) });
+      return b;
+    };
+    const c = (now: number, o: { sd?: boolean; decks?: number } = {}) => ({
+      me: { pos: at(10, 0), alive: true, inv: { pieces: { scaffold: o.decks ?? 0 } } }, enemy: null, home: { index: 0, center: at(-40, 0) },
+      view: { now, suddenDeath: o.sd ?? false, sealed: [false], groundAt: () => 2 },
+    }) as never;
+    const idle = { dir: null };
+    const b = mk([0]);
+    expect(b.tipAct(c(100), idle)).toBeNull();
+    expect(b.tipAct(c(100 + DEFAULT_BOT_PARAMS.drive.tipSec + 0.1), idle).dir.x).toBe(1);
+    const d = mk([0]);
+    d.tipAct(c(100, { decks: 2 }), idle);
+    expect(d.tipAct(c(120, { decks: 2 }), idle)).toBeNull();
+    const cut = mk([]);
+    cut.goTo = () => ({ dir: null });
+    cut.tipAct(c(100), idle);
+    expect(cut.tipAct(c(110), idle).dir.x).toBeLessThan(0);
+    const sd = mk([]);
+    sd.goTo = () => ({ dir: null });
+    sd.tipAct(c(100, { sd: true }), idle);
+    expect(sd.tipAct(c(110, { sd: true }), idle)).toBeNull();
+  });
+});

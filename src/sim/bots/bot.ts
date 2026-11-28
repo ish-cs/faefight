@@ -69,6 +69,10 @@ const BUY_RETRIES = 2;
 const BUY_BACKOFF_SEC = 20;
 const ARRIVE = 0.6;
 const USE_RANGE = ECONOMY.interactRadius - 0.2;
+/** Walking at a loot bag this long without getting 0.5 m closer: banned from nearestLoot for LOOT_BAN_SEC. */
+const LOOT_STALL_SEC = 6, LOOT_BAN_SEC = 60;
+/** Arrive radius walking back off a bridge onto its island: well onto the land. */
+const isl0R = (nav: Nav, p: Vec3) => Math.max(2, (nav.nodes[nav.nodeAt(p)]?.radius ?? 6) - 4);
 /** A dry sniper drawn at the counter for its box stays in hand this long (a buy gap or two). */
 const RESTOCK_DRAW_SEC = 2;
 /** Vault this close (m), e.g. from the shop next to it: the level is bought on the same trip (VaultParams.upgradeNear). */
@@ -429,6 +433,12 @@ export class Bot {
   private aimLost: { at: Vec3; until: number } | null = null;
   /** Last time my aim left someone for whoever just hit me (aim.hurtSec), for the brain panel. */
   answerNote: { t: number; text: string } | null = null;
+  /** Out on a bridge (off every island) with no decks since (tipAct); the swim home when no walk back is left. */
+  private tipSince: number | null = null;
+  private tipSwim: Vec3 | null = null;
+  /** A loot bag I've been walking to without getting closer (doLoot), and bags given up on that way until `until`. */
+  private lootTry: { pos: Vec3; best: number; at: number } | null = null;
+  private lootBans: { pos: Vec3; until: number }[] = [];
   /** Drew my dry sniper at the counter for its box (until then it stays in hand). */
   private restockDrawUntil = 0;
   /** Where sdHoldAct holds out (brain panel). */
@@ -604,6 +614,9 @@ export class Bot {
     // (A rival in sight across the water isn't a fight: one 90 m off held a PRO still 3 min, ffa8-pro seed 5.)
     const rescue = this.strandedAct(ctx);
     if (rescue && !ctx.danger) { act = rescue; this.moveSrc = 'stranded'; }
+    // Idle out on a bridge with no decks (drive.tipSec): walk back off it (cognition P2b: PROs froze 300-650 s on tips).
+    const tip = this.tipAct(ctx, act);
+    if (tip) { act = tip; this.moveSrc = 'bridgeTip'; }
     // An enemy spike trap in my way with nobody in sight: shoot it out before walking on.
     if (!ctx.enemy && !act.shootAt && !act.build && !act.trap) {
       const spikes = this.trapInWay(ctx, act.dir);
@@ -841,7 +854,7 @@ export class Bot {
     }
     turned(was, dir, 'rimRescue');
     // Stranded with no way home at all: walk off into the water toward home (the respawn puts me back there).
-    const ditch = this.strandedDitch(ctx);
+    const ditch = this.strandedDitch(ctx) ?? this.tipSwim;
     this.ditching = ditch !== null;
     if (ditch) { dir = ditch; jump = false; act = { ...act, sprint: true }; this.moveSrc = 'ditch'; }
     this.moveDir = dir;
@@ -1916,6 +1929,7 @@ export class Bot {
       const d = dist2D(p, c.me.pos);
       if (d >= bestD || p.y < c.view.waterY + 0.2) continue;
       if (this.healDrops.some((h) => dist2D(h.pos, p) < 3)) continue; // dropped to make room for a heal
+      if (this.lootBans.some((b) => b.until > c.view.now && dist2D(b.pos, p) < 1)) continue; // walked at it, got no closer
       // Out past the storm's safe line: stormFence never lets me walk there (a bag I'd stand and stare at).
       const st = c.view.storm;
       if (st && this.difficulty !== 'easy' && Math.hypot(p.x - st.x, p.z - st.z) > this.stormSafeR(st) - 0.5) continue;
@@ -3223,6 +3237,14 @@ export class Bot {
       return { dir: null, shootAt: crate.center };
     }
     if (!bag) { this.nextScoreAt = c.view.now; return IDLE; }
+    // Walking at it LOOT_STALL_SEC without getting closer (a bag on a deck I can't get onto, past an edge): give it up a while.
+    const now = c.view.now, d = dist2D(bag, c.me.pos), t = this.lootTry;
+    if (!t || dist2D(t.pos, bag) > 1 || d < t.best - 0.5) this.lootTry = { pos: clone(bag), best: Math.min(d, t && dist2D(t.pos, bag) <= 1 ? t.best : Infinity), at: now };
+    else if (now - t.at > LOOT_STALL_SEC && d > 1) {
+      this.lootBans.push({ pos: clone(bag), until: now + LOOT_BAN_SEC });
+      this.lootTry = null; this.nextScoreAt = now;
+      return IDLE;
+    }
     return this.goTo(bag, 0.3);
   }
 
@@ -3995,6 +4017,31 @@ export class Bot {
     return v3(behind.x, c.home.groundY, behind.z);
   }
 
+  /**
+   * Out on a bridge (off every island, on a deck) with no decks to lay, nobody in sight, and my goal standing still for
+   * drive.tipSec: walk back to the island it hangs off. No walk back (a cut-off deck): swim home, when a death there only
+   * means a respawn (not in sudden death, not with my bunker sealed); else hold. Cognition P2b: PROs with 0 decks and
+   * ~$13 stood 300-650 s on bridge tips (mixed ×120 seeds 44, 53, 76); the stranded rescue only works from an island.
+   */
+  private tipAct(c: Ctx, act: Act): Act | null {
+    const me = c.me, now = c.view.now, S = this.P.drive.tipSec;
+    this.tipSwim = null;
+    const off = this.nav.nodeAt(me.pos) < 0 && c.view.groundAt(me.pos.x, me.pos.z) !== null;
+    if (!(S > 0) || !off || (me.inv.pieces.scaffold ?? 0) > 0 || c.enemy || me.hook || me.mv?.pull || !me.alive) { this.tipSince = null; return null; }
+    this.tipSince ??= now;
+    if (act.dir || act.build || act.shootAt || act.shop || now - this.tipSince < S) return null;
+    let best: Vec3 | null = null, bestD = Infinity;
+    for (const n of this.nav.standNodes(me.pos)) {
+      const isl = this.nav.nodes[n], d = dist2D(isl.center, me.pos);
+      if (d < bestD) { bestD = d; best = v3(isl.center.x, isl.groundY, isl.center.z); }
+    }
+    const walk = best ? this.goTo(best, isl0R(this.nav, best)) : null;
+    if (walk?.dir) return { ...walk, sprint: true };
+    if (c.view.suddenDeath || c.view.sealed[c.home.index]) return null;
+    this.tipSwim = norm(flat(sub(c.home.center, me.pos)));
+    return { dir: this.tipSwim, sprint: true };
+  }
+
   /** `want`, or the heading closest to it whose ground 2.5 m ahead is dry land or a deck; null if none is. */
   private landward(from: Vec3, want: Vec3): Vec3 | null {
     for (const a of [0, 0.8, -0.8, 1.6, -1.6, 2.4, -2.4]) {
@@ -4214,7 +4261,9 @@ export class Bot {
     if (!lee) return null;
     this.sdHoldNote = 'in the lee of my bunker, away from the centre';
     const walk = this.goTo(lee, 1.5);
-    return walk.dir ? { ...walk, sprint: true } : { dir: null, face: v3(st.x, c.me.pos.y + 1.5, st.z) };
+    if (walk.dir) return { ...walk, sprint: true };
+    // No walk there (and not there yet): not a hold spot.
+    return dist2D(c.me.pos, lee) <= 2 ? { dir: null, face: v3(st.x, c.me.pos.y + 1.5, st.z) } : null;
   }
 
   /** Bridging to the center island ahead of the storm (medium+, from STORM_PREP_SEC before sudden death). */
