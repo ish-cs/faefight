@@ -704,21 +704,24 @@ export const DISCIPLINE: DisciplineParams = {
   kitShop: D(0, 0, 0, 0.95),
 };
 
-// Strategic intent (intent.ts, bot-cognition P2). Shadow on every tier by default: the commander decides and shows its
-// plan in the brain panel, play is bit-identical to the brain without it. live ≥ 0.5 lets the plan bias the goal pick.
+// Strategic intent (intent.ts, bot-cognition P2/P2b). Live on every tier: the plan biases the goal pick and names the
+// rival (live 0 = shadow: the commander only shows its plan, play bit-identical to the brain without it). No bridge
+// bias under any macro (mixed ×60, 2026-11-28): with it a PUSH bridged out short of decks and stranded the PRO on a
+// bridge tip or the center ("can't walk home"), decisive 26/60 → 40/60 without it, freezes 25 → 16 games.
 export const COGNITION: CognitionParams = {
-  live: D(0, 0, 0, 0),
+  live: D(1, 1, 1, 1),
   commitSec: D(8, 6, 4, 3),
   bias: {
-    push: { bridge: 0.1, attack: 0.1, seal: 0.1 },
-    sealNow: { seal: 0.35, attack: 0.2, bridge: 0.15 },
+    push: { bridge: 0, attack: 0.1, seal: 0.1 },
+    sealNow: { seal: 0.35, attack: 0.2, bridge: 0 },
     bankThenPush: { bank: 0.3, shop: 0.1 },
     disengageHeal: { heal: 0.3, disengage: 0.2 },
-    flank: { bridge: 0.2, attack: 0.1 },
+    flank: { bridge: 0, attack: 0.1 },
     rotate: { storm: 0.3, contest: 0.1 },
-    regear: { shop: 0.3 },
+    // Bank as much as shop: a REGEAR at my vault with cash to bank or a level to buy keeps the brain's order (botVault).
+    regear: { shop: 0.3, bank: 0.3 },
     hold: { defend: 0.15 },
-    hunt: { attack: 0.3, bridge: 0.15, fight: 0.1 },
+    hunt: { attack: 0.3, bridge: 0, fight: 0.1 },
     thirdParty: { attack: 0.2, fight: 0.1 },
   },
 };

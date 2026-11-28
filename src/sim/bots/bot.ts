@@ -2471,8 +2471,9 @@ export class Bot {
       if ((g === 'disengage' || g === 'storm' || g === 'cover') && base > 0) survival = true;
       if (base <= 0 && g !== best) { rows?.push({ goal: g, raw, driven, base, noise: 0, sticky: 0, score: base, rule }); continue; }
       const noise = this.goalNoise(g, now), sticky = g === this.goal ? D.sticky[this.difficulty] : 0;
-      const s = base + noise + sticky + (this.goalBias ? this.goalBias(g, c.view) : 0) + (plan ? goalBias(plan, g, this.P) : 0);
-      rows?.push({ goal: g, raw, driven, base, noise, sticky, score: s, rule });
+      const planB = plan ? goalBias(plan, g, this.P) : 0;
+      const s = base + noise + sticky + (this.goalBias ? this.goalBias(g, c.view) : 0) + planB;
+      rows?.push({ goal: g, raw, driven, base, noise, sticky, plan: planB || undefined, score: s, rule });
       scored.push({ goal: g, score: s });
       if (s > bestScore) { bestScore = s; best = g; }
     }

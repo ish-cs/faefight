@@ -87,12 +87,14 @@ describe('intent layer in the bot', { timeout: 600_000 }, () => {
   const realCommand = (Bot.prototype as unknown as BotInside).command;
   afterEach(() => { (Bot.prototype as unknown as BotInside).command = realCommand; });
 
-  it('shadow mode (the default) leaves the match bit-identical to a bot without a commander', async () => {
+  const shadowP = withParams({ 'cognition.live.easy': 0, 'cognition.live.medium': 0, 'cognition.live.hard': 0, 'cognition.live.pro': 0 });
+
+  it('shadow mode (live 0) leaves the match bit-identical to a bot without a commander', async () => {
     let plans = 0;
-    const shadow = await run(7, 30 * 150, undefined, (bots) => { for (const b of bots) if (b.strategicIntent) plans++; });
+    const shadow = await run(7, 30 * 150, shadowP, (bots) => { for (const b of bots) if (b.strategicIntent) plans++; });
     expect(plans).toBeGreaterThan(1000); // the commander did run
     (Bot.prototype as unknown as BotInside).command = function () { /* no commander */ };
-    const none = await run(7, 30 * 150);
+    const none = await run(7, 30 * 150, shadowP);
     expect(shadow).toEqual(none);
   });
 
@@ -120,9 +122,8 @@ describe('intent layer in the bot', { timeout: 600_000 }, () => {
     expect(holds).toBeGreaterThan(changes * 20);
   });
 
-  it('live mode: the plan drives the goal pick (the match plays differently)', async () => {
-    const live = withParams({ 'cognition.live.easy': 1, 'cognition.live.medium': 1, 'cognition.live.hard': 1, 'cognition.live.pro': 1 });
-    const a = await run(7, 30 * 90, live), b = await run(7, 30 * 90);
+  it('live mode (the default): the plan drives the goal pick (the match plays differently from shadow)', async () => {
+    const a = await run(7, 30 * 90), b = await run(7, 30 * 90, shadowP);
     expect(a).not.toEqual(b);
   });
 });
