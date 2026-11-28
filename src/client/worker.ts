@@ -232,6 +232,12 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
         // Humans only (bots pick their own lines); unknown / botified ids are ignored like inputs.
         if (match && inputs.has(msg.playerId)) { match.wheel(msg.playerId, msg.id); recordOp({ k: 'wheel', id: msg.playerId, what: msg.id }); }
         break;
+      case 'intent':
+        // Applied between ticks and recorded, like setBot: the sim never waits for one (bots/intent.ts).
+        if (!match) throw new Error('intent before start');
+        match.setIntent(msg.playerId, msg.intent);
+        recordOp({ k: 'intent', id: msg.playerId, intent: msg.intent });
+        break;
       case 'practice':
         if (!match) throw new Error('practice before start');
         match.practiceCommand(msg.cmd);

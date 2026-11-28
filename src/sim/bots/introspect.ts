@@ -19,6 +19,7 @@ import { hpHealsHeld } from './heal';
 import { islandAt } from './nav';
 import type { Traits } from './personality';
 import { BUILD_TUNING as BT } from './build';
+import { intentLine } from './intent';
 import type { BotParams } from './params';
 import { GUNS, ownsGun, plugFor, plugSpot, sealKit, type Needs, type ShopStyle } from './plans';
 import type { AllyStatus, BotView, OtherStatus } from './view';
@@ -73,6 +74,11 @@ export type BrainDigest = {
   util?: string;
   /** Where it's looking and why (gaze.ts): the path, a glance, or eyes on an enemy it engages. */
   gaze?: string;
+  /**
+   * Strategic plan (intent.ts): "SEAL_NOW → @3 (their bunker is open, they're dead 6 s)", its seconds left, and whether
+   * the brain follows it (live) or the commander only shows it (shadow). Absent before the first plan or when dead.
+   */
+  intent?: { line: string; left: number; mode: 'live' | 'shadow' | 'outside' };
   /** Weapon it wants in hand and why ("rocket: reload it between fights"); absent when dead or not yet decided. */
   weapon?: string;
   /** Route ahead: [x, y, z] points from its feet. */
@@ -753,6 +759,13 @@ export function dockStep(d: DockPlan): string {
   return `Blowing out the pier under @${d.enemy}: into the water (${how}, section ${d.id})`;
 }
 
+function intentDigest(bot: Bot, me: PlayerState | undefined, now: number): Pick<BrainDigest, 'intent'> {
+  const i = bot.strategicIntent;
+  if (!i || !me?.alive) return {};
+  const mode = i.src !== 'code' ? 'outside' : bot.intentShadow ? 'shadow' : 'live';
+  return { intent: { line: intentLine(i).slice(0, 120), left: r1(Math.max(0, i.until - now)), mode } };
+}
+
 export function debugBrain(bot: Bot): BrainDigest {
   const I = inside(bot);
   const probe = (bot as unknown as { probe: BrainProbe | null }).probe;
@@ -823,6 +836,7 @@ export function debugBrain(bot: Bot): BrainDigest {
     ...healLine(I, me, now),
     ...utilLine(I, me, now),
     ...(me?.alive ? { gaze: I.gaze.note() } : {}),
+    ...intentDigest(bot, me, now),
     ...(me?.alive && I.weaponIntent ? { weapon: I.weaponIntent.why } : {}),
     path: me ? pathOf(I, p, me) : [],
     aim: docking ? [r1(dock!.at.x), r1(dock!.at.y), r1(dock!.at.z)] : aimPt ? [r1(aimPt.x), r1(aimPt.y + (view!.enemies.length ? 1.2 : 0)), r1(aimPt.z)] : null, fire: p.fire,

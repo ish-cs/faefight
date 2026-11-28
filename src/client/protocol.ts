@@ -7,6 +7,7 @@ import type { BuildRequest, Inventory, PieceKind, PlayerInput, Snapshot } from '
 import type { BrainDigest } from '../sim/bots/introspect';
 import type { RecordingLink, ReplayKind, ReplayMeta } from '../sim/replay/format';
 import type { WheelId } from '../sim/emotes';
+import type { StrategicIntent } from '../sim/bots/intent';
 
 /** main thread → worker */
 export type ToWorker =
@@ -41,6 +42,8 @@ export type ToWorker =
   | { type: 'preview'; playerId: number; req: BuildRequest; key: number }
   /** Emote / quick-chat wheel pick for a human player (already sanitized; the sim applies its own cooldown). */
   | { type: 'wheel'; playerId: number; id: WheelId }
+  /** A strategic intent for a bot seat from an advisor off the sim (bot-cognition: LLM commander / planner); recorded. */
+  | { type: 'intent'; playerId: number; intent: StrategicIntent }
   | { type: 'debug'; cmd: 'teleport'; x: number; z: number; id?: number }
   | { type: 'debug'; cmd: 'hazard'; id: number; amount: number; source?: 'bullet' | 'explosive' }
   | { type: 'debug'; cmd: 'give'; inv: Partial<Inventory>; id?: number }

@@ -35,6 +35,7 @@ import type { AllyStatus, BotView, OtherStatus } from './view';
 import { planUtility, utilAngles, utilReact, type UtilSituation } from './utilityPlan';
 import { chestOf, slitLines } from './slit';
 import { Gaze } from './gaze';
+import { decide, eventsKey, goalBias, isStrategicIntent, stillValid, type CommandFacts, type StrategicIntent } from './intent';
 import { BrainProbe, debugBrain, noteSwitch, type BrainDigest, type GoalSwitch, type ScoreRow } from './introspect';
 
 export type Goal =
@@ -400,6 +401,14 @@ export class Bot {
   glintNote: { t: number; id: number } | null = null;
   /** Per-enemy beliefs (belief.ts): their gun and range against me, damage to me, kills. */
   readonly beliefs = new Beliefs();
+  /**
+   * Strategic intent (intent.ts): the code commander's plan, one handed in from outside (replay op {k:'intent'}), the
+   * event key the plan was decided on, and when (re-decided when it expires or an event changes the key).
+   */
+  private intent: StrategicIntent | null = null;
+  private extIntent: StrategicIntent | null = null;
+  private cmdKey = '';
+  private cmdAt = -Infinity;
   private lastHealDropAt = -Infinity;
   private healDrops: { pos: Vec3; t: number }[] = [];
   private grid: { key: string; grid: BunkerGrid } | null = null;
@@ -555,6 +564,7 @@ export class Bot {
     this.sealRace(view);
     if (now >= this.nextScoreAt) this.chooseTarget(view);
     const ctx = this.context(view);
+    this.command(ctx);
     this.coverTrigger(ctx);
     if (now >= this.nextScoreAt) {
       const next = this.pick(ctx);
@@ -1268,6 +1278,9 @@ export class Bot {
       if (s > bestScore) { bestScore = s; best = f.id; }
     }
     if (best === null) { this.targetId = null; return; }
+    // A live intent names its rival (the rolls above still happen, so the rng stream is the same either way).
+    const plan = this.drivingIntent(view.now);
+    if (plan?.target != null && this.rivalFacts(view).some((f) => f.id === plan.target)) { this.targetId = plan.target; return; }
     if (cur > -Infinity && cur + commitment(this.t) >= bestScore) return;
     this.targetId = best;
   }
@@ -1781,6 +1794,72 @@ export class Bot {
    * Swap my strategy params mid-match (the human-proxy benchmark hands a re-run's bots new params at a mined moment).
    * Only strategy: aim feel and gun skill stay as built.
    */
+  /** The plan this bot follows now: a valid outside intent, else the code commander's own (null before the first one). */
+  get strategicIntent(): StrategicIntent | null { return this.extIntent ?? this.intent; }
+  /** Is the code commander's plan only shown (shadow), not followed? Outside intents are always followed. */
+  get intentShadow(): boolean { return !this.extIntent && this.P.cognition.live[this.difficulty] < 0.5; }
+
+  /** An intent from outside the sim (replay op / worker): it drives until it expires or goes stale (intent.stillValid). */
+  setIntent(i: StrategicIntent) {
+    if (!isStrategicIntent(i)) throw new Error(`Bot ${this.id}: malformed intent ${JSON.stringify(i)}`);
+    this.extIntent = { ...i };
+  }
+
+  /** The intent that biases the goal pick and rival choice now, or null (shadow mode, no plan yet). */
+  private drivingIntent(now: number): StrategicIntent | null {
+    if (this.extIntent && now < this.extIntent.until) return this.extIntent;
+    return this.P.cognition.live[this.difficulty] >= 0.5 ? this.intent : null;
+  }
+
+  /**
+   * The rule commander (intent.ts decide): keep the plan for cognition.commitSec, look again early on an event (my
+   * death or kill, a rival dying / coming back / out, a seal, cash past the bank line, the storm, being hit). Reads
+   * state only: no rng, so shadow mode leaves every other decision exactly as it was.
+   */
+  private command(c: Ctx) {
+    const { view, me } = c, now = view.now;
+    if (this.extIntent && !stillValid(this.extIntent, now, view.others)) this.extIntent = null;
+    const key = eventsKey({
+      deaths: me.deaths, alive: me.alive, kills: me.kills,
+      others: view.others.map((o) => o.eliminated ? 'x' : o.alive ? 'a' : 'd').join(''),
+      sealed: view.sealed.map((x) => x ? '1' : '0').join(''),
+      cashBand: Math.floor(me.inv.cash / this.P.discipline.bankTripAt), storm: !!view.storm, suddenDeath: !!view.suddenDeath,
+    });
+    const hurt = this.mem.lastHurtAt > this.cmdAt && now - this.cmdAt >= 1;
+    if (this.intent && now < this.intent.until && key === this.cmdKey && !hurt) return;
+    this.cmdKey = key;
+    this.cmdAt = now;
+    this.intent = decide(this.commandFacts(c), this.P.cognition.commitSec[this.difficulty]);
+  }
+
+  private commandFacts(c: Ctx): CommandFacts {
+    const { view, me, home } = c, now = view.now;
+    const facts = this.rivalFacts(view);
+    let intruder: number | null = null, seenAt = -Infinity;
+    for (const o of view.others) {
+      const s = o.alive ? this.mem.recent(o.id, now, INTRUDER_SEC) : null;
+      if (s && s.t > seenAt && dist2D(s.pos, home.center) < home.radius) { intruder = o.id; seenAt = s.t; }
+    }
+    return {
+      now, diff: this.difficulty, storm: !!view.storm, suddenDeath: !!view.suddenDeath,
+      hp: me.hp, shield: me.shield, cash: me.inv.cash, gun: ownsGun(me.inv), kit: sealKit(me.inv),
+      trapped: this.trapped(c), intruder,
+      hurtAgo: now - this.mem.lastHurtAt, offensive: this.offensive(c), target: this.targetId,
+      window: this.respawnWindow, outranged: this.outrangedLately(now) || !!this.beliefs.rifleUser(this.P.strength.outrangedM),
+      bankAt: this.P.discipline.bankTripAt, healAt: this.P.heal.safeHp[this.difficulty],
+      rivals: view.others.filter((o) => o.island !== me.island).map((o) => {
+        const f = facts.find((x) => x.id === o.id);
+        return {
+          id: o.id, island: o.island, alive: o.alive, eliminated: o.eliminated,
+          respawnIn: !o.alive && !o.eliminated && o.respawnAt !== null ? o.respawnAt - now : null,
+          sealed: view.sealed[o.island], trapped: !!o.trapped, reach: f?.reach ?? false,
+          openDoors: view.map[o.island].bunker.doorways.filter((d) => !doorBlocked(view.pieces, d)).length,
+          busy: f?.busy ?? false, onMyIsland: f?.onMyIsland ?? false,
+        };
+      }),
+    };
+  }
+
   retune(P: BotParams) {
     this.P = P;
     this.style = this.shopStyle();
@@ -2381,6 +2460,8 @@ export class Bot {
     // One pass, scoring and noise interleaved as before (score() can draw from the rng: fortSlots), so with every
     // discipline knob off the decisions are bit-identical to the old brain.
     let survival = false;
+    // A live strategic intent (intent.ts) biases the goals its macro names; shadow mode adds nothing (bit-identical).
+    const plan = this.drivingIntent(now);
     for (const g of GOALS) {
       if ((this.goalBan.get(g) ?? -Infinity) > now && !this.stormPrepGoal(g)) continue; // banned for a while (goal watchdog)
       const raw = this.score(g, c);
@@ -2390,7 +2471,7 @@ export class Bot {
       if ((g === 'disengage' || g === 'storm' || g === 'cover') && base > 0) survival = true;
       if (base <= 0 && g !== best) { rows?.push({ goal: g, raw, driven, base, noise: 0, sticky: 0, score: base, rule }); continue; }
       const noise = this.goalNoise(g, now), sticky = g === this.goal ? D.sticky[this.difficulty] : 0;
-      const s = base + noise + sticky + (this.goalBias ? this.goalBias(g, c.view) : 0);
+      const s = base + noise + sticky + (this.goalBias ? this.goalBias(g, c.view) : 0) + (plan ? goalBias(plan, g, this.P) : 0);
       rows?.push({ goal: g, raw, driven, base, noise, sticky, score: s, rule });
       scored.push({ goal: g, score: s });
       if (s > bestScore) { bestScore = s; best = g; }
