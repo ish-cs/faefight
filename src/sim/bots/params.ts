@@ -440,6 +440,7 @@ export type StrengthParams = {
  * Sniper rifle (2026-11-27). A bolt gun for long sight lines, bought only when rich; the close fight is the SMG's/pistol's.
  * - taste: buy it only when the personality's range trait is at least this (Sniper archetype ~0.95; > 1 = never).
  * - buyAt: cash I could spend (carried + banked) before it's bought (after the seal kit and heals, never saved up for).
+ *   Raised with the price (650 -> 800, 2026-11-28) so the same ~$250 is left for a heal after it.
  * - longM: and only when the rival's island centre is at least this far (a long sight line to hold).
  * - useM: draw it for a target at least this far; holding it, keep it down to useM - hystM (no flip-flop).
  * - steadySec: scoped and on target this long before the shot (wait for a steady shot); the aim cone is scaled by
@@ -681,7 +682,7 @@ export const STRENGTH: StrengthParams = {
 };
 
 export const SNIPER: SniperParams = {
-  taste: D(1.05, 0.9, 0.7, 0.6), buyAt: D(1200, 1100, 950, 900), longM: 70, useM: 40, hystM: 8,
+  taste: D(1.05, 0.9, 0.7, 0.6), buyAt: D(1350, 1250, 1100, 1050), longM: 70, useM: 40, hystM: 8,
   steadySec: D(0.9, 0.7, 0.7, 0.55), scopeAim: D(0.8, 0.6, 0.5, 0.4), settleDeg: D(9, 1.5, 0.5, 0.25), crossShots: D(0, 0, 1, 1), glint: D(0, 0, 0.8, 0.9),
 };
 
