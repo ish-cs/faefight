@@ -1,4 +1,4 @@
-# Charged grenade throws + impact detonation (NET 49)
+# Charged grenade throws + impact detonation (NET 51)
 
 User: "grenade should blow up upon hitting floor immediately, and the longer you hold the further it throws (up to a
 point), with a throw-like path trace." Confirmed later: the same for smoke and flash.

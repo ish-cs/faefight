@@ -163,5 +163,3 @@ export function buildHeld(kind: HeldKind): THREE.Group {
   return group;
 }
 
-/** Every material a held item uses (loading warm-up). */
-export const heldMaterials = (): THREE.Material[] => [bodyMat, metalMat];
