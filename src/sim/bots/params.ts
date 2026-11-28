@@ -23,6 +23,12 @@ const D = <T>(easy: T, medium: T, hard: T, pro: T): Record<Difficulty, T> => ({ 
  * - reengageSec: a retreat (disengage/heal) lasts at most this long unless I'm still being hit or very low.
  * - guardFreshSec: guarding home only for an intruder seen on my island this recently.
  * - collectCarried: once carrying what the push needs, the generator only matters past this much cash.
+ * - stackBuySec: at the counter, each further unit of the piece I just bought (a stack of decks) takes this long (the
+ *   first unit, and each new kind, keeps the tier's think gap). mixed x120 on b9927337: Easy bought "17× scaffold"
+ *   one per 3 s, standing 45-90 s at its shop in ~20 of 34 frozen games.
+ * - idleWatchSec: saving up with nothing better to do (the generator fills whether I stand there or not), after this
+ *   long at the generator walk a lookout on my island's rim toward a lane (the centre, then the nearest island, by
+ *   turns), hold it, then come back. Hard/PRO stood 45-48 s at the generator saving for a rifle (seeds 30/84/92).
  * Elimination pipeline:
  * - steelRich: cash (carried + banked) from which Hard/PRO carry a steel seal kit (a respawn pistol can't break it).
  * - sealAway: seal bonus for a rival seen away from home, or not seen on their island for emptyHomeSec while I'm
@@ -79,6 +85,8 @@ export type DriveParams = {
   reengageHp: number;
   guardFreshSec: number;
   collectCarried: number;
+  stackBuySec: Record<Difficulty, number>;
+  idleWatchSec: number;
   steelRich: number;
   sealAway: number;
   sealAwayTarget: number;
@@ -511,6 +519,8 @@ export const DRIVE: DriveParams = {
   reengageHp: 0.3,
   guardFreshSec: 4,
   collectCarried: 200,
+  stackBuySec: D(0.6, 0.4, 0.25, 0.2),
+  idleWatchSec: 15,
   steelRich: 550,
   // 0.25 → 0.6 and 0.6 → 1.0: a bunker sealed while its owner is out ends in an elimination ~75% of the time (a
   // respawn-window seal ~35%: the trapped owner shoots a plug out), so the empty bunker is the one to go for.
@@ -765,7 +775,7 @@ const RANGE_RULES: [string, [number, number]][] = [
   ['drive.offenseAt.*', [60, 600]], ['drive.offenseCash.*', [50, 400]], ['drive.push.*', [0, 0.8]],
   ['drive.maxRange.*', [8, 35]], ['drive.shopForPush', [0.4, 1.1]], ['drive.plinkRange', [15, 50]],
   ['drive.sprintGap', [3, 15]], ['drive.reengageSec', [5, 40]], ['drive.reengageHp', [0.1, 0.6]],
-  ['drive.guardFreshSec', [1, 10]], ['drive.collectCarried', [50, 500]], ['drive.steelRich', [450, 1500]],
+  ['drive.guardFreshSec', [1, 10]], ['drive.collectCarried', [50, 500]], ['drive.stackBuySec.*', [0.1, 3]], ['drive.idleWatchSec', [5, 60]], ['drive.steelRich', [450, 1500]],
   ['drive.sealAway', [0, 0.8]], ['drive.sealAwayTarget', [0, 1.5]], ['drive.emptyHomeSec', [3, 20]],
   ['drive.sealRaceM', [10, 120]], ['drive.windowSlackSec', [0, 6]], ['drive.windowPush', [0, 1.5]],
   ['drive.respawnCautionSec', [0, 30]], ['drive.siegeDist', [4, 12]], ['drive.siegeAfterDeath', [5, 30]],

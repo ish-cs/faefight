@@ -66,6 +66,10 @@ const EASY_MISBUY = 0.1;
 /** A purchase that didn't go through (e.g. no room to carry it) is retried this many times, then left alone a while. */
 const BUY_RETRIES = 2;
 const BUY_BACKOFF_SEC = 20;
+/** Generator cash worth walking over for (introspect's 'collect' row uses the same line); below it I'm only waiting. */
+const COLLECT_STORED = 40;
+/** A saving-up lookout stands this far out from my island's middle (× its radius): near the rim, off the edge. */
+const LOOKOUT_RIM = 0.7;
 const ARRIVE = 0.6;
 const USE_RANGE = ECONOMY.interactRadius - 0.2;
 /** Vault this close (m), e.g. from the shop next to it: the level is bought on the same trip (VaultParams.upgradeNear). */
@@ -301,6 +305,13 @@ export class Bot {
   /** Settled into a cover spot (holdCover). */
   private inCover = false;
   private nextBuyAt = 0;
+  /** Saving up at the generator: the rim spot I walk to and watch from (drive.idleWatchSec), null at the generator. */
+  lookout: Vec3 | null = null;
+  private lookoutUntil = 0;
+  private lookoutTurn = 0;
+  private genIdleSince: number | null = null;
+  /** Last item sent to the shop, and when (a stack of the same piece goes at drive.stackBuySec per unit). */
+  private lastBuy: { item: ShopItem; at: number } | null = null;
   private pendingBuy: { item: ShopItem; cash: number; at: number } | null = null;
   private buyFails = new Map<ShopItem, number>();
   private buyBlockedUntil = new Map<ShopItem, number>();
@@ -2480,7 +2491,7 @@ export class Bot {
 
   private act(g: Goal, c: Ctx): Act {
     switch (g) {
-      case 'collect': return this.goTo(c.home.generator, 2.0);
+      case 'collect': return this.doCollect(c);
       case 'shop': return this.doShop(c);
       case 'bank': return this.doBank(c);
       case 'bridge': return this.doBridge(c);
@@ -2526,6 +2537,51 @@ export class Bot {
     return { dir: norm(flat(sub(wp, self.pos))), sprint: dist2D(self.pos, dest) > 6 && islandAt(this.view.map, self.pos) >= 0 };
   }
 
+  /**
+   * To my generator. Waiting there with nothing to collect (saving up: it fills whether I stand by it or not), after
+   * drive.idleWatchSec walk to a lookout on my island's rim toward a lane, hold it as long, then come back.
+   */
+  private doCollect(c: Ctx): Act {
+    const now = c.view.now, gen = c.home.generator, idleFor = this.P.drive.idleWatchSec;
+    const waiting = c.view.generators[c.home.index] < COLLECT_STORED && c.on === c.home.index && !c.danger;
+    if (!waiting) { this.lookout = null; this.genIdleSince = null; return this.goTo(gen, 2.0); }
+    if (this.lookout) {
+      if (now < this.lookoutUntil) {
+        const walk = this.goTo(this.lookout, 1.5);
+        if (walk.dir || dist2D(c.me.pos, this.lookout) < 2.5) return walk;
+      }
+      this.lookout = null;
+      this.genIdleSince = null;
+    }
+    if (dist2D(c.me.pos, gen) > 3) { this.genIdleSince = null; return this.goTo(gen, 2.0); }
+    this.genIdleSince ??= now;
+    if (now - this.genIdleSince < idleFor) return this.goTo(gen, 2.0);
+    this.genIdleSince = now;
+    const spot = this.lookoutSpot(c, this.lookoutTurn++);
+    if (!spot) return this.goTo(gen, 2.0);
+    this.lookout = spot;
+    this.lookoutUntil = now + idleFor;
+    return this.goTo(spot, 1.5);
+  }
+
+  /** A spot inside my island's rim facing the centre (even turns) or the nearest other island (odd turns). */
+  private lookoutSpot(c: Ctx, turn: number): Vec3 | null {
+    const home = c.home;
+    let toward: Vec3 | null = turn % 2 === 0 ? c.view.center?.island.center ?? null : null;
+    if (!toward) {
+      let best = Infinity;
+      for (const isl of c.view.map) {
+        const d = isl.index === home.index ? Infinity : dist2D(isl.center, home.center);
+        if (d < best) { best = d; toward = isl.center; }
+      }
+    }
+    if (!toward) return null;
+    const dx = toward.x - home.center.x, dz = toward.z - home.center.z, d = Math.hypot(dx, dz);
+    if (d < 1e-6) return null;
+    const r = home.radius * LOOKOUT_RIM;
+    return v3(home.center.x + (dx / d) * r, home.groundY, home.center.z + (dz / d) * r);
+  }
+
   private doShop(c: Ctx): Act {
     const me = c.me, now = c.view.now;
     // The shop pays from the vault (carried cash first): no trip to fetch it. The rebuy insurance stays banked
@@ -2539,8 +2595,19 @@ export class Bot {
     if (item && shop !== c.home.shop && isHomeOnly(item)) { this.buyBlockedUntil.set(item, now + BUY_BACKOFF_SEC); item = null; }
     if (!item || this.buyBlocked(item)) { this.nextScoreAt = now; return walk; }
     if (this.difficulty === 'easy' && item in PIECES && item !== 'scaffold' && this.rng() < EASY_MISBUY && me.inv.cash >= PIECES.sandbags.price) item = 'sandbags';
-    this.nextBuyAt = now + BUY_GAP[this.difficulty];
+    this.nextBuyAt = now + this.buyGap(item, now);
     return { ...walk, shop: item };
+  }
+
+  /**
+   * Wait before the next purchase: another unit of what I just bought (still at the counter, buying on) goes at
+   * drive.stackBuySec; the first unit and a new kind take the tier's think gap (BUY_GAP).
+   */
+  private buyGap(item: ShopItem, now: number): number {
+    const gap = BUY_GAP[this.difficulty];
+    const stack = this.lastBuy !== null && this.lastBuy.item === item && now - this.lastBuy.at <= gap + 0.5;
+    this.lastBuy = { item, at: now };
+    return stack ? Math.min(gap, this.P.drive.stackBuySec[this.difficulty]) : gap;
   }
 
   private doBank(c: Ctx): Act {
@@ -3891,7 +3958,7 @@ export class Bot {
     const walk = { ...this.goTo(c.home.shop, 2.0), sprint: true };
     this.healNote = { t: now, text: 'out of heals: running to my shop for a medkit' };
     if (dist2D(me.pos, c.home.shop) > USE_RANGE || now < this.nextBuyAt) return walk;
-    this.nextBuyAt = now + BUY_GAP[this.difficulty];
+    this.nextBuyAt = now + this.buyGap('medkit', now);
     return { ...walk, shop: 'medkit' };
   }
 
@@ -4046,7 +4113,7 @@ export class Bot {
     if (!shop) return null;
     const walk = this.goTo(shop, 2.0);
     if (dist2D(me.pos, shop) > USE_RANGE || now < this.nextBuyAt || this.buyBlocked('scaffold')) return { ...walk, sprint: true };
-    this.nextBuyAt = now + BUY_GAP[this.difficulty];
+    this.nextBuyAt = now + this.buyGap('scaffold', now);
     return { ...walk, shop: 'scaffold' };
   }
 

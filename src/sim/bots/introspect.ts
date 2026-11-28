@@ -142,7 +142,7 @@ type Internals = {
   slitNote: { t: number; text: string } | null;
   weaponIntent: { want: string; why: string } | null;
   gaze: { note(): string };
-  P: BotParams; inWindow(c: Ctx): boolean; respawnWindow: { id: number; left: number } | null;
+  P: BotParams; lookout: Vec3 | null; inWindow(c: Ctx): boolean; respawnWindow: { id: number; left: number } | null;
 };
 const inside = (b: Bot) => b as unknown as Internals;
 
@@ -368,7 +368,9 @@ function explain(g: Goal, I: Internals, c: Ctx): Explained {
       if (stored >= 400) s = Math.max(s, 0.8);
       if (s > s0) f.push([stored >= 400 ? 'near cap' : 'before leaving', s - s0]);
       if (away) f.push(['away', -away]);
-      return { f, why: stored >= 40 ? `My generator holds $${Math.round(stored)}: collecting it` : 'Nothing better to do: waiting at my generator' };
+      const idle = I.lookout ? `Saving up: watching the lane from my island's rim (back to the generator in ${I.P.drive.idleWatchSec} s)`
+        : `Nothing better to do: waiting at my generator (a lookout after ${I.P.drive.idleWatchSec} s)`;
+      return { f, why: stored >= 40 ? `My generator holds $${Math.round(stored)}: collecting it` : idle };
     }
     case 'shop': {
       const shop = (I as unknown as { shopSpot(c: Ctx): Vec3 | null }).shopSpot(c);
@@ -379,7 +381,7 @@ function explain(g: Goal, I: Internals, c: Ctx): Explained {
       const blocked = (I as unknown as { buyBlockedUntil: Map<ShopItem, number> }).buyBlockedUntil.get(plan.items[0]) ?? -Infinity;
       if (blocked > now) return zero(`${plan.items[0]} buy failed, waiting`);
       const list = shopList(plan.items);
-      if (dist2D(me.pos, shop) < 4 && plan.spent <= me.inv.cash) return { f: [['at the shop', Math.max(0.9, I.richRifle(c, plan.items))]], why: `At the shop: buying ${list}` };
+      if (dist2D(me.pos, shop) < 4 && plan.spent <= me.inv.cash) return { f: [['at the shop', Math.max(0.9, I.richRifle(c, plan.items))]], why: `At the shop: buying ${list} (a stack at ${I.P.drive.stackBuySec[I.difficulty]} s a unit)` };
       const decksHome = !c.homeReach && !me.inv.pieces.scaffold && plan.items.includes('scaffold');
       const urgent = plan.items.includes('pistol') || plan.items.includes('charge') || (plan.items[0] === 'ammo' && !ownsGun(me.inv)) || decksHome;
       const v0 = urgent ? 0.75 : plan.items.length >= 3 || plan.covered ? 0.6 : 0;
