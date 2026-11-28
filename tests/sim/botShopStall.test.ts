@@ -42,7 +42,7 @@ describe('shop: a stack of decks', () => {
     m.dispose();
     // b9927337: 9 decks, the last at 28 s (a deck per 3 s), frozen 35 s.
     expect(decks).toBeGreaterThanOrEqual(9);
-    expect(bought).toBeLessThan(16);
+    expect(bought).toBeLessThan(21);
     expect(still).toBeLessThan(25);
   }, 120_000);
 });

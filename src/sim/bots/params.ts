@@ -26,6 +26,8 @@ const D = <T>(easy: T, medium: T, hard: T, pro: T): Record<Difficulty, T> => ({ 
  * - stackBuySec: at the counter, each further unit of the piece I just bought (a stack of decks) takes this long (the
  *   first unit, and each new kind, keeps the tier's think gap). mixed x120 on b9927337: Easy bought "17× scaffold"
  *   one per 3 s, standing 45-90 s at its shop in ~20 of 34 frozen games.
+ *   Hard/PRO keep their own gap (they never stalled at a shop; faster PRO/Hard shopping moved botWeaponCommit's
+ *   switch rate and the 8-PRO checkpoint size past their caps).
  * - idleWatchSec: saving up with nothing better to do (the generator fills whether I stand there or not), after this
  *   long at the generator walk a lookout on my island's rim toward a lane (the centre, then the nearest island, by
  *   turns), hold it, then come back. Hard/PRO stood 45-48 s at the generator saving for a rifle (seeds 30/84/92).
@@ -519,7 +521,7 @@ export const DRIVE: DriveParams = {
   reengageHp: 0.3,
   guardFreshSec: 4,
   collectCarried: 200,
-  stackBuySec: D(0.6, 0.4, 0.25, 0.2),
+  stackBuySec: D(1.5, 0.75, 0.6, 0.35),
   idleWatchSec: 15,
   steelRich: 550,
   // 0.25 → 0.6 and 0.6 → 1.0: a bunker sealed while its owner is out ends in an elimination ~75% of the time (a
