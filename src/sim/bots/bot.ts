@@ -70,6 +70,7 @@ const BUY_BACKOFF_SEC = 20;
 const COLLECT_STORED = 40;
 /** A saving-up lookout stands this far out from my island's middle (× its radius): near the rim, off the edge. */
 const LOOKOUT_RIM = 0.7;
+const DIAG_NO_STACK = true;
 const ARRIVE = 0.6;
 const USE_RANGE = ECONOMY.interactRadius - 0.2;
 /** Vault this close (m), e.g. from the shop next to it: the level is bought on the same trip (VaultParams.upgradeNear). */
@@ -2607,7 +2608,7 @@ export class Bot {
     const gap = BUY_GAP[this.difficulty];
     const stack = this.lastBuy !== null && this.lastBuy.item === item && now - this.lastBuy.at <= gap + 0.5;
     this.lastBuy = { item, at: now };
-    return stack ? Math.min(gap, this.P.drive.stackBuySec[this.difficulty]) : gap;
+    return stack && !DIAG_NO_STACK ? Math.min(gap, this.P.drive.stackBuySec[this.difficulty]) : gap;
   }
 
   private doBank(c: Ctx): Act {
