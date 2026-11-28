@@ -76,6 +76,27 @@ describe('charged throw curve', () => {
   });
 });
 
+describe('throw range (flat ground)', () => {
+  // An endless flat floor at y 10 (above the sea): the analytic range of the sim's own launch + stepThrown.
+  const flat = { raycast: () => null, surfaceBelow: () => 10 };
+  const range = (power: number, pitch: number) => {
+    const who = { id: 1, pos: v3(0, 10, 0), yaw: 0, pitch };
+    const r = predictThrow(flat, who, 'grenade', power, new Float32Array(400 * 3));
+    return { d: Math.hypot(r.end.x, r.end.z), hit: r.hit };
+  };
+  test('a full charge reaches ~40 m aimed 10° up and still lands before the fuse at a 45° lob', () => {
+    const full = range(1, 0.175);
+    expect(full.hit).toBe(true);
+    expect(full.d).toBeGreaterThan(36);
+    expect(full.d).toBeLessThan(46);
+    const lob = range(1, Math.PI / 4);
+    expect(lob.hit).toBe(true); // lands, the fuse fallback doesn't go off mid-air
+  });
+  test('a tap is still a short lob', () => {
+    expect(range(0, 0.175).d).toBeLessThan(10);
+  });
+});
+
 describe('impact detonation', () => {
   test('frag explodes the tick it hits the floor (well before the fuse fallback)', async () => {
     const { ctx, a } = await setup();
