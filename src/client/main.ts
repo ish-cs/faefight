@@ -1980,7 +1980,7 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
       smokeFlash: () => ({ ...renderer.smoke.info(), depth: renderer.smokeFog, ...screenFx.info() }),
       /** Throw preview (charge 0..1 or -1, arc shown, landing point, dots drawn). */
       booms: () => debugBooms,
-      throwArc: () => ({ charge: input.chargePower(), kind: input.chargeKind, shown: renderer.throwArc.shown, ...renderer.throwArc.end, dots: renderer.throwArc.dotCount }),
+      throwArc: () => ({ charge: input.chargePower(), kind: input.chargeKind, shown: renderer.throwArc.shown, ...renderer.throwArc.end, dots: renderer.throwArc.dotCount, cam: renderer.camera.position.toArray(), probe: [0, 1, 5, 20, renderer.throwArc.dotCount - 1].map((i) => renderer.throwArc.dotAt(Math.max(0, i))) }),
       audio: () => audio.stats(),
       commentary: () => commentary.commentator.log,
       commentaryVoice: () => ({ state: commentary.neuralState, neural: commentary.tts.neuralActive, synthMs: commentary.tts.neural?.synthMs ?? [] }),
@@ -2388,7 +2388,7 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
     if (throwShown) {
       thrower.id = humanId; thrower.pos.x = feet.x; thrower.pos.y = feet.y; thrower.pos.z = feet.z;
       thrower.yaw = sample.yaw; thrower.pitch = Math.max(-1.4, Math.min(1.4, sample.pitch)); // the sim clamps (match.ts MAX_PITCH)
-      renderer.throwArc.update(predictor!.world, thrower, input.chargeKind!, charge);
+      renderer.throwArc.update(predictor!.world, thrower, input.chargeKind!, charge, renderer.camera.position);
     } else renderer.throwArc.hide();
     hud.setThrowCharge(throwShown ? charge : -1);
     fpv.setThrow(throwShown ? charge : -1, input.thrownAt);
