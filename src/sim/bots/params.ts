@@ -129,6 +129,11 @@ export type DriveParams = {
    */
   sdHold: Record<Difficulty, number>;
   /**
+   * Out on a bridge (off every island) with no decks, nobody in sight and my goal standing still this long (s): walk
+   * back to the island it hangs off (no walk back: swim home unless a death there would be final). 0 = off.
+   */
+  tipSec: number;
+  /**
    * Sudden death drops unbreakable concrete slabs over every bunker doorway (barriers.ts): whoever is inside then stays
    * inside until the storm gets them. From this many seconds before sudden death, get out of any bunker and don't step
    * into one. By skill (0 = unaware).
@@ -582,6 +587,7 @@ export const DRIVE: DriveParams = {
   dockRollSec: 1,
   stormLead: D(0, 8, 12, 15),
   sdHold: D(0, 0.6, 0.6, 0.6),
+  tipSec: 8,
   barrierLead: D(0, 12, 20, 25),
   shutInRange: D(0, 14, 10, 8),
   // User replay 8e57e4: a Hard sealed the user three times and only ever hit them after they broke out at the door.
@@ -821,7 +827,7 @@ const RANGE_RULES: [string, [number, number]][] = [
   ['drive.siegeScore', [0.3, 1.2]], ['drive.huntSeenSec', [5, 90]], ['drive.strandedSec', [10, 120]], ['drive.stallSec', [5, 25]], ['drive.stallDist', [1, 5]], ['drive.stallBanSec', [5, 60]], ['drive.fireRangeMult', [0.5, 2]], ['drive.crossFire.*', [15, 60]],
   ['drive.sealBonus', [0, 1.2]], ['drive.sealedHunt', [0, 1.5]], ['drive.sealedHome.*', [0, 1.2]], ['drive.sealedCaution.*', [0, 0.5]], ['drive.sealedFocus', [1, 3]], ['drive.kitlessAttack.*', [0, 0.8]], ['drive.hardKit.*', [0, 4]], ['drive.reinforceHp.*', [0, 1000]],
   ['drive.spoilsTarget.*', [0, 1.5]], ['drive.finishTrapped', [0, 2]],
-  ['drive.dockShot.*', [0, 1]], ['drive.dockDefend', [0, 0.8]], ['drive.dockMinRange', [4.5, 12]], ['drive.dockRollSec', [0.3, 4]], ['drive.stormLead.*', [0, 40]], ['drive.sdHold.*', [0, 1.5]], ['drive.barrierLead.*', [0, 60]], ['drive.shutInRange.*', [0, 40]],
+  ['drive.dockShot.*', [0, 1]], ['drive.dockDefend', [0, 0.8]], ['drive.dockMinRange', [4.5, 12]], ['drive.dockRollSec', [0.3, 4]], ['drive.stormLead.*', [0, 40]], ['drive.sdHold.*', [0, 1.5]], ['drive.tipSec', [0, 60]], ['drive.barrierLead.*', [0, 60]], ['drive.shutInRange.*', [0, 40]],
   ['drive.slitShoot.*', [0, 1]], ['drive.slitSearchM', [4, 30]], ['drive.slitMaxAngle', [0.3, 1]], ['drive.slitOut.*', [0, 1]], ['drive.slitOutReserve', [0, 9]],
   ['buildSkill.*.coverChance', [0, 1]], ['buildSkill.*.coverDelay', [0.1, 2]], ['buildSkill.*.gap', [0, 2]],
   ['buildSkill.*.misplace', [0, 0.5]], ['buildSkill.*.fort', [0, 1]], ['buildSkill.*.peekHide', [0.3, 3]],
