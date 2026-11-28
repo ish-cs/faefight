@@ -5,6 +5,7 @@ import type { MatchEvent, PlayerState, Vec3, WeaponKind } from '../sim/types';
 import { bodyMaterial } from './characters/charMaterials';
 import { handGeometry } from './characters/hands';
 import { buildMuzzleFlash, buildWeapon } from './characters/weapons';
+import { buildHeld, GRIP_R, heldKind, type HeldKind, type ThrowKind } from './characters/throwables';
 import {
   adsFov, angleDelta, approach, blastShake, bobOffset, bobRate, cameraBob, heavyHit, HIT_STOP, hitStopScale, idleSway, PUNCH_SCALE, recoilKick, shotPunch,
   reloadClock, reloadPose, toggleMode, type CameraMode,
@@ -67,6 +68,8 @@ const GRIPS: Record<Exclude<WeaponKind, 'fists'>, { tilt: number; left: { center
 
 type Rig = {
   root: THREE.Group; flash: THREE.Mesh | null; fistR?: THREE.Group; fistL?: THREE.Group;
+  /** Grenade rigs: the throwing hand (with the grenade in it) and the grenade model. */
+  hand?: THREE.Group; item?: THREE.Object3D;
   grip?: THREE.Group; gun?: THREE.Group; mag?: THREE.Mesh; magHome?: THREE.Vector3; left?: THREE.Group; leftHome?: THREE.Vector3;
 };
 
@@ -76,15 +79,21 @@ const handMesh = (g: Parameters<typeof handGeometry>[0], mat: THREE.Material) =>
   return m;
 };
 
-function buildGunRig(kind: Exclude<WeaponKind, 'fists'>, mat: THREE.Material): Rig {
-  const h = HOLD[kind], gp = GRIPS[kind];
+/** What the viewmodel shows: the equipped gun, a held grenade / hook launcher, or fists. */
+type ViewKind = WeaponKind | HeldKind;
+const viewKind = (me: PlayerState): ViewKind => me.equipped !== 'fists' ? me.equipped : heldKind(me.hotbar?.[me.selected]) ?? 'fists';
+
+/** A gun (or the hook launcher, held like the pistol) in the right hand with the support hand on it. */
+function buildGunRig(kind: Exclude<WeaponKind, 'fists'> | 'grapple', mat: THREE.Material): Rig {
+  const hk = kind === 'grapple' ? 'pistol' : kind;
+  const h = HOLD[hk], gp = GRIPS[hk];
   const root = new THREE.Group();
   root.name = `viewmodel:${kind}`;
   const grip = new THREE.Group();
   grip.position.set(...h.grip);
   grip.rotation.y = 0.012; // toe the muzzle in toward the crosshair
   root.add(grip);
-  const gun = buildWeapon(kind)!;
+  const gun = kind === 'grapple' ? buildHeld('grapple') : buildWeapon(kind)!;
   grip.add(gun);
   // Right hand closed round the grip, forearm running back and down out of frame.
   grip.add(handMesh({
@@ -101,11 +110,54 @@ function buildGunRig(kind: Exclude<WeaponKind, 'fists'>, mat: THREE.Material): R
     center: rel(L.center), axis: v3(L.axis), radius: L.radius, palm: v3(L.palm), wrist: rel(L.wrist), elbow: v3(h.elbowL).sub(l), left: true, thumbWrap: L.thumbWrap,
   }, mat));
   grip.add(left);
+  if (kind === 'grapple') return { root, flash: null, grip, gun, left, leftHome: l.clone() };
   const flash = buildMuzzleFlash();
   flash.position.copy(gun.userData.muzzle as THREE.Vector3);
   gun.add(flash);
   return { root, flash, grip, gun, mag: gun.userData.mag, magHome: gun.userData.magHome, left, leftHome: l.clone() };
 }
+
+/**
+ * Grenade throw poses (view space, camera looks -Z): at rest low right, wound up (charging) pulled back over the
+ * shoulder with the free arm out toward the target, and the overhand release/follow-through. [pos, rot]
+ */
+const T_REST: [V, V] = [[0.15, -0.125, -0.36], [0.2, -0.3, 0.12]];
+const T_WIND: [V, V] = [[0.21, -0.02, -0.3], [-0.55, -0.35, 0.35]];
+const T_RELEASE: [V, V] = [[0.07, 0.05, -0.58], [0.55, -0.1, -0.1]];
+const T_FOLLOW: [V, V] = [[0.0, -0.42, -0.42], [1.25, 0.1, -0.3]];
+const L_REST: V = [-0.17, -0.2, -0.42], L_AIM: V = [-0.1, -0.06, -0.55];
+/** Overhand throw length (s) and the part of it the grenade is still in the hand. */
+const THROW_S = 0.36, RELEASE_K = 0.34;
+
+/** A grenade in the right hand (fingers round it, thumb on the spoon) and the left fist. */
+function buildThrowRig(kind: ThrowKind, mat: THREE.Material): Rig {
+  const root = new THREE.Group();
+  root.name = `viewmodel:${kind}`;
+  const hand = new THREE.Group();
+  hand.position.set(...T_REST[0]);
+  root.add(hand);
+  const item = buildHeld(kind);
+  item.rotation.set(0.2, 0.5, -0.15);
+  hand.add(item);
+  hand.add(handMesh({
+    center: new THREE.Vector3(0, -0.004, 0), axis: new THREE.Vector3(0.12, 1, 0.1), radius: GRIP_R[kind],
+    palm: new THREE.Vector3(0.75, 0, 0.65), wrist: new THREE.Vector3(0.035, -0.055, 0.06), elbow: new THREE.Vector3(0.1, -0.22, 0.42), thumbWrap: true,
+  }, mat));
+  const fistL = new THREE.Group();
+  fistL.position.set(...L_REST);
+  fistL.rotation.set(0.25, 0.15, -0.2);
+  fistL.add(handMesh({
+    center: new THREE.Vector3(0, 0, -0.012), axis: new THREE.Vector3(-1, 0, 0), radius: 0.007, palm: new THREE.Vector3(0, 0.15, 1),
+    wrist: new THREE.Vector3(-0.004, -0.012, 0.07), elbow: new THREE.Vector3(-0.05, -0.1, 0.42), wrap: 3.6, thumbWrap: true, left: true,
+  }, mat));
+  root.add(fistL);
+  return { root, flash: null, hand, item, fistL };
+}
+
+const buildRig = (kind: ViewKind, mat: THREE.Material): Rig =>
+  kind === 'fists' ? buildFistsRig(mat) : kind === 'grenade' || kind === 'smoke' || kind === 'flash' ? buildThrowRig(kind, mat) : buildGunRig(kind, mat);
+const lerpV = (out: THREE.Vector3 | THREE.Euler, a: V, b: V, k: number) => out.set(a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k);
+const ease = (k: number) => k * k * (3 - 2 * k);
 
 function buildFistsRig(mat: THREE.Material): Rig {
   const root = new THREE.Group();
@@ -131,9 +183,14 @@ export class FirstPersonView {
   private cam = new THREE.PerspectiveCamera(VM_FOV, 1, 0.01, 10);
   /** Motion offsets (sway/bob/recoil/lag) applied on top of each rig's rest pose. */
   private motion = new THREE.Group();
-  private rigs = new Map<WeaponKind, Rig>();
+  private rigs = new Map<ViewKind, Rig>();
   private rig: Rig | null = null;
-  private kind: WeaponKind | null = null;
+  private kind: ViewKind | null = null;
+  /** Throw being charged (0..1, -1 = none) and when the last one left the hand (performance.now(), ms). */
+  private throwCharge = -1;
+  private thrownAt = -1e9;
+  private windK = 0;
+  private throwDone = true;
   private sleeveIsland = -1;
   private active = false;
   private quad: THREE.QuadMesh | null = null;
@@ -336,7 +393,13 @@ export class FirstPersonView {
     }
   }
 
-  private setWeapon(kind: WeaponKind, island: number) {
+  /** Per frame from the input: the charge of a throw being held (-1 = none) and when the last throw was released. */
+  setThrow(charge: number, thrownAt: number) {
+    this.throwCharge = charge;
+    if (thrownAt > this.thrownAt) { this.thrownAt = thrownAt; this.throwDone = false; }
+  }
+
+  private setWeapon(kind: ViewKind, island: number) {
     if (island !== this.sleeveIsland) {
       // Team camo sleeves: the bodies' material (no ground grime) in this team's colours, on every cached rig.
       this.sleeveIsland = island;
@@ -348,7 +411,7 @@ export class FirstPersonView {
     let rig = this.rigs.get(kind);
     if (!rig) {
       const mat = bodyMaterial(islandColor(island), 'full', 0);
-      rig = kind === 'fists' ? buildFistsRig(mat) : buildGunRig(kind, mat);
+      rig = buildRig(kind, mat);
       rig.root.traverse((o) => { o.castShadow = false; o.receiveShadow = false; o.frustumCulled = false; });
       this.rigs.set(kind, rig);
     }
@@ -364,7 +427,10 @@ export class FirstPersonView {
     if (this.warmFrames > 0) { this.warmFrames--; this.drawWarm(); return; }
     if (!this.active || !me) return;
     const now = this.vnow; // visual clock: holds still during a hit-stop
-    this.setWeapon(me.equipped, me.island);
+    // The last grenade leaves the slot empty at once: keep its rig until the throw has played out.
+    const k = this.kind;
+    const midThrow = (k === 'grenade' || k === 'smoke' || k === 'flash') && (performance.now() - this.thrownAt) / 1000 < THROW_S;
+    this.setWeapon(midThrow ? k : viewKind(me), me.island);
     const rig = this.rig!;
     const adt = dt * this.timeScale; // animation time (look velocity below still uses the real dt)
     this.t += adt;
@@ -452,7 +518,40 @@ export class FirstPersonView {
       hit.position.set(0.16 * side - 0.12 * side * punch, -0.14 + 0.06 * punch, -0.42 - 0.22 * punch);
       rest.position.set(-0.16 * side, -0.14, -0.42);
     }
+    if (rig.hand && rig.item && rig.fistL) this.poseThrow(rig, adt);
     this.draw();
+  }
+
+  /** Grenade in hand: wind up while charging, overhand throw on release, then the next one comes up from below. */
+  private poseThrow(rig: Rig, adt: number) {
+    const hand = rig.hand!, item = rig.item!, left = rig.fistL!;
+    const since = (performance.now() - this.thrownAt) / 1000;
+    const throwing = since < THROW_S;
+    const charging = this.throwCharge >= 0 && !throwing;
+    this.windK += ((charging ? 1 : 0) - this.windK) * approach(charging ? 16 : 9, adt);
+    if (throwing) {
+      this.windK = 0;
+      const u = since / THROW_S;
+      if (u < RELEASE_K) {
+        const k = ease(u / RELEASE_K);
+        lerpV(hand.position, T_WIND[0], T_RELEASE[0], k); lerpV(hand.rotation, T_WIND[1], T_RELEASE[1], k);
+      } else {
+        const k = ease((u - RELEASE_K) / (1 - RELEASE_K));
+        lerpV(hand.position, T_RELEASE[0], T_FOLLOW[0], k); lerpV(hand.rotation, T_RELEASE[1], T_FOLLOW[1], k);
+      }
+      item.visible = u < RELEASE_K;
+      lerpV(left.position, L_AIM, L_REST, ease(u));
+      return;
+    }
+    if (!this.throwDone) { this.throwDone = true; this.raise = 0; } // the next grenade comes up from below
+    item.visible = true;
+    const k = ease(Math.min(1, this.windK));
+    lerpV(hand.position, T_REST[0], T_WIND[0], k); lerpV(hand.rotation, T_REST[1], T_WIND[1], k);
+    // A full charge pulls back a touch further, with a slight strain tremble.
+    const c = Math.max(0, this.throwCharge);
+    hand.position.z += c * 0.04 * k;
+    hand.position.y += c * 0.015 * k + (c >= 1 ? Math.sin(this.t * 47) * 0.0015 : 0);
+    lerpV(left.position, L_REST, L_AIM, k);
   }
 
   /**
@@ -463,11 +562,11 @@ export class FirstPersonView {
   warmUp(frames: number) {
     // Body materials share one shader whatever the team colour (uniforms), so any island warms the right pipelines.
     const island = Math.max(0, this.sleeveIsland);
-    for (const kind of Object.keys(WEAPONS) as WeaponKind[]) {
+    for (const kind of [...Object.keys(WEAPONS) as WeaponKind[], 'grenade', 'smoke', 'flash', 'grapple'] as ViewKind[]) {
       let rig = this.rigs.get(kind);
       if (!rig) {
         const mat = bodyMaterial(islandColor(island), 'full', 0);
-        rig = kind === 'fists' ? buildFistsRig(mat) : buildGunRig(kind, mat);
+        rig = buildRig(kind, mat);
         rig.root.traverse((o) => { o.castShadow = false; o.receiveShadow = false; o.frustumCulled = false; });
         this.rigs.set(kind, rig);
       }
