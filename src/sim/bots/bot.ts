@@ -70,6 +70,7 @@ const BUY_BACKOFF_SEC = 20;
 const COLLECT_STORED = 40;
 /** A saving-up lookout stands this far out from my island's middle (× its radius): near the rim, off the edge. */
 const LOOKOUT_RIM = 0.7;
+const DIAG_NO_LOOKOUT = true;
 const ARRIVE = 0.6;
 const USE_RANGE = ECONOMY.interactRadius - 0.2;
 /** Vault this close (m), e.g. from the shop next to it: the level is bought on the same trip (VaultParams.upgradeNear). */
@@ -2544,7 +2545,7 @@ export class Bot {
   private doCollect(c: Ctx): Act {
     const now = c.view.now, gen = c.home.generator, idleFor = this.P.drive.idleWatchSec;
     const waiting = c.view.generators[c.home.index] < COLLECT_STORED && c.on === c.home.index && !c.danger;
-    if (!waiting) { this.lookout = null; this.genIdleSince = null; return this.goTo(gen, 2.0); }
+    if (!waiting || DIAG_NO_LOOKOUT) { this.lookout = null; this.genIdleSince = null; return this.goTo(gen, 2.0); }
     if (this.lookout) {
       if (now < this.lookoutUntil) {
         const walk = this.goTo(this.lookout, 1.5);
