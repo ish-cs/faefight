@@ -845,10 +845,10 @@ export function debugBrain(bot: Bot): BrainDigest {
     ...(me?.alive && I.strandedSince !== null ? { stranded: `Cut off from home ${Math.round(now - I.strandedSince)} s: swims home at ${I.P.drive.strandedSec} s unless a hook or a seller gets me there` } : {}),
     ...healLine(I, me, now),
     ...utilLine(I, me, now),
-    ...(me?.alive ? { gaze: I.gaze.note() } : {}),
+    // (Aim turned onto whoever just hit me, aim.hurtSec: shown as the gaze line a few seconds, no extra digest bytes.)
+    ...(me?.alive ? { gaze: I.answerNote && now - I.answerNote.t < 3 ? I.answerNote.text : I.gaze.note() } : {}),
     ...intentDigest(bot, me, now),
     ...(me?.alive && I.weaponIntent ? { weapon: I.weaponIntent.why } : {}),
-    ...(me?.alive && I.answerNote && now - I.answerNote.t < 3 ? { answer: I.answerNote.text } : {}),
     path: me ? pathOf(I, p, me) : [],
     aim: docking ? [r1(dock!.at.x), r1(dock!.at.y), r1(dock!.at.z)] : aimPt ? [r1(aimPt.x), r1(aimPt.y + (view!.enemies.length ? 1.2 : 0)), r1(aimPt.z)] : null, fire: p.fire,
     st: {
@@ -922,7 +922,8 @@ export function fitDigest(d: BrainDigest): BrainDigest {
     () => d.seen.length > 4 && (d.seen = d.seen.slice(0, 4), true),
     () => { const z = d.scores.filter((s) => s[2] <= 0 && s[4]); for (const s of z) s.length = 4; return z.length > 0; },
     () => { d.scores = d.scores.filter((s) => s[2] > 0 || s[1] > 0); return true; },
-    () => { for (const s of d.scores) s[3] = s[3].slice(0, 3); return true; },
+    // (The rest folded into one 'other' factor: the breakdown still adds up to the score.)
+    () => { for (const s of d.scores) if (s[3].length > 3) s[3] = [...s[3].slice(0, 2), ['other', r2(s[3].slice(2).reduce((a, [, v]) => a + v, 0))]]; return true; },
     () => d.log.length > 2 && (d.log = d.log.slice(0, 2), true),
     () => { d.why = d.why.slice(0, 80); if (d.shop) d.shop.why = d.shop.why.slice(0, 40); return true; },
   ];
