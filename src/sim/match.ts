@@ -42,9 +42,10 @@ import { TEAM_COLORS, isAlly, islandOrder, resolveTeams, sealBlocker } from './t
 import { clone, dist, dist2D, forward, norm, rotateY, sub, v3 } from './vec';
 import { mulberry32, type Rng } from './rng';
 import { deepClone } from './replay/clone';
+import { isStrategicIntent, type StrategicIntent } from './bots/intent';
 
 /** currentTarget / teamDefender: what a bot tells its teammates (teams match; bots/bot.ts). */
-export type BotBrain = { think(view: BotView): PlayerInput; readonly currentTarget?: number | null; readonly teamDefender?: boolean };
+export type BotBrain = { think(view: BotView): PlayerInput; readonly currentTarget?: number | null; readonly teamDefender?: boolean; setIntent?(i: StrategicIntent): void };
 export type MatchOptions = { makeBot?: (id: number, difficulty: Difficulty, rng: () => number) => BotBrain };
 
 const MAX_PITCH = 1.4;
@@ -437,6 +438,19 @@ export class Match implements MatchApi {
     if (!this.makeBot) throw new Error('Match.setBot: no bot factory configured');
     p.isBot = true;
     this.bots.set(playerId, this.makeBot(playerId, difficulty, this.rng));
+  }
+
+  /**
+   * A strategic intent from outside the sim (later the LLM commander / planner; bots/intent.ts) for a bot seat. Recorded
+   * as the replay op {k:'intent'} and applied between ticks, so replays re-run it exactly. A seat that's human again by
+   * now (or a brain without intents) ignores it; a malformed intent throws.
+   */
+  setIntent(playerId: number, intent: StrategicIntent): void {
+    this.mustPlayer(playerId);
+    if (!isStrategicIntent(intent)) throw new Error(`Match.setIntent: malformed intent for player ${playerId}: ${JSON.stringify(intent)}`);
+    const b = this.bots.get(playerId);
+    if (!b?.setIntent) { console.warn(`[match] intent for player ${playerId} ignored: not a bot seat`); return; }
+    b.setIntent(intent);
   }
 
   /** A seat's human came back (reconnect grace): drop the bot; their movement numbering starts over. */

@@ -20,6 +20,7 @@ export function applyOp(m: Match, op: ReplayOp): void {
     case 'give': m.debugGive(op.id, op.inv); break;
     case 'piece': m.debugPlacePiece(op.kind, op.pos, op.rotY); break;
     case 'wheel': m.wheel(op.id, op.what); break;
+    case 'intent': m.setIntent(op.id, op.intent); break;
     default: throw new Error(`applyOp: unknown op ${(op as { k: string }).k}`);
   }
 }

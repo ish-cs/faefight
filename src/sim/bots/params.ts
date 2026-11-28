@@ -1,6 +1,7 @@
 import { PIECES } from '../constants';
 import type { Difficulty } from '../types';
 import { UTIL, UTIL_RANGES, type UtilParams } from './utilParams';
+import type { CognitionParams } from './intent';
 
 /**
  * Tunable bot strategy (drive to win, building, the elimination pipeline), in one record so self-play training can
@@ -494,7 +495,7 @@ export type DisciplineParams = {
   kitShop: Record<Difficulty, number>;
 };
 
-export type BotParams = { drive: DriveParams; buildSkill: Record<Difficulty, BuildSkill>; buildTuning: BuildTuning; hook: HookParams; trap: TrapTuning; aim: AimParams; gaze: GazeParams; gunSkill: Record<Difficulty, GunSkill>; team: TeamParams; weapon: WeaponParams; heal: HealParams; vault: VaultParams; strength: StrengthParams; util: UtilParams; sniper: SniperParams; discipline: DisciplineParams };
+export type BotParams = { drive: DriveParams; buildSkill: Record<Difficulty, BuildSkill>; buildTuning: BuildTuning; hook: HookParams; trap: TrapTuning; aim: AimParams; gaze: GazeParams; gunSkill: Record<Difficulty, GunSkill>; team: TeamParams; weapon: WeaponParams; heal: HealParams; vault: VaultParams; strength: StrengthParams; util: UtilParams; sniper: SniperParams; discipline: DisciplineParams; cognition: CognitionParams };
 
 export const DRIVE: DriveParams = {
   offenseAt: D(Infinity, 330, 300, 180),
@@ -703,7 +704,26 @@ export const DISCIPLINE: DisciplineParams = {
   kitShop: D(0, 0, 0, 0.95),
 };
 
-export const DEFAULT_BOT_PARAMS: Readonly<BotParams> = Object.freeze({ drive: DRIVE, buildSkill: BUILD_SKILL, buildTuning: BUILD_TUNING, hook: HOOK, trap: TRAP_TUNING, aim: AIM_PARAMS, gaze: GAZE, gunSkill: GUN_SKILL, team: TEAM, weapon: WEAPON, heal: HEAL, vault: VAULT, strength: STRENGTH, util: UTIL, sniper: SNIPER, discipline: DISCIPLINE });
+// Strategic intent (intent.ts, bot-cognition P2). Shadow on every tier by default: the commander decides and shows its
+// plan in the brain panel, play is bit-identical to the brain without it. live ≥ 0.5 lets the plan bias the goal pick.
+export const COGNITION: CognitionParams = {
+  live: D(0, 0, 0, 0),
+  commitSec: D(8, 6, 4, 3),
+  bias: {
+    push: { bridge: 0.1, attack: 0.1, seal: 0.1 },
+    sealNow: { seal: 0.35, attack: 0.2, bridge: 0.15 },
+    bankThenPush: { bank: 0.3, shop: 0.1 },
+    disengageHeal: { heal: 0.3, disengage: 0.2 },
+    flank: { bridge: 0.2, attack: 0.1 },
+    rotate: { storm: 0.3, contest: 0.1 },
+    regear: { shop: 0.3 },
+    hold: { defend: 0.15 },
+    hunt: { attack: 0.3, bridge: 0.15, fight: 0.1 },
+    thirdParty: { attack: 0.2, fight: 0.1 },
+  },
+};
+
+export const DEFAULT_BOT_PARAMS: Readonly<BotParams> = Object.freeze({ drive: DRIVE, buildSkill: BUILD_SKILL, buildTuning: BUILD_TUNING, hook: HOOK, trap: TRAP_TUNING, aim: AIM_PARAMS, gaze: GAZE, gunSkill: GUN_SKILL, team: TEAM, weapon: WEAPON, heal: HEAL, vault: VAULT, strength: STRENGTH, util: UTIL, sniper: SNIPER, discipline: DISCIPLINE, cognition: COGNITION });
 
 /**
  * The hand params with every strength.* knob off: bot behaviour exactly as before 2026-11-28 (same code path). The
@@ -814,6 +834,7 @@ const RANGE_RULES: [string, [number, number]][] = [
   ['discipline.bankTripAt', [200, 2000]], ['discipline.bankRisk.*', [0, 1.3]], ['discipline.sticky.*', [0, 0.4]],
   ['discipline.commitSec.*', [0, 6]], ['discipline.commitBonus', [0, 0.6]], ['discipline.sealAbortSec.*', [0, 60]], ['discipline.bridgeShort.*', [0, 10]],
   ['discipline.cheapKit.*', [0, 1]], ['discipline.kitShop.*', [0, 1.3]],
+  ['cognition.commitSec.*', [1, 12]], ['cognition.bias.*.*', [0, 1]],
   ['strength.rifleAt.*', [300, 1500]], ['strength.longGun.*', [0, 1]], ['strength.outranged.*', [0, 1.5]], ['strength.outrangedM', [20, 50]], ['strength.outrangedSec', [1, 6]],
   ['strength.outrangedMemSec', [10, 240]], ['strength.bankAway.*', [0, 1.5]], ['strength.richCarry', [200, 1500]], ['strength.endgameSeal.*', [0, 1.5]],
   ['strength.endgameLeft', [2, 4]], ['strength.leaderFocus.*', [0, 1.5]],
