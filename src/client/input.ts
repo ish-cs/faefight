@@ -75,6 +75,8 @@ export class InputController {
   private mac = isMacPlatform(platformNav());
   /** A Mac Ctrl+click (arrives as button 2) taken as a left click is down: its button-2 release is a left release. */
   private ctrlClick = false;
+  /** When the last throw left the hand (performance.now(), ms; the viewmodel's throw animation). */
+  thrownAt = -1e9;
 
   constructor(private canvas: HTMLCanvasElement, private hooks: InputHooks) {
     window.addEventListener('keydown', (e) => this.onKey(e, true));
@@ -278,8 +280,8 @@ export class InputController {
       return;
     }
     if (this.buildMode) { this.fireHeld = true; this.hooks.place(); return; } // held = drag-build
-    if (this.held === 'grenade') { this.oneShot.throwGrenade = true; return; }
-    if (this.held === 'smoke' || this.held === 'flash') { this.oneShot.throwUtil = this.held; return; }
+    if (this.held === 'grenade') { this.oneShot.throwGrenade = true; this.thrownAt = performance.now(); return; }
+    if (this.held === 'smoke' || this.held === 'flash') { this.oneShot.throwUtil = this.held; this.thrownAt = performance.now(); return; }
     if (this.held === 'charge') { this.oneShot.placeCharge = true; return; }
     if (this.held === 'trap') { if (this.trapReq) { this.oneShot.trap = this.trapReq; this.onTrapPlaced?.(); } return; }
     if (this.held === 'medkit') { this.oneShot.useMedkit = true; return; }

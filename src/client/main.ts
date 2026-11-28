@@ -2423,6 +2423,7 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
       renderer.blur.ctx = kc ? 'killcam' : spectating ? 'spectate' : 'play'; // motion blur per context (Settings → Video)
       probe.skip();
       renderer.render(input.yaw);
+      fpv.setThrow(-1, input.thrownAt);
       fpv.render(spectating ? undefined : me, input.yaw, input.pitch, dt, predicting ? predicted.vel : undefined, simNow());
       probe.lap(S.viewmodel);
       renderer.captureInfo();

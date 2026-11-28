@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { PLAYER } from '../../sim/constants';
-import type { MatchEvent, PlayerState, Vec3, WeaponKind } from '../../sim/types';
+import type { HotbarItem, MatchEvent, PlayerState, Vec3, WeaponKind } from '../../sim/types';
 import { reloadClock, reloadPose, type ReloadPose } from '../firstPerson';
 import { chooseClip } from './animState';
 import { EMOTE_BONES, emoteClip, emotePose, type BodyAxis, type EmoteBone } from './emotePose';
@@ -14,6 +14,7 @@ import { soldierLook } from './body';
 import { breath, flinchEnvelope, LOCOMOTION_CLIPS, StrideIK, strideFor } from './locomotion';
 import { BODY_LOD, HAND_BONE, loadCharacters, makeBody, type Body, type CharacterAssets } from './loader';
 import { buildMuzzleFlash, buildWeapon } from './weapons';
+import { buildHeld, heldKind, type HeldKind } from './throwables';
 import { Ragdoll } from './ragdoll';
 import { deathKick, ragdollBudget, RP, RP_COUNT } from './ragdollSim';
 
@@ -92,6 +93,9 @@ export type AvatarFrame = {
   pitch: number;
   alive: boolean;
   equipped: WeaponKind;
+  /** The selected hotbar item when it has a model but isn't a gun (grenade, smoke, flash, hook launcher); known for
+   * players whose hotbar we receive (ourselves, or everyone on the host). */
+  held?: HotbarItem | null;
   blinkHidden: boolean; // invulnerability blink
   /** Shield 0..100, drawn as a thin blue bar over the name tag (everyone's is visible). */
   shield: number;
@@ -228,7 +232,7 @@ export class Avatar {
   private lowReady = 0;
   private hand: THREE.Object3D | null = null;
   private gripLocal: THREE.Matrix4 | null = null;
-  private weaponKind: WeaponKind | null = null;
+  private weaponKind: WeaponKind | HeldKind | null = null;
   private weapon: THREE.Group | null = null;
   private flash: THREE.Mesh;
   private flashUntil = 0;
@@ -475,13 +479,27 @@ export class Avatar {
     return out.copy(local).applyMatrix4(this.gun.matrixWorld);
   }
 
-  private setWeapon(kind: WeaponKind) {
+  private setWeapon(kind: WeaponKind | HeldKind) {
     if (kind === this.weaponKind) return;
     this.weaponKind = kind;
     if (this.weapon) { this.weapon.parent?.remove(this.weapon); this.weapon = null; }
     this.flash.parent?.remove(this.flash);
-    const gun = buildWeapon(kind);
+    const isGun = kind !== 'grenade' && kind !== 'smoke' && kind !== 'flash' && kind !== 'grapple';
+    const gun = isGun ? buildWeapon(kind) : kind === 'grapple' ? buildHeld('grapple') : null;
     this.gun = gun;
+    if (!isGun && kind !== 'grapple') {
+      // A grenade sits in the closed hand, a little forward of the grip point.
+      const holder = new THREE.Group();
+      const nade = buildHeld(kind);
+      nade.position.set(0, -0.01, -0.02);
+      nade.scale.setScalar(1.3); // read at third-person distance
+      holder.add(nade);
+      if (this.hand && this.gripLocal) { this.gripLocal.decompose(holder.position, holder.quaternion, holder.scale); this.hand.add(holder); }
+      else { holder.position.set(PLAYER.radius + 0.04, 1.0, -0.1); this.group.add(holder); }
+      this.weapon = holder;
+      this.weaponDirty = true;
+      return;
+    }
     if (!gun) return;
     const holder = new THREE.Group();
     if (this.hand && this.gripLocal) {
@@ -494,9 +512,10 @@ export class Avatar {
     }
     holder.add(gun);
     this.weaponDirty = true;
+    this.weapon = holder;
+    if (!isGun) return;
     this.flash.position.copy(gun.userData.muzzle as THREE.Vector3);
     gun.add(this.flash);
-    this.weapon = holder;
   }
 
   private fadeTo(name: string, ts: number) {
@@ -552,7 +571,7 @@ export class Avatar {
     if (this.model) this.model.visible = !f.blinkHidden;
     else this.hitbox.visible = !f.blinkHidden;
 
-    this.setWeapon(f.alive ? f.equipped : this.weaponKind ?? 'fists');
+    this.setWeapon(f.alive ? (f.equipped !== 'fists' ? f.equipped : heldKind(f.held) ?? 'fists') : this.weaponKind ?? 'fists');
     this.flash.visible = now < this.flashUntil;
     if (f.ads) this.aimUntil = Math.max(this.aimUntil, now + 100);
     // Reload: tilt the gun in the hand, swap the visible mag/shell/rocket on the sim's beats.
@@ -604,7 +623,7 @@ export class Avatar {
     this.animSkipped = 0;
     this.smoothVel.lerp(f.vel, 1 - Math.exp(-VEL_SMOOTH_RATE * dt));
     const chosen = emote ? { name: emoteClip(emote.id), ts: 1 } : chooseClip({
-      alive: f.alive, vel: this.smoothVel, yaw: f.yaw, equipped: f.equipped,
+      alive: f.alive, vel: this.smoothVel, yaw: f.yaw, equipped: this.weaponKind === 'grapple' ? 'pistol' : f.equipped, // the launcher is held like a pistol
       flinching: now < this.flinchUntil, punching: now < this.punchUntil, aiming: now < this.aimUntil && !r,
     });
     const name = chosen.name;
@@ -850,7 +869,7 @@ export class CharacterSystem {
         a.lodOnScreen = this.frustum.intersectsSphere(_sphere);
       }
       a.update({
-        pos: m.pos, vel: m.vel, yaw: p.id === humanId ? localYaw : m.yaw, pitch: m.pitch, alive: p.alive, equipped: p.equipped,
+        pos: m.pos, vel: m.vel, yaw: p.id === humanId ? localYaw : m.yaw, pitch: m.pitch, alive: p.alive, equipped: p.equipped, held: p.hotbar?.[p.selected] ?? null,
         blinkHidden: simTime < p.invulnUntil && Math.floor(now / 120) % 2 === 0, shield: p.shield ?? 0,
         ads: p.ads,
         grapple: !!p.hook && p.hook.st !== 3,
