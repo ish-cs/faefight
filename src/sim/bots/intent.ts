@@ -43,6 +43,8 @@ export type CognitionParams = {
   /** Switches (≥ 0.5 on, not tuned): REGEAR also on a partial kit (fewer walls than the target's open doors), BANK on any tier. */
   regearShort: Record<Difficulty, number>;
   bankAll: Record<Difficulty, number>;
+  /** Switch: a PUSH that needs a bridge I don't carry the decks for is a REGEAR (shop for scaffolds) instead. */
+  deckCheck: Record<Difficulty, number>;
   bias: Record<Macro, Partial<Record<IntentGoal, number>>>;
 };
 
@@ -109,6 +111,8 @@ export type CommandFacts = {
   outranged: boolean;
   /** Carried cash above which a bank trip comes first (discipline.bankTripAt), and whether this tier banks before a push at all (discipline.bankRisk). */
   bankAt: number; banks: boolean; regearShort: boolean;
+  /** deckCheck on, and the target's island needs a bridge longer than the scaffolds I carry. */
+  decksShort: boolean;
   /** HP (+ shield) under which, hurt lately, it's time to break off and heal (heal.safeHp). */
   healAt: number;
   rivals: RivalBrief[];
@@ -151,6 +155,7 @@ export function decide(f: CommandFacts, commitSec: number): StrategicIntent {
   if (f.banks && f.cash >= f.bankAt) return mk('bankThenPush', f.target, `$${Math.round(f.cash)} carried: bank it, then push`, 0.3);
   const brawl = live.find((r) => r.alive && r.busy && r.reach && r.id !== f.target);
   if (brawl && (!tgt || !tgt.reach)) return mk('thirdParty', brawl.id, 'they are busy in another fight: join in', 0.6);
+  if (tgt && !tgt.reach && f.decksShort) return mk('regear', tgt.id, 'too few decks to bridge over: shop for scaffolds', 0.3);
   if (tgt) return mk('push', tgt.id, tgt.reach ? 'kit in hand: go seal them' : 'kit in hand: bridge over and seal them', 0.5);
   return mk('hold', null, 'no rival to go after', 0.2);
 }

@@ -711,6 +711,7 @@ export const COGNITION: CognitionParams = {
   commitSec: D(8, 6, 4, 3),
   regearShort: D(0, 0, 0, 0),
   bankAll: D(0, 0, 0, 0),
+  deckCheck: D(0, 0, 0, 0),
   bias: {
     push: { bridge: 0.1, attack: 0.1, seal: 0.1 },
     sealNow: { seal: 0.35, attack: 0.2, bridge: 0.15 },

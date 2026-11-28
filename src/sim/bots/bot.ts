@@ -1847,7 +1847,8 @@ export class Bot {
       hurtAgo: now - this.mem.lastHurtAt, offensive: this.offensive(c), target: this.targetId,
       window: this.respawnWindow, outranged: this.outrangedLately(now) || !!this.beliefs.rifleUser(this.P.strength.outrangedM),
       bankAt: this.P.discipline.bankTripAt, banks: this.P.discipline.bankRisk[this.difficulty] > 0 || this.P.cognition.bankAll[this.difficulty] >= 0.5,
-      regearShort: this.P.cognition.regearShort[this.difficulty] >= 0.5, healAt: this.P.heal.safeHp[this.difficulty],
+      regearShort: this.P.cognition.regearShort[this.difficulty] >= 0.5,
+      decksShort: this.P.cognition.deckCheck[this.difficulty] >= 0.5 && this.decksShort(c), healAt: this.P.heal.safeHp[this.difficulty],
       rivals: view.others.filter((o) => o.island !== me.island).map((o) => {
         const f = facts.find((x) => x.id === o.id);
         return {
@@ -1859,6 +1860,13 @@ export class Bot {
         };
       }),
     };
+  }
+
+  /** My target's island is out of walking reach and I carry fewer scaffolds than the bridge from here needs. */
+  private decksShort(c: Ctx): boolean {
+    if (!c.rivalIsl || c.reach) return false;
+    const node = this.nav.nodeAt(c.me.pos);
+    return (c.me.inv.pieces.scaffold ?? 0) < this.scaffoldsTo(node >= 0 ? node : c.src, c.rivalIsl.index);
   }
 
   retune(P: BotParams) {

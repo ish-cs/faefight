@@ -1,0 +1,13 @@
+{
+ "params": {
+  "cognition.live.easy": 1,
+  "cognition.live.medium": 1,
+  "cognition.live.hard": 1,
+  "cognition.live.pro": 1,
+  "cognition.bias.push.bridge": 0,
+  "cognition.bias.sealNow.bridge": 0,
+  "cognition.bias.hunt.bridge": 0,
+  "cognition.bias.flank.bridge": 0,
+  "cognition.bias.hold.defend": 0
+ }
+}

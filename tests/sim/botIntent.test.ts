@@ -16,7 +16,7 @@ const rival = (o: Partial<RivalBrief> = {}): RivalBrief => ({
 const facts = (o: Partial<CommandFacts> = {}): CommandFacts => ({
   now: 100, diff: 'hard', storm: false, suddenDeath: false, hp: 100, shield: 50, cash: 200, gun: true, kit: 3,
   trapped: false, intruder: null, hurtAgo: 30, offensive: true, target: 2, window: null, outranged: false,
-  bankAt: 500, banks: true, regearShort: false, healAt: 65, rivals: [rival()], ...o,
+  bankAt: 500, banks: true, regearShort: false, decksShort: false, healAt: 65, rivals: [rival()], ...o,
 });
 
 describe('rule commander (intent.ts decide)', () => {
