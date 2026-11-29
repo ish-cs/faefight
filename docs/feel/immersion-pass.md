@@ -1,0 +1,43 @@
+# Immersion pass (client-only feel polish)
+
+Branch `feel/immersion-pass`. No sim changes, no NET bump. Each item: pooled, no new lights, no new draw calls,
+power-saver aware, behind the existing settings. Feel changes wait for the user's OK before shipping.
+
+## Audit: what already exists (skipped)
+
+Surface footsteps (grass/sand/concrete/wood/hollow/metal/wet/gravel), landing + jump thuds, wall occlusion,
+bunker reverb, distant-shot slap-back echo + air absorption, shore-distance wave/wind/rain ambience bed, gulls /
+crickets / owls by daylight, low-HP heartbeat + muffle + vignette, shield hit/break/crack, kill + headshot stings,
+hit-stop, recoil punch, explosion shake, first-person camera bob + idle sway, material impact decals and particles
+(dust, sparks, splinters, sand, splash), shell casings with surface clinks, footprints, muzzle smoke + sparks,
+critters (birds, fish, insects), water ripples under bridges, fire, smoke, debris.
+
+## Ranked list (impact ÷ cost)
+
+| # | Item | Why | Status |
+|---|------|-----|--------|
+| 1 | Near-miss bullet whizz / supersonic snap | The biggest missing "you are being shot at" cue; pure audio, 0 GPU | [x] done |
+| 2 | Directional hit flinch (camera roll + shove away from the shooter) | Damage felt on the body, not just read from the arc | [x] done |
+| 3 | Landing dip (eye sinks and springs back on hard landings) | Weight; pairs with the existing land thud | [x] done |
+| 4 | Landing dust (surface-tinted) + water-entry spray | Bodies touch the world; shared dust pool | [x] done |
+| 5 | Wind bed by exposure (louder/gustier high up and on the open quay edge) | Location-varying ambience | [ ] next |
+| 6 | Cloth in wind (flags / windsock / tarps vertex sway) | World life; needs a vertex-shader pass on the flag meshes | [ ] later (touches world materials) |
+| 7 | Distant-shot tail by environment (longer tail between containers) | Small gain over the existing echo | [ ] later |
+| 8 | ADS breathing (slow scope drift with a held-breath key) | Gameplay-adjacent: changes aim; needs a design call | [ ] needs user call |
+
+## Done items: details and cost
+
+Costs: interleaved ABBA on one page (ultra, 1600×900, vsync off, 7 bots), the "on" windows also force a
+worst case (a landing puff + a sea splash in front of the camera every 250 ms). CPU microbench in node.
+
+| Item | Files | CPU | GPU |
+|------|-------|-----|-----|
+| Whizz | audio/events.ts (`nearMiss`, `SoundDirector.whizz`), audio/sfx.ts (`whizz` recipe), audio/voices.ts (1 per frame) | whole `SoundDirector.update` with 6 shots: 24 µs per snapshot (30 Hz) | 0 (Web Audio: ≤3 short noise nodes per pass) |
+| Camera dip + flinch | camFeel.ts (new), main.ts (3 hooks) | 1.6 µs/frame | 0 |
+| Landing dust + spray | world/bodyFx.ts (new), render.ts (2 hooks) | 0.4 µs per snapshot | see A/B below |
+
+A/B: see `AB_RESULT` below.
+
+Settings: whizz follows the Effects volume. Landing dip: off with Camera bob, scaled by Screen shake. Flinch:
+scaled by Screen shake (0 = off). Dust/spray counts halve in the power saver. Debug toggles:
+`__faefight.camFeel(false)`, `__faefight.renderer.bodyFx.enabled = false`.
