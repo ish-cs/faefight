@@ -70,6 +70,7 @@ import { isPieceItem } from '../sim/hotbar';
 import { aimDirection, predictedHit, ShotPredictor } from './shotPredict';
 import { BUILD, saveReplay, savesSettled, trackSave } from './replay/save';
 import { ReplayLink } from './replay/link';
+import { matchSeed } from './matchSeed';
 import { showReplays } from './replay/replaysUi';
 import { ReplayControls } from './replay/viewerUi';
 import { followNewHost, GuestMigration, hostReachable, takeOver, type HeldLink, type HostWorker } from './migration';
@@ -300,7 +301,10 @@ function workerBackend(setupFor: (w: Worker) => { setup: MatchSetup; humanId: nu
       unpeek = peekWhenHidden(worker, () => simTime);
       const s = setupFor(worker);
       humanId = s.humanId;
-      send({ type: 'start', setup: s.setup, humanId: s.humanId, record: { kind: session ? 'host' : 'solo', build: BUILD } });
+      // A fresh seed every match (bot names, personalities, layout); practice keeps its fixed range layout.
+      const setup = s.setup.practice || s.setup.seed !== undefined ? s.setup : { ...s.setup, seed: matchSeed(location.search, import.meta.env.VITE_MATCH_SEED) };
+      console.info(`[main] match seed ${setup.seed ?? 1}`);
+      send({ type: 'start', setup, humanId: s.humanId, record: { kind: session ? 'host' : 'solo', build: BUILD } });
     },
     input: (input, cmds) => send({ type: 'input', input, cmds }),
     preview: (req, key) => send({ type: 'preview', playerId: humanId, req, key }),
