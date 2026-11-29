@@ -38,6 +38,7 @@ export class LoadingScreen {
   private tipText: HTMLElement;
   private tipHead: HTMLElement;
   private steps: HTMLElement;
+  private mark: HTMLElement;
   private stepEls = new Map<string, HTMLElement>();
   private weights: Record<string, number> = {};
   private fracs: Record<string, number> = {};
@@ -69,6 +70,7 @@ export class LoadingScreen {
     this.tipText = q('.ld-tip-text');
     this.tipHead = q('.ld-tip b');
     this.steps = q('.ld-steps');
+    this.mark = q('.ld-mark');
     this.tick = this.tick.bind(this);
     this.raf = requestAnimationFrame(this.tick);
   }
@@ -117,8 +119,11 @@ export class LoadingScreen {
 
   get total() { return this.target; }
 
-  /** Fill to 100%, fade out, detach. Resolves when gone. */
-  hide(): Promise<void> {
+  /**
+   * Fill to 100%, fade out, detach. Resolves when gone. `into` (boot → menu): a selector for the heading the wordmark
+   * glides into while the rest fades (no pop between splash and menu); without it, or if it isn't on screen, a plain fade.
+   */
+  hide(opts: { into?: string } = {}): Promise<void> {
     if (!this.visible) return Promise.resolve();
     this.visible = false;
     this.target = 1;
@@ -130,15 +135,33 @@ export class LoadingScreen {
     return new Promise((res) => {
       // The bar sweeps to 100% (tick, fast while hiding), a beat, then the fade.
       this.hideTimer = window.setTimeout(() => {
+        const glide = !!opts.into && this.glideInto(opts.into);
         this.root.classList.add('hidden');
         this.hideTimer = window.setTimeout(() => {
           this.root.classList.add('gone');
+          this.root.classList.remove('glide');
+          this.mark.style.transform = '';
           this.root.remove();
           cancelAnimationFrame(this.raf);
           res();
-        }, 520);
+        }, glide ? 780 : 520);
       }, 200);
     });
+  }
+
+  /** Move the wordmark onto the target heading's text box (same face and case, so a translate + scale lands it). */
+  private glideInto(selector: string): boolean {
+    const target = document.querySelector<HTMLElement>(selector);
+    if (!target || matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+    const range = document.createRange();
+    range.selectNodeContents(target); // the text's own box: an h1 is as wide as its container
+    const t = range.getBoundingClientRect(), m = this.mark.getBoundingClientRect();
+    if (!(t.width > 0 && m.width > 0) || t.bottom < 0 || t.top > innerHeight) return false;
+    const s = t.width / m.width;
+    const dx = t.left + t.width / 2 - (m.left + m.width / 2), dy = t.top + t.height / 2 - (m.top + m.height / 2);
+    this.root.classList.add('glide');
+    this.mark.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(${s.toFixed(4)})`;
+    return true;
   }
 
   private startTips() {
