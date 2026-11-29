@@ -1603,11 +1603,11 @@ export class Bot {
     if (!(saved >= H.crossWorth[d] * GRAPPLE.price || (skilled && c.hunt !== null) || ledge)) { this.hookSave = null; return null; }
     const need = GRAPPLE.price + preDecks * PIECES.scaffold.price;
     if (this.spendCash(c.me) >= need) return { preDecks, save: false };
-    // Short of it: Hard/PRO lay only the decks before hook reach and keep the rest toward the hook, for at most
-    // hook.saveSec per crossing (then they bridge it); others bridge it now.
-    if (!skilled || H.saveSec <= 0) return null;
+    // Short of it: lay only the decks before hook reach and keep the rest toward the hook, for at most
+    // hook.saveSec per crossing (then bridge it; Hard/PRO wait longest, Easy never).
+    if (H.saveSec[d] <= 0) return null;
     if (this.hookSave?.to !== c.bridgeTo) this.hookSave = { to: c.bridgeTo, since: now };
-    return now - this.hookSave.since <= H.saveSec ? { preDecks, save: true } : null;
+    return now - this.hookSave.since <= H.saveSec[d] ? { preDecks, save: true } : null;
   }
 
   /**
