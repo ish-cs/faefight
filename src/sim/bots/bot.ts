@@ -193,6 +193,8 @@ const NADE_MIN = 6.5, NADE_MAX = 22, NADE_GAP = 3, NADE_SEEN_SEC = 2.5;
 const NADE_RICH: Record<Difficulty, number> = { easy: Infinity, medium: 900, hard: 450, pro: 400 };
 /** Torching wooden bases: rocket range window (m), one rocket per gap (s), and the cash it takes to buy in. */
 const TORCH_RANGE = [9, 45] as const, TORCH_GAP = 8, TORCH_RICH = 900;
+/** bot.gunFor: m of spare reach the preferred gun needs before I swap back to it from a longer-reaching one. */
+const REACH_HYST_M = 8;
 /** After a torch shot, the launcher stays in hand this long past TORCH_GAP while I'm still in range of the base. */
 const TORCH_KEEP_SEC = 6;
 /** Rebuy money for after a death: pistol + a box of ammo. */
@@ -659,7 +661,7 @@ export class Bot {
     const W = this.P.weapon;
     // Shotgun range with hysteresis: holding it, keep it a bit past 8 m (no flip-flop as they step in and out).
     const best = torch || dock?.weapon === 'rocket' ? 'rocket'
-      : bestGun(me.inv, enemy ? ctx.enemyDist : 30, me.equipped === 'shotgun' ? 8 + W.shotgunHyst : 8, this.sniperM(me));
+      : this.gunFor(me, enemy ? ctx.enemyDist : null, me.equipped === 'shotgun' ? 8 + W.shotgunHyst : 8);
     const gunReady = (range: number) => {
       const w = me.equipped;
       const ammo = w === 'fists' ? null : me.inv.weapons[w];
@@ -2352,6 +2354,20 @@ export class Bot {
     // Only when the shop would sell me a plug now (a full hotbar can't take a new piece kind: botWeaponCommit seed 1,
     // half the marked-down ticks had no plug in the plan and the bot hung about home instead).
     return this.plan(c).items.some((i) => (KIT_PIECES as string[]).includes(i)) ? pen : 0;
+  }
+
+  /**
+   * bestGun for the gun in hand, with reach hysteresis: holding a longer-reaching gun (drawn for a far target, e.g. the
+   * pistol past the SMG's reach), keep it until the preferred gun reaches with REACH_HYST_M to spare, and with nobody
+   * in sight (range null) until a fight says otherwise. Without it, SMG+pistol bots flipped at the 42.75 m edge and
+   * every time the enemy left sight (botWeaponCommit: 4.6 switches/bot-min vs cap 3.13).
+   */
+  private gunFor(me: PlayerState, range: number | null, close: number): WeaponKind {
+    const g = bestGun(me.inv, range ?? 30, close, this.sniperM(me));
+    const held = me.equipped;
+    if (held === g || held === 'fists' || held === 'sniper' || held === 'shotgun' || held === 'rocket' || g === 'shotgun' || g === 'sniper') return g;
+    if (!hasAmmo(me.inv, held) || WEAPONS[held].range <= WEAPONS[g].range) return g;
+    return range === null || range > WEAPONS[g].range * 0.95 - REACH_HYST_M ? held : g;
   }
 
   /** Sniper threshold for bestGun: sniper.useM, or useM - hystM while holding it (no flip-flop at the edge). */
