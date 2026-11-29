@@ -1,7 +1,8 @@
 import { GRAPPLE, PLAYER } from './constants';
 import { aimDir, eyePos } from './combat';
 import { removeIfEmpty, setGrapples } from './hotbar';
-import type { RayHit } from './physics';
+import { capFling } from './movement';
+import { grappleAim, type AimWorld } from './grappleAim';
 import type { MatchEvent, PieceState, PlayerState, Vec3 } from './types';
 import { isAlly } from './teams';
 import { add, dist, scale, v3 } from './vec';
@@ -9,23 +10,18 @@ import { add, dist, scale, v3 } from './vec';
 /**
  * Grappling hook. Fired from the selected hotbar slot: the hook flies out along the aim (hitscan picks the
  * point, the hook takes dist / GRAPPLE.tipSpeed to get there). On the world (terrain, docks, props, pieces,
- * cranes) it reels its owner in (movement.ts stepPull: mv.pull); on a player it yanks them toward the owner;
+ * cranes) it pulls its owner to the point (movement.ts stepPull: mv.pull; a
+ * release keeps your velocity, capped); if the piece it bit breaks, the rope snaps ('snap'); on a player it yanks them toward the owner;
  * water, sky or too close is a miss and the rope comes back. A use is spent only when the hook latches.
  *
  * Rules: the rope never passes firing slits; a yank needs clear line of sight from the owner's eye to the
  * target at the moment it latches (no pulling through walls), and never takes a spawn-protected player or one
  * trapped in a sealed bunker. Hooking a player ends the owner's own spawn protection, like firing.
  */
-export type GrappleCtx = {
+/** `range`: this map's hook reach (map.ts grappleRange); cast / clear / down / seen: see AimWorld (grappleAim.ts). */
+export type GrappleCtx = AimWorld & {
   players: Map<number, PlayerState>;
   pieces: Map<number, PieceState>;
-  waterY: number;
-  /** This map's hook reach (map.ts grappleRange). */
-  range: number;
-  /** The hook's ray from the eye: first world / piece / player hit, blocked by firing slits. */
-  cast(origin: Vec3, dir: Vec3, maxDist: number, shooter: number): RayHit | null;
-  /** True when nothing solid (players aside) sits between a and b. */
-  clear(a: Vec3, b: Vec3): boolean;
 };
 
 const ev = (t: number, data: Record<string, unknown>): MatchEvent => ({ t, type: 'grapple', data });
@@ -46,19 +42,20 @@ export function fireGrapple(ctx: GrappleCtx, p: PlayerState, now: number): Match
   if (p.hotbar[p.selected] !== 'grapple' || (p.inv.grapples ?? 0) <= 0) return [];
   if (now < (p.hookReadyAt ?? 0) || now < p.busyUntil || p.mv?.pull) return [];
   const eye = eyePos(p), dir = aimDir(p.yaw, p.pitch);
-  const hit = ctx.cast(eye, dir, ctx.range, p.id);
-  const ok = hit !== null && hit.dist >= GRAPPLE.minDist && hit.point.y > ctx.waterY + 0.05;
-  const d = hit ? hit.dist : ctx.range;
-  const pt = hit ? hit.point : add(eye, scale(dir, ctx.range));
-  if (!ok) {
+  // Where it bites: the shared aim rule (lock-on, ledge tops, just-over-the-edge), as the client's marker shows it.
+  const aim = grappleAim(ctx, p, eye, dir, ctx.players.values(), now);
+  if (!aim) {
     // Out and straight back.
+    const raw = ctx.cast(eye, dir, ctx.range, p.id);
+    const d = raw ? raw.dist : ctx.range, pt = raw ? raw.point : add(eye, scale(dir, ctx.range));
     p.hook = { st: 3, x: pt.x, y: pt.y, z: pt.z, t0: now, at: now + (2 * d) / GRAPPLE.tipSpeed };
     p.hookReadyAt = Math.max(p.hook.at, now + GRAPPLE.missCooldownSec);
     return [ev(now, { by: p.id, phase: 'fire' })];
   }
-  p.hook = { st: 0, x: pt.x, y: pt.y, z: pt.z, t0: now, at: now + d / GRAPPLE.tipSpeed };
-  if (hit.hit.type === 'player') p.hook.tgt = hit.hit.id;
-  else if (hit.hit.type === 'piece') p.hook.pc = hit.hit.id;
+  const pt = aim.point;
+  p.hook = { st: 0, x: pt.x, y: pt.y, z: pt.z, t0: now, at: now + aim.dist / GRAPPLE.tipSpeed };
+  if (aim.kind === 'player') p.hook.tgt = aim.id;
+  else if (aim.pc !== undefined) p.hook.pc = aim.pc;
   return [ev(now, { by: p.id, phase: 'fire' })];
 }
 
@@ -73,7 +70,14 @@ export function tickGrapple(ctx: GrappleCtx, p: PlayerState, now: number): Match
   if (h.st === 0) return now >= h.at - 1e-9 ? latch(ctx, p, h, now) : [];
   if (h.st === 1) {
     const broke = h.pc !== undefined && !ctx.pieces.has(h.pc);
-    if (p.mv?.pull && !p.mv.pull.yank && !broke) return [];
+    const pull = p.mv?.pull && !p.mv.pull.yank ? p.mv.pull : null;
+    if (pull && !broke) return [];
+    if (broke) {
+      // The piece it bit went down: the rope snaps (you fly on with what you had, capped like any release).
+      const out = release(ctx, p, now);
+      out.push(ev(now, { by: p.id, phase: 'snap', x: h.x, y: h.y, z: h.z }));
+      return out;
+    }
     return release(ctx, p, now);
   }
   const q = ctx.players.get(h.tgt ?? -1);
@@ -127,7 +131,7 @@ function spend(p: PlayerState) {
 export function release(ctx: GrappleCtx, p: PlayerState, now: number): MatchEvent[] {
   const h = p.hook;
   if (!h) return [];
-  if (h.st === 1 && p.mv?.pull && !p.mv.pull.yank) delete p.mv.pull;
+  if (h.st === 1 && p.mv?.pull && !p.mv.pull.yank) { delete p.mv.pull; capFling(p.vel); }
   if (h.st === 2) {
     const q = ctx.players.get(h.tgt ?? -1);
     if (q?.mv?.pull?.yank) delete q.mv.pull;
