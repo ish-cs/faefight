@@ -1,4 +1,5 @@
 import { CASING_CAP } from './world/casings';
+import { BodyFx } from './world/bodyFx';
 import * as THREE from 'three/webgpu';
 import { GENERATOR_MAX_LEVEL, LIFECYCLE, PLAYER, WEAPONS } from '../sim/constants';
 import { PROP_HALF } from '../sim/physics';
@@ -89,6 +90,8 @@ export class Renderer {
   world!: World;
   private waterY = 0;
   private map: IslandLayout[] = [];
+  /** Landing dust and water-entry splashes (world/bodyFx.ts). */
+  readonly bodyFx = new BodyFx();
   private humanId = 0;
   private curr: Snapshot | null = null;
   /** Display-rate playback of other players: adaptive clock + per-player Hermite tracks (interp.ts). */
@@ -246,6 +249,7 @@ export class Renderer {
   /** Build the map spread over tasks (World.setMapAsync), then the renderer's own per-map parts. */
   async setMap(def: MapDef, humanId: number, onStep?: () => void) {
     this.map = def.islands;
+    this.bodyFx.setMap(def.islands);
     this.humanId = humanId;
     setIslandPalette(def.colors);
     await this.world.setMapAsync(def, def.islands.map((isl) => islandColor(isl.index)), onStep);
@@ -427,6 +431,7 @@ export class Renderer {
       this.world.impacts.surf?.addSolid(this.barriers.list, 'concrete');
     }
     for (const e of snap.events) this.onEvent(e);
+    this.bodyFx.push(snap, this.world.pieceFx.particles.dust, this.camera.position, this.world.powerSaver);
     return snap.events;
   }
 
