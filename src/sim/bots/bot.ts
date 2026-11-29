@@ -932,7 +932,7 @@ export class Bot {
     // Striding over a short gap between decks (nav.crossable): only full speed carries me over. Sights up (slower, no
     // sprint) the stride came up short: a PRO aiming at a rival walked off a 1.25 m seam onto a crossing bridge (botDrown
     // seed 1). Sights down and sprint for the step across.
-    const gapStride = !airborne && !!dir &&
+    const gapStride = !!dir &&
       (view.groundAt(me.pos.x, me.pos.z) === null || view.groundAt(me.pos.x + dir.x * 0.8, me.pos.z + dir.z * 0.8) === null) &&
       this.nav.crossable(me.pos, dir);
     // Stranded with no way home at all: walk off into the water toward home (the respawn puts me back there).
