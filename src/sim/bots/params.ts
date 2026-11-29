@@ -315,7 +315,8 @@ export type TrapTuning = { carry: Record<Difficulty, number>; rich: number; setS
 /**
  * Sentry turrets (sim/turrets.ts). Every tier buys and places them; the tiers differ in judgement, not access.
  * - carry: turrets to have standing (plus carried) at home, once `rich` cash (carried + banked) is in hand, no enemy
- *   near; a standing one under renewHp counts as gone (renewHp 0: only once it's broken).
+ *   near; a standing one under renewHp counts as gone (renewHp 0: only once it's broken). Easy and Medium count as rich
+ *   lower (any cash spare past the turret and its change): their poor judgement is buying one, not never seeing one.
  * - odds: chance (rolled every 90 s, a hash: no rng draw) that the urge to buy one is on for that spell: Easy rarely.
  * - place: 0 = a random spot on my island, 1 = beside my bunker, 2 = with a clear line on my front door's approach,
  *   3 = covering the doors and bridge landings no turret of mine covers yet.
@@ -672,7 +673,7 @@ export const HOOK: HookParams = {
 export const TRAP_TUNING: TrapTuning = { carry: D(0, 1, 2, 3), rich: 350, setScore: 0.45, avoidPad: 0.35, shootRange: 9 };
 
 export const TURRET_TUNING: TurretTuning = {
-  carry: D(1, 1, 1, 2), rich: D(700, 750, 700, 650), odds: D(0.35, 0.5, 0.75, 1), place: D(0, 1, 2, 3),
+  carry: D(1, 1, 1, 2), rich: D(400, 500, 700, 650), odds: D(0.35, 0.5, 0.75, 1), place: D(0, 1, 2, 3),
   renewHp: D(0, 0, 0, 60), setScore: 0.5, threatened: D(0, 0, 0, 1),
   counter: D(0, 1, 2, 2), easyShoot: 0.35, engageM: D(30, 32, 60, 70), routeRisk: 80, giveUpSec: 15,
 };

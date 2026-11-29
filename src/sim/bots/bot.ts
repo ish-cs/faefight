@@ -929,6 +929,12 @@ export class Bot {
       if (back) { dir = back; jump = false; }
     }
     turned(was, dir, 'rimRescue');
+    // Striding over a short gap between decks (nav.crossable): only full speed carries me over. Sights up (slower, no
+    // sprint) the stride came up short: a PRO aiming at a rival walked off a 1.25 m seam onto a crossing bridge (botDrown
+    // seed 1). Sights down and sprint for the step across.
+    const gapStride = !airborne && !!dir &&
+      (view.groundAt(me.pos.x, me.pos.z) === null || view.groundAt(me.pos.x + dir.x * 0.8, me.pos.z + dir.z * 0.8) === null) &&
+      this.nav.crossable(me.pos, dir);
     // Stranded with no way home at all: walk off into the water toward home (the respawn puts me back there).
     const ditch = this.strandedDitch(ctx) ?? this.tipSwim;
     this.ditching = ditch !== null;
@@ -992,13 +998,13 @@ export class Bot {
     this.probe?.acted(act, look, fire);
     const out = {
       ...NO_INPUT, ...move, yaw: look.yaw, pitch: look.pitch, jump,
-      sprint: !!act.sprint && (!enemy || this.goal === 'disengage' || !!act.approach || this.healHideAt !== null) && (!this.winded || this.goal === 'disengage' || !!this.retreat),
+      sprint: (gapStride && !ditch) || !!act.sprint && (!enemy || this.goal === 'disengage' || !!act.approach || this.healHideAt !== null) && (!this.winded || this.goal === 'disengage' || !!this.retreat),
       fire, reload: reload && !useMedkit && !drink, interact, slot: useMedkit || drink ? null : slot, select, useMedkit, drink,
       build: useMedkit || drink ? null : act.build ?? null, shop: act.shop && !useMedkit && !drink ? { buy: act.shop } : null,
       vault: this.withLoadout(me, act.vault), placeCharge: !!act.placeCharge, throwGrenade, ...((throwGrenade || throwUtil) && throwPower !== undefined ? { throwPower } : {}), ...(act.trap ? { trap: act.trap } : {}), ...(act.turret ? { turret: act.turret } : {}), ...(throwUtil && !useMedkit && !drink ? { throwUtil } : {}),
       ...(grapple ? { grapple: true, build: null, shop: null } : {}),
       // Same spread rules as players: aim down sights for anything past close range.
-      ads: me.equipped !== 'fists' && (enemy ? ctx.enemyDist > 8 : !!tshot && tshot.d > 8),
+      ads: !gapStride && me.equipped !== 'fists' && (enemy ? ctx.enemyDist > 8 : !!tshot && tshot.d > 8),
     };
     // Potions: stock up at a potion seller (heal potions toward the heal stock, then shields), drink out of combat.
     if (!act.shop && !act.build && !fire && !useMedkit && !drink && !throwGrenade && !throwUtil && !act.placeCharge && !grapple) {
