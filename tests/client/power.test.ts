@@ -88,11 +88,36 @@ describe('PowerState', () => {
     expect(p.cap(0, false)).toBe(0);
     expect(p.cap(120, false)).toBe(120);
     expect(p.cap(0, true)).toBe(POWER.idleCapHz);
-    p.onBattery = true;
+    p.mode = 'performance';
     expect(p.cap(0, false)).toBe(60);
     expect(p.cap(120, false)).toBe(60);
     expect(p.cap(30, false)).toBe(30);
     expect(p.cap(0, true)).toBe(POWER.idleCapHz);
+  });
+
+  it('auto on battery: a max frame cap (Vsync / 120) is kept, a lower one applies; trims stay on', () => {
+    const p = new PowerState();
+    p.onBattery = true;
+    expect(p.saver).toBe(true);
+    expect(p.cap(0, false)).toBe(0);
+    expect(p.cap(120, false)).toBe(120);
+    expect(p.cap(60, false)).toBe(60);
+    expect(p.cap(30, false)).toBe(30);
+    expect(p.cap(120, true)).toBe(POWER.idleCapHz);
+    expect(p.trim(FULL_KNOBS).res).toBe(SAVER_TRIM.resMax);
+    // explicit saver (performance) still caps at 60 on battery
+    p.mode = 'performance';
+    expect(p.cap(0, false)).toBe(POWER.capHz);
+    expect(p.cap(120, false)).toBe(POWER.capHz);
+    expect(p.cap(30, false)).toBe(30);
+  });
+
+  it('auto saving for slow frames (plugged in) still caps a max frame cap at 60', () => {
+    const p = new PowerState();
+    run(p, POWER.slowSec + 2, SLOW, 15);
+    expect(p.reason).toBe('slow frames');
+    expect(p.cap(0, false)).toBe(POWER.capHz);
+    expect(p.cap(120, false)).toBe(POWER.capHz);
   });
 
   it('trims only while saving, never below the governor', () => {
