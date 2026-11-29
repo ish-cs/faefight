@@ -156,6 +156,30 @@ describe('replay recording', { timeout: 240_000 }, () => {
       runner.dispose();
     }
   });
+
+  // The worker turns snapshot cloning off, so the recorder can't diff last tick's snapshot (it is the live
+  // sim state): host and solo browser recordings had no 'bought' events at all.
+  for (const kind of ['host', 'solo'] as const) it(`logs shop buys with snapshot cloning off, as the worker records (${kind})`, async () => {
+    const setup = { players: [{ name: 'You', isBot: false }, { name: 'Friend', isBot: false }], seed: 3 };
+    const m = await Match.create(setup);
+    m.cloneSnapshots = false;
+    const rec = new Recorder(m, { setup, kind, localId: 1, recordedAt: 0, id: 'buy' });
+    rec.tick(new Map());
+    const give: Partial<Inventory> = { cash: 500 };
+    m.debugGive(1, give); rec.op({ k: 'give', id: 1, inv: give });
+    const pos = { ...m.map[0].shop }; m.debugTeleport(1, pos); rec.op({ k: 'teleport', id: 1, pos });
+    for (let t = 0; t < 60; t++) rec.tick(new Map([[1, { ...NO_INPUT, ...(t === 10 ? { shop: { buy: 'wood' as const } } : {}), ...(t === 20 ? { shop: { buy: 'grenade' as const } } : {}) }]]));
+    const replay = await decodeReplay((await rec.finish()).bytes);
+    m.dispose();
+    expect(replay.events.filter((e) => e[1] === 'bought').map((e) => (e[2] as { by: number; item: string }))).toEqual([
+      expect.objectContaining({ by: 1, item: 'wood' }),
+      expect.objectContaining({ by: 1, item: 'grenade' }),
+    ]);
+    const runner = await ReplayRunner.create(replay, { checkpointEvery: 0 });
+    while (runner.step());
+    expect(runner.divergedAt).toBeNull();
+    runner.dispose();
+  });
 });
 
 describe('replay codec', () => {
