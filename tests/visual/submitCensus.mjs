@@ -159,6 +159,7 @@ for (const s of SPOTS) {
     const C = window.__census;
     const reset = () => { C.frames = 0; C.pass = {}; C.wb = 0; C.wbKB = 0; C.wt = 0; C.wtKB = 0; C.umw = 0; C.draws = 0; C.by = {}; C.sub = {}; C.bind = {}; C.uni = {}; };
     reset();
+    const RS = window.__refreshSkip; if (RS) { RS.full = RS.shared = RS.none = 0; RS.why = {}; }
     const t0 = performance.now();
     while (C.frames < n) await new Promise((r) => setTimeout(r, 50));
     const f = C.frames, wall = performance.now() - t0;
@@ -168,7 +169,8 @@ for (const s of SPOTS) {
     const sub = Object.entries(C.sub).map(([k, e]) => [k, +(e.n / f).toFixed(1), +(e.ms / f).toFixed(3)]);
     const bind = Object.entries(C.bind).map(([k, e]) => [k, +(e.n / f).toFixed(1), e.uniforms, +(e.ranges / e.n).toFixed(1), Math.round(e.bytes / e.n)]).sort((a, b) => b[1] - a[1]);
     const uni = Object.entries(C.uni).map(([k, n]) => [k, +(n / f).toFixed(1)]).sort((a, b) => b[1] - a[1]).slice(0, 50);
-    return { bind, uni, sub, by, fps: +((f * 1000) / wall).toFixed(1), draws: +(C.draws / f).toFixed(1), wb: +(C.wb / f).toFixed(1), wbKB: +(C.wbKB / f).toFixed(1), wt: +(C.wt / f).toFixed(1), wtKB: +(C.wtKB / f).toFixed(1), umwMs: +(C.umw / f).toFixed(3), probe: window.__faefight.perfProbe?.(), pass, scene: C.scene };
+    const refresh = RS ? { full: +(RS.full / f).toFixed(1), shared: +(RS.shared / f).toFixed(1), none: +(RS.none / f).toFixed(1), why: Object.fromEntries(Object.entries(RS.why).map(([k, v]) => [k, +(v / f).toFixed(1)])) } : null;
+    return { refresh, bind, uni, sub, by, fps: +((f * 1000) / wall).toFixed(1), draws: +(C.draws / f).toFixed(1), wb: +(C.wb / f).toFixed(1), wbKB: +(C.wbKB / f).toFixed(1), wt: +(C.wt / f).toFixed(1), wtKB: +(C.wtKB / f).toFixed(1), umwMs: +(C.umw / f).toFixed(3), probe: window.__faefight.perfProbe?.(), pass, scene: C.scene };
   }, frames);
   out.push({ spot: s.name, ...r });
 }
@@ -176,6 +178,7 @@ await browser.close();
 for (const r of out) {
   console.log(`== ${preset} ${throttle}x ${r.spot}: fps ${r.fps} draws/frame ${r.draws} writeBuffer ${r.wb} (${r.wbKB} KB) writeTexture ${r.wt} (${r.wtKB} KB) updateMatrixWorld ${r.umwMs} ms submit ${r.probe?.submit} total ${r.probe?.total}`);
   console.log('   scene', JSON.stringify(r.scene));
+  if (r.refresh) console.log('   refreshSkip/frame', JSON.stringify(r.refresh));
   for (const [k, p] of Object.entries(r.pass).sort((a, b) => b[1].ms - a[1].ms)) console.log(`   ${k.padEnd(28)} ×${p.perFrame} ${p.ms} ms objs ${p.objs}`);
   for (const b of r.bind ?? []) console.log(`   bind ${b[0].padEnd(24)} ×${b[1]}/frame uniforms ${b[2]} ranges/write ${b[3]} bytes ${b[4]}`);
   for (const b of r.uni ?? []) console.log(`   uni ${b[0].padEnd(50)} ×${b[1]}/frame`);

@@ -4,6 +4,7 @@ import {
   pow, select, sin, smoothstep, step, texture, uv, vec2, vec3, vec4,
 } from 'three/tsl';
 import { applyWet } from './wetness';
+import { markStaticUniforms } from './refreshSkip';
 import { PIECES, RAMP_SLAB, rampHull } from '../../sim/constants';
 import type { PieceKind, PieceState } from '../../sim/types';
 import { DAMAGE_TILE_M, damageTex } from './damageTex';
@@ -660,6 +661,7 @@ export class PieceLayer {
       im.castShadow = im.receiveShadow = true;
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       im.name = `piece:${kind}:${slot}`;
+      markStaticUniforms(im); // changes arrive as attribute / texture versions (refreshSkip.ts)
       this.root.add(im);
       meshes.push(im);
     }
