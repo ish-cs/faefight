@@ -133,8 +133,8 @@ const C = ZONE_CLEARANCE;
 export const shopZone = (base: Vec3, yaw: number) => localZone(base, yaw, -1.2 - C, 1.2 + C, -0.3 - C, 1.7 + C, 3.85, 'too close to shop');
 /** Generator body 1.2 × 1.4 × 1.2; a piece may sit 0.6 m above it. */
 export const generatorZone = (base: Vec3, yaw: number) => localZone(base, yaw, -0.6 - C, 0.6 + C, -0.6 - C, 0.6 + C, 2.0, 'too close to generator');
-/** Vault body 1.2 × 2.0 × 1.0: sides kept clear, but pieces may rest on top of it or bridge over it. */
-export const vaultZone = (base: Vec3, yaw: number) => localZone(base, yaw, -0.6 - C, 0.6 + C, -0.5 - C, 0.5 + C, 2.02, 'too close to vault');
+/** Floor safe 1.0 × 0.7 × 0.7 inside the bunker (PROP_HALF.vault): sides kept clear (it never reaches a doorway). */
+export const vaultZone = (base: Vec3, yaw: number) => localZone(base, yaw, -0.5 - C, 0.5 + C, -0.35 - C, 0.35 + C, 0.72, 'too close to vault');
 /** Potion seller stall (counter x ±0.8 z 0.3..0.9, robe z ≥ -0.52, flask top ~2.7 m; see client potionSeller). */
 export const potionZone = (base: Vec3) => localZone(base, 0, -0.8 - C, 0.8 + C, -0.52 - C, 0.9 + C, 3.2, 'too close to potion seller');
 
