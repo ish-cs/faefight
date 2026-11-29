@@ -4155,9 +4155,10 @@ export class Bot {
     // a raid that walked at the water.)
     if (!(S > 0) || !off || (decks > 0 && this.goal === 'bridge') || c.danger || me.hook || me.mv?.pull || !me.alive) { this.tipSince = null; return null; }
     this.tipSince ??= now;
+    // (A rival in sight out of danger: four times as long; a fight from the tip isn't idle, 498 s of one is.)
     // Idle by what I actually did: a goal walk that safeDir held at the tip's edge last tick is no walk (mixed ×120 r7
     // seed 7: a PRO 498 s on a deckless tip, 'collect' pushing at the water, rivals 30-60 m off in sight the whole time).
-    if ((act.dir && this.moveDir && now - this.tipWalkAt > 0.5) || act.build || act.shootAt || act.shop || now - this.tipSince < S) return null;
+    if ((act.dir && this.moveDir && now - this.tipWalkAt > 0.5) || act.build || act.shootAt || act.shop || now - this.tipSince < (c.enemy ? 4 * S : S)) return null;
     let best: Vec3 | null = null, bestD = Infinity;
     for (const n of this.nav.standNodes(me.pos)) {
       const isl = this.nav.nodes[n], d = dist2D(isl.center, me.pos);

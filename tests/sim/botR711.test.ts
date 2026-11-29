@@ -277,10 +277,12 @@ describe('fix 3b / 4b: no standing still on a bag out of reach, or on a bridge t
       b.goTo = (p: Vec3) => ({ dir: v3(Math.sign(p.x), 0, 0) });
       return b;
     };
-    const push = { dir: v3(0, 0, 1) }, T = DEFAULT_BOT_PARAMS.drive.tipSec + 0.1;
+    // (A rival in sight: 4 × tipSec.)
+    const push = { dir: v3(0, 0, 1) }, T = 4 * DEFAULT_BOT_PARAMS.drive.tipSec + 0.1;
     // Seed 7: 'collect' pushes at the water, safeDir zeroes it every tick (moveDir null), a rival 30-60 m off.
     const s7 = mk(); s7.moveDir = null;
     s7.tipAct(c(100), push);
+    expect(s7.tipAct(c(100 + DEFAULT_BOT_PARAMS.drive.tipSec + 0.1), push)).toBeNull();
     expect(s7.tipAct(c(100 + T), push).dir.x).toBe(1);
     // A goal walk that went somewhere last tick is a walk; danger resets the clock.
     const w = mk(); w.moveDir = v3(0, 0, 1);
