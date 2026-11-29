@@ -19,12 +19,6 @@
 /* Cash reacts to the shop: ticks down on a buy, flashes red + shakes on a can't-afford click. */
 .hud .cash { position: relative; }
 .hud .cash::after { content: ""; position: absolute; inset: 0; background: var(--c-red); opacity: 0; pointer-events: none; }
-.hud .cash.spent { animation: cash-spent 0.4s var(--ease-snap); }
-.hud .cash.deny { animation: ui-shake 0.4s ease-out; }
-.hud .cash.deny::after { animation: cash-deny 0.6s ease-out; }
-@keyframes cash-spent { 40% { transform: scale(1.1); } }
-@keyframes cash-deny { 0%, 30% { opacity: 0.55; } 100% { opacity: 0; } }
-@keyframes ui-shake { 20% { transform: translateX(-5px); } 40% { transform: translateX(5px); } 60% { transform: translateX(-3px); } 80% { transform: translateX(2px); } }
 .hud .gen { font-family: var(--ff-display); font-weight: 800; font-size: 15px; letter-spacing: 0.05em; text-transform: uppercase; background: var(--plate); border: 0; border-left: 3px solid var(--c-teal); border-radius: var(--r-xs); }
 
 /* top centre: compass, timer, seals */
@@ -230,7 +224,6 @@
 .shop-item .ibadge { font-family: var(--ff-display); font-weight: 900; font-size: 12px; }
 .shop-item.poor .iname { opacity: 0.5; }
 .shop-item.blocked .istatus { bottom: 5px; }
-.shop-item.deny { animation: ui-shake 0.35s ease-out; }
 /* Upgrades read at a glance: the next level as a violet chip; locks as a padlock badge on the gun. */
 .shop-item[data-item="genUpgrade"] .ibadge { top: 5px; right: 5px; padding: 2px 4px 1px; border-radius: var(--r-xs); background: var(--c-violet); color: #1a0d33; opacity: 1; }
 .shop-item[data-item="genUpgrade"] .ibadge:not(:empty)::before { content: "→"; margin-right: 2px; }
@@ -332,6 +325,102 @@
 .scoreboard .sb-seal.sealed { color: #ff6a5e; font-family: var(--ff-display); font-weight: 900; letter-spacing: 0.06em; }
 
 
+/* =============================================================================================
+ * HUD pass (docs/ui/hud-pass.md): safe-area anchors, HUD scale, composited bars, contextual fade,
+ * hit markers + kill confirm. Every animation here is transform / opacity only.
+ * =========================================================================================== */
+
+/* ---- anchors: safe area + scale from each cluster's own corner (a transform: scaling never reflows) ---- */
+.hud .tl { top: var(--hud-top); left: var(--hud-left); transform: scale(var(--hud-k)); transform-origin: 0 0; }
+.hud .bl { bottom: var(--hud-bottom); left: calc(var(--hud-left) + 4px); transform: scale(var(--hud-k)); transform-origin: 0 100%; }
+.hud .br { bottom: var(--hud-bottom); right: var(--hud-right); transform: scale(var(--hud-k)); transform-origin: 100% 100%; }
+.hud .tc { top: calc(var(--hud-top) - 4px); transform: translateX(-50%) scale(var(--hud-k)); transform-origin: 50% 0; }
+.hud .hotbar { bottom: var(--hud-bottom); transform: translateX(-50%) scale(var(--hud-k)); transform-origin: 50% 100%; }
+.hud .killfeed { top: calc(var(--hud-top) + 40px * var(--hud-k)); right: var(--hud-right); transform: scale(var(--hud-k)); transform-origin: 100% 0; }
+.hud .fps { top: var(--hud-top); right: var(--hud-right); transform: scale(var(--hud-k)); transform-origin: 100% 0; }
+.hud .prompt { transform: translateX(-50%) scale(var(--hud-k)); transform-origin: 50% 0; }
+
+/* ---- hierarchy: HP and ammo lead; cash is a secondary read ---- */
+.hud .cash { font-size: 30px; padding: 5px 14px 3px 12px; border-left-width: 3px; }
+.hud .bank-note { font-size: 12.5px; opacity: 0.9; }
+
+/* ---- vitals: fills are scaleX transforms; a pale chip trails what you lost; white flash on damage ---- */
+.hud .hp-fill, .hud .shield-fill, .hud .stamina-fill { inset: 0; width: auto; transform-origin: 0 50%; transform: scaleX(1); transition: transform var(--hud-bar-dur) var(--ease-out); will-change: transform; }
+.hud .hp-chip, .hud .shield-chip { position: absolute; inset: 0; transform-origin: 0 50%; transform: scaleX(1); background: var(--hud-chip); will-change: transform; }
+.hud .shield-chip { background: rgba(214, 238, 255, 0.85); }
+.hud .hp-flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; mix-blend-mode: normal; }
+.hud .hp { overflow: hidden; }
+.hud .hp-text { position: absolute; inset: 0; z-index: 1; font-size: 25px; font-variant-numeric: tabular-nums; }
+.hud .shield-text { position: absolute; inset: 0; z-index: 1; font-variant-numeric: tabular-nums; }
+.hud .shield-segs { position: absolute; inset: 0; z-index: 1; }
+.hud .hp.low { box-shadow: inset 0 0 0 1px rgba(255, 68, 54, 0.75), var(--sh-1); }
+.hud .hp.low .hp-text::before { animation: hud-beat 0.9s ease-in-out infinite; }
+@keyframes hud-beat { 0%, 60%, 100% { transform: scale(1); } 20% { transform: scale(1.3); } }
+/* Stamina only matters when it's being spent: hidden at full, back the moment you sprint. */
+.hud .stamina { transition: opacity var(--hud-fade) var(--ease-out); }
+.hud .stamina.full { opacity: 0; }
+
+/* ---- weapon: big mag, small dim reserve; low mag amber, empty red ---- */
+.hud .weapon .ammo { display: inline-flex; align-items: baseline; font-variant-numeric: tabular-nums; }
+.hud .weapon .ammo .spare { font-size: 0.5em; margin-left: 3px; color: var(--c-text-dim); text-shadow: var(--hud-shadow); }
+.hud .weapon[data-ammo="low"] .mag { color: var(--c-orange-hi, #ff8a45); }
+.hud .weapon[data-ammo="empty"] .mag { color: var(--c-red); }
+.hud .weapon[data-ammo="empty"] { border-right-color: var(--c-red); }
+
+/* ---- hotbar: empty slots recede; the whole bar dims when idle and wakes on any change ---- */
+.hud .hotbar { transition: opacity var(--hud-fade) var(--ease-out); }
+.hud .hotbar.idle { opacity: var(--hud-idle); }
+.hud .hb-slot.empty { background: rgba(8, 22, 32, 0.22); outline-color: rgba(150, 210, 228, 0.08); }
+.hud .hb-slot.empty .hb-key { opacity: 0.35; }
+
+/* ---- hit markers: four strokes around a clear centre; head amber, kill red with a ring ---- */
+.hud .crosshair .hm { left: -11px; top: -1px; width: 22px; height: 2px; }
+.hud .crosshair .hm::before, .hud .crosshair .hm::after {
+  background: linear-gradient(90deg, var(--hud-hit) 0 36%, transparent 36% 64%, var(--hud-hit) 64% 100%);
+  box-shadow: none; filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.9)); height: 2px;
+}
+.hud .crosshair .hm::before { transform: rotate(45deg); }
+.hud .crosshair .hm::after { transform: rotate(-45deg); }
+.hud .crosshair.hit .hm { animation: none; }
+.hud .crosshair.hit.kill .hm { transform: none; }
+.hud .crosshair.head .hm { --hud-hit: var(--hud-hit-head); }
+.hud .crosshair.kill .hm { --hud-hit: var(--hud-hit-kill); height: 3px; top: -1.5px; }
+.hud .crosshair.kill .hm::before, .hud .crosshair.kill .hm::after { height: 3px; }
+.hud .crosshair::after { content: ""; position: absolute; left: -17px; top: -17px; width: 30px; height: 30px; border: 2px solid var(--hud-hit-kill); border-radius: 50%; opacity: 0; pointer-events: none; }
+
+/* ---- kill confirm: a short line under the crosshair ---- */
+.hud .kill-confirm {
+  position: absolute; left: 50%; top: calc(50% + 46px); transform: translateX(-50%); opacity: 0; display: flex; align-items: baseline; gap: 8px;
+  font-family: var(--ff-display); text-transform: uppercase; white-space: nowrap; text-shadow: var(--hud-shadow-big); pointer-events: none;
+}
+.hud .kill-confirm .kc-tag { font-weight: 900; font-size: 15px; letter-spacing: 0.18em; color: var(--c-red); }
+.hud .kill-confirm .kc-name { font-weight: 800; font-size: 20px; letter-spacing: 0.04em; color: #fff; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.hud .kill-confirm.elim .kc-tag { color: var(--c-yellow); }
+
+/* ---- elimination banner: stencil headline on a dark band, gold when it's yours ---- */
+.hud .elim-banner { top: 24%; gap: 2px; padding: 10px 34px 8px; background: linear-gradient(90deg, transparent, rgba(4, 11, 17, 0.82) 18%, rgba(4, 11, 17, 0.82) 82%, transparent); }
+.hud .elim-banner .elim-title { font-family: var(--ff-stencil); font-size: 46px; letter-spacing: 0.06em; color: #fff; text-shadow: 0 3px 0 rgba(0, 0, 0, 0.7); }
+.hud .elim-banner .elim-sub { font-family: var(--ff-display); font-weight: 800; font-size: 16px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--c-text-dim); }
+.hud .elim-banner.mine .elim-title { color: var(--c-yellow); text-shadow: 0 3px 0 rgba(0, 0, 0, 0.7); }
+
+/* ---- screen edges: damage flash and low HP stay at the rim, the centre stays readable ---- */
+.hud .damage-flash { opacity: 0; box-shadow: none; background: radial-gradient(ellipse at center, transparent 58%, rgba(255, 30, 20, 0.42) 100%); animation: none; }
+.hud .lowhp-vignette { box-shadow: none; background: radial-gradient(ellipse at center, transparent 62%, rgba(150, 10, 10, 0.34) 88%, rgba(110, 0, 0, 0.55) 100%); }
+
+/* ---- sudden death STORM call-out: below the top-centre stack at any HUD scale ---- */
+.hud .storm-warn { top: calc(var(--hud-top) + 150px * var(--hud-k)); font-family: var(--ff-stencil); letter-spacing: 0.14em; transform: translateX(-50%) scale(var(--hud-k)); transform-origin: 50% 0; }
+.hud .storm-warn-sub { font-family: var(--ff-display); font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; }
+
+/* ---- small windows: empty hotbar slots shrink to their key so the bar clears the vitals and the weapon box ---- */
+@media (max-width: 900px), (max-height: 520px) {
+  .hud .hb-slot { width: 60px; }
+  .hud .hb-slot.empty { width: 26px; padding: 0; }
+  .hud .hb-slot.empty .hb-key { left: 50%; transform: translateX(-50%); }
+  .hud .bank-note { display: none; }
+  .hud .seal-chip .name { max-width: 64px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .hud .panel.open, .hud .feed-item, .hud .sealed-banner { animation: none; }
+  .hud .panel.open, .hud .feed-item, .hud .sealed-banner, .hud .hp.low .hp-text::before { animation: none; }
+  .hud .hotbar, .hud .stamina { transition: none; }
 }
