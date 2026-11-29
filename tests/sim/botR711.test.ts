@@ -266,3 +266,44 @@ describe('fix 3b / 4b: no standing still on a bag out of reach, or on a bridge t
     expect(sd.tipAct(c(110, { sd: true }), idle)).toBeNull();
   });
 });
+
+describe('fix 7: a full hotbar never keeps the decks home out (mixed ×120 seed 41)', () => {
+  // Seed 41, 4:56: a PRO on the center (node 8), home 19 decks off, $1014, 9/9 slots, 0 decks, rival islands walkable
+  // (so not cut off). Every deck buy was refused 'Hotbar full' and it sat there 600 s.
+  const C = 8, SHOP = at(-65, 74);
+  const setup = () => {
+    const b = bot('pro');
+    const me = newPlayer(1, 'me', true, 0, at(-3, -1));
+    me.hotbar = ['pistol', 'rifle', 'grapple', 'medkit', 'wood', 'flash', 'smoke', 'metal', 'sandbags'];
+    me.inv.cash = 1014;
+    me.inv.weapons = { pistol: { mag: 12, spare: 24 }, rifle: { mag: 25, spare: 50 } };
+    Object.assign(me.inv.pieces, { wood: 1, metal: 1, sandbags: 2 });
+    me.inv.medkits = 1; me.inv.grapples = 1; me.inv.smokes = 1; me.inv.flashes = 1;
+    b.nav = { ...b.nav, nodeAt: () => C };
+    b.scaffoldsTo = () => 19;
+    b.shopSpot = () => SHOP;
+    b.needs = () => ({ scaffolds: 18, kit: 3, grapple: 'cross', traps: 3, medkits: 3, build: { sandbags: 5, wood: 1, metal: 1 } });
+    const c = { me, homeReach: false, home: { index: 0 }, view: { now: 300 } };
+    return { b, me, c };
+  };
+  test('the least-wanted slot (the spare pistol) is given up and the plan is the decks home', () => {
+    const { b, me, c } = setup();
+    expect(b.deckSlot(c)).toBe(0);
+    const plan = b.plan(c);
+    expect(plan.items).toEqual(Array(19).fill('scaffold'));
+    // The shop takes the buy once that slot is empty (the rules a human plays by: a new kind needs a free slot).
+    expect(buyAt(structuredClone(me), 'home', { buy: 'scaffold' }).ok).toBe(false);
+    const freed = structuredClone(me); freed.hotbar[0] = null;
+    expect(buyAt(freed, 'home', { buy: 'scaffold' }).ok).toBe(true);
+  });
+  test('dropped at the counter only, at most once per 5 s; nothing to give up when home is walkable, or with a free slot', () => {
+    const { b, me, c } = setup();
+    expect(b.deckDrop(c)).toBeNull(); // 98 m from the shop: the center's supply station would refill the slot
+    me.pos = at(SHOP.x + 1, SHOP.z);
+    expect(b.deckDrop(c)).toBe(0);
+    expect(b.deckDrop(c)).toBeNull();
+    expect(b.deckSlot({ ...c, homeReach: true })).toBeNull();
+    me.hotbar[5] = null;
+    expect(b.deckSlot(c)).toBeNull();
+  });
+});

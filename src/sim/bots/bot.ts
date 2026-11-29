@@ -639,7 +639,8 @@ export class Bot {
     // Passing the potion seller short of heals or shields: step over and buy.
     const detour = !ctx.enemy && !heal && !act.shop && !act.build ? this.sellerDetour(ctx) : null;
     if (detour) act = detour;
-    const dropSlot = !ctx.enemy && heal?.act !== 'use' && !act.build && !act.shop ? this.healDrop(ctx) : null;
+    const dropSlot = heal?.act !== 'use' && !act.build && !act.shop
+      ? (!ctx.enemy ? this.healDrop(ctx) : null) ?? (!ctx.danger ? this.deckDrop(ctx) : null) : null;
 
     // Aim: enemies first, then whatever the goal wants to look or shoot at, else along the walk.
     const eye = eyePos(me);
@@ -1823,6 +1824,12 @@ export class Bot {
     // at home with fists; ffa8-mixed seed 11: 62 s).
     const vault = ownsGun(me.inv) ? this.spendable(me) : me.vault.cash;
     const total = { ...me, inv: { ...me.inv, cash: me.inv.cash + vault } };
+    // A slot to give up for the decks home (deckSlot): the decks are the whole plan (anything else would take the slot;
+    // seed 41 planned a sniper into it). Once one is carried the usual plan resumes, the decks in it.
+    if (this.deckSlot(c) !== null) {
+      const price = PIECES.scaffold.price, k = this.scaffoldsTo(this.nav.nodeAt(me.pos), c.home.index);
+      return { items: Array<ShopItem>(k).fill('scaffold'), covered: false, spent: k * price };
+    }
     return shoppingPlan(total, this.needs(c), this.difficulty, this.style);
   }
 
@@ -3777,6 +3784,43 @@ export class Bot {
     this.lastHealDropAt = now;
     this.healDrops.push({ pos: clone(me.pos), t: now });
     this.healNote = { t: now, text: `dropping ${me.hotbar[slot]} to make room for a heal` };
+    return slot;
+  }
+
+  /**
+   * A full hotbar keeping the decks home out (can't walk home, none carried, a shop I can walk to, the cash for the
+   * bridge): the least-wanted slot to give up for them (healDrop's keep weights), or null. plan() counts that slot free
+   * (so the deck buy is planned and the shop trip urgent); deckDrop drops it at the counter. Mixed ×120 seed 41: a PRO
+   * with $1014 and 9/9 slots froze 600 s on the center, every deck buy refused 'Hotbar full'.
+   */
+  private deckSlot(c: Ctx): number | null {
+    const me = c.me;
+    if (c.homeReach || me.hotbar.includes(null) || me.hotbar.includes('scaffold')) return null;
+    const node = this.nav.nodeAt(me.pos);
+    if (node < 0 || node === c.home.index) return null;
+    const need = this.scaffoldsTo(node, c.home.index);
+    if (need <= 0 || funds(me) < need * PIECES.scaffold.price || !this.shopSpot(c)) return null;
+    const n = this.needs(c);
+    const needed = new Set<HotbarItem>(Object.keys(n.build ?? {}) as PieceKind[]);
+    if (n.grapple === 'cross' || this.strandedSince !== null) needed.add('grapple');
+    if ((n.traps ?? 0) > 0) needed.add('trap');
+    return dropForHeal(me, this.P.heal, needed);
+  }
+
+  /**
+   * Drop deckSlot's item on reaching the shop (not before: the center's supply station would fill the slot again).
+   * Runs with enemies in sight (the caller keeps it out of danger).
+   */
+  private deckDrop(c: Ctx): number | null {
+    const me = c.me, now = c.view.now;
+    if (now - this.lastHealDropAt < 5) return null;
+    const shop = this.shopSpot(c);
+    if (!shop || dist2D(me.pos, shop) > USE_RANGE + 2) return null;
+    const slot = this.deckSlot(c);
+    if (slot === null) return null;
+    this.lastHealDropAt = now;
+    this.healDrops.push({ pos: clone(me.pos), t: now });
+    this.healNote = { t: now, text: `dropping ${me.hotbar[slot]} to make room for decks home` };
     return slot;
   }
 
