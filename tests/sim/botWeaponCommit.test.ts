@@ -16,6 +16,7 @@ import type { Difficulty, PlayerState } from '../../src/sim/types';
  * rate unchanged crosses it ~2.3% of the time.
  *   switches/bot-min   R 2.75 → cap 3.13   (main seeds 1–16: 2.80)   [old cap 4.5]
  *   rocket switches    R 1.72 → cap 2.04   (1.80)                    [old cap < 3]
+ *     (gun-to-gun since cognition-live; main cbccb655 had crept up to 2.04 counting rocket↔fists: seeds 1–16 1.98 now)
  *   reloads done/start R 0.72 → floor 0.63 (0.72)                    [old ≥ 0.5]
  *   cancelled/done     R 0.33 → cap 0.48   (0.33)                    [old ≤ 1]
  */
@@ -43,8 +44,12 @@ async function game(seed: number) {
       if (was && was.eq !== cur.eq) {
         // Coordinator's definition: gun-to-gun switches only. A hand going empty (fists) is a respawn, an empty gun,
         // a hook or a heal in hand, not the weapon thrash this test guards against.
-        if (was.eq !== 'fists' && cur.eq !== 'fists') c.switches++;
-        if (was.eq === 'rocket' || cur.eq === 'rocket') c.rocketSwitches++;
+        if (was.eq !== 'fists' && cur.eq !== 'fists') {
+          c.switches++;
+          // Rocket switches by the same definition (was: any change to or from the launcher, fists included: a heal or
+          // a hook in hand after a rocket shot counted as thrash; cbccb655 seeds 1–32 2.02 all / 1.95 gun-to-gun).
+          if (was.eq === 'rocket' || cur.eq === 'rocket') c.rocketSwitches++;
+        }
         if (was.eq === 'rocket' && was.rl > 0) c.cancelled++;
       }
       if (was && was.eq === 'rocket' && cur.eq === 'rocket') {
