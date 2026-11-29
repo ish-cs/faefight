@@ -751,6 +751,8 @@ export class Avatar {
 }
 
 /** Owns every player's avatar; render.ts feeds it snapshots each frame. */
+const _hitSrc = new THREE.Vector3();
+
 export class CharacterSystem {
   private avatars = new Map<number, Avatar>();
   /** Whether smoke hides a player standing at `feet` from the camera: their tags go too (they'd show through it). */
@@ -808,6 +810,9 @@ export class CharacterSystem {
     return this.avatars.get(id)?.handPoint(out) ?? null;
   }
 
+  /** Where a hit came from when that isn't the attacker's avatar (a turret's muzzle); set by the renderer. */
+  hitSource: ((e: MatchEvent) => Vec3 | null) | null = null;
+
   onEvent(e: MatchEvent) {
     const now = performance.now();
     // echo = the host confirming a shot we already showed (client shot prediction): animated once.
@@ -815,7 +820,10 @@ export class CharacterSystem {
     else if (e.type === 'hit') {
       const shooter = this.avatars.get(e.data.by as number);
       const d = e.data as { pos?: Vec3; part?: string; weapon?: string };
-      this.avatars.get(e.data.target as number)?.onHit(now, Number(e.data.amount) || 0, shooter ? shooter.group.position : null, d);
+      // A sentry turret's hit comes from the turret, not from its owner (who may be anywhere).
+      const src = d.weapon === 'turret' ? this.hitSource?.(e) ?? null : null;
+      const from = src ? _hitSrc.set(src.x, src.y, src.z) : shooter ? shooter.group.position : null;
+      this.avatars.get(e.data.target as number)?.onHit(now, Number(e.data.amount) || 0, from, d);
     } else if (e.type === 'explosion') {
       const pos = e.data.pos as Vec3 | undefined;
       if (!pos) return;

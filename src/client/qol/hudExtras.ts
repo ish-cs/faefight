@@ -8,6 +8,7 @@ import { ammoWarning, slotAmmoState } from './combatQol';
 import { barX, headingDeg, relAngle, yawToward } from './compassMath';
 import { LinkHealth, pingLabel, type HostTick } from './netQuality';
 import { AlertHud } from './alertHud';
+import { turretSource } from '../world/turretLook';
 import type { Cue } from '../audio/events';
 import { RecapTracker, SOURCE_LABEL, type Recap } from './recap';
 import { awards, fmtLife, summaryOrder } from './summaryData';
@@ -339,6 +340,9 @@ export class QolHud {
     const me = s.players.find((p) => p.id === this.humanId);
     for (const e of s.events) {
       if (e.type !== 'hit' || e.data.target !== this.humanId || typeof e.data.by !== 'number' || e.data.by === this.humanId) continue;
+      // A sentry turret's hit: the compass points at the turret, not its owner.
+      const tu = e.data.weapon === 'turret' ? turretSource(s.turrets, e.data.turret) : null;
+      if (tu) { this.compass.hurtFrom(tu, now); continue; }
       const by = s.players.find((p) => p.id === e.data.by);
       if (by && !s.hidden?.includes(by.id)) this.compass.hurtFrom(by.pos, now);
     }

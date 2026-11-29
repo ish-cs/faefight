@@ -197,6 +197,30 @@ export class GunFx {
   }
 
   /**
+   * A sentry turret's shot (world/turrets.ts plays it when the render time reaches it): sparks and a puff out of the
+   * barrel tip, the shared muzzle light (no new light) and a tracer to where it struck.
+   */
+  turretShot(tip: THREE.Vector3, to: Vec3, mine: boolean) {
+    const now = performance.now();
+    this.muzzleLight.position.copy(tip);
+    this.muzzlePeak = 6 * 0.9;
+    this.muzzleUntil = now + 50;
+    const dir = _b.set(to.x - tip.x, to.y - tip.y, to.z - tip.z);
+    if (dir.lengthSq() < 1e-6) return;
+    dir.normalize();
+    const { dust, sparks } = this.particles;
+    for (let i = 0; i < 3; i++) {
+      const s = rr(4, 10);
+      sparks.spawn(tip.x, tip.y, tip.z, dir.x * s + rr(-1.5, 1.5), dir.y * s + rr(-1.5, 1.5), dir.z * s + rr(-1.5, 1.5),
+        rr(0.04, 0.09), rr(0.03, 0.06), 0.01, 1, rr(0.6, 0.8), 0.3, 1, 2, 4);
+    }
+    const s = rr(0.6, 1.6);
+    dust.spawn(tip.x + dir.x * 0.08, tip.y + dir.y * 0.08, tip.z + dir.z * 0.08, dir.x * s, dir.y * s + 0.2, dir.z * s,
+      rr(0.5, 1), rr(0.05, 0.1), rr(0.3, 0.55), 0.72, 0.72, 0.7, 0.3, -0.25, 2.5);
+    this.tracer(tip, to, mine, 1, 0.022);
+  }
+
+  /**
    * Killcam: show the killing shot by `by` from `from` (its eye; the muzzle when the model has one) to `to`, at
    * strength k (0 hides it). The start point is fixed when it appears, so it stays put while the killer moves on.
    */
