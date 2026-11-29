@@ -62,7 +62,27 @@ in ms from navigation start, median of 3.
 - [x] **Share metadata:** favicon (SVG + 180 px apple-touch-icon), a descriptive `<title>`, meta description,
       theme-color, Open Graph + Twitter `summary_large_image` with a 1200×630 card rendered from the game's own
       title scene (original art).
-- [ ] Measure after; before/after cold-load video.
+- [x] Measure after; before/after cold-load video (`scratchpad/fi/film2/`).
+- [x] **Ghost wordmark** (reported by the lobby pass, also on origin/main): the boot splash's plain 520 ms fade left
+      its big wordmark showing through the menu card for ~0.3 s. The wordmark glide fixes it: the mark moves onto the
+      heading and the real heading is hidden until it lands. Checked frame by frame at 1440×900 and 1920×1080.
+
+## After (rebased on origin/main 48b52a24, measured 2026-11-29, same harness, median of 3)
+
+Before = origin/main 48b52a24 (prod cache headers). After = this branch with its `vercel.json` headers.
+
+| | FCP | menu in DOM | interactive | network requests | KB before interactive | longest task | max frame gap ≤ 3 s after reveal |
+|---|---|---|---|---|---|---|---|
+| unthrottled cold | 52 → 52 | 95 → 97 | 830 → 1003 | 28 → 82 | 2434 → 2463 | 67 → 804 | 0 → 1017 |
+| unthrottled warm | 40 → 40 | 111 → 104 | 840 → 1013 | 28 → 3 (78 from cache) | 7 → 0 | 65 → 793 | 0 → 1017 |
+| Fast 4G cold | 452 → 480 | 672 → 666 | 1398 → 1583 | 28 → 58 | 2151 → 2180 | 66 → 71 | 0 → 0 |
+| Fast 4G warm | 384 → 216 | 564 → 280 | 1310 → 1182 | 28 → 23 (48 from cache) | 7 → 0 | 63 → 69 | 0 → 0 |
+
+- Interactive is ~170 ms later on a cold load: the wordmark glide (640 ms, after the card's entry animation) replaces
+  the 520 ms fade. Warm loads on a slow network are faster: hashed assets are `immutable`, so no revalidation round trips.
+- Unthrottled, the title backdrop goes live at ~5.5–7.5 s and loads the island's assets (~26 MB total, from cache
+  when warm). Building it has one ~0.8 s main-thread task (a ~1 s frame gap) about 1.2 s after the menu appears,
+  while the menu is already interactive. On Fast 4G it isn't live within 12 s, so no jank there.
 
 ## Not done (and why)
 
