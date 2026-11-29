@@ -25,6 +25,7 @@ function rig(order: 'first' | 'late') {
     addBundle(_rc: unknown, b: unknown) { executed.push(`queued:${get(b).bundleGPU}`); },
     finishRender() { executed.push('end'); },
     destroyTexture(_t: unknown) {},
+    updateBindings(b: unknown) { get(b).group = `group${++groupSerial}`; },
   };
   const renderer = {
     backend, _currentRenderContext: rc,
@@ -49,7 +50,7 @@ function rig(order: 'first' | 'late') {
     renderer.backend.finishRender();
     return [...executed];
   };
-  return { frame, backend, get, bg, mat, shadow, rebind: () => { get(bg).group = `group${++groupSerial}`; } };
+  return { frame, backend, get, bg, mat, shadow, rebind: () => backend.updateBindings.call(backend, bg) };
 }
 
 describe('static render bundle submit (bundleSubmit.ts)', () => {

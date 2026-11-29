@@ -37,6 +37,8 @@ type Snap = {
   texs: unknown[];
   texDestroys: number[];
   formats: string;
+  /** `gen` when this bundle was last verified in full */
+  gen: number;
 };
 export type Backend = {
   isWebGPUBackend?: boolean;
@@ -45,6 +47,9 @@ export type Backend = {
   finishBundle(rc: unknown, bundle: unknown): void;
   finishRender(rc: unknown): void;
   destroyTexture(t: unknown, isDefault?: boolean): void;
+  createBindings(...a: unknown[]): void;
+  updateBindings(...a: unknown[]): void;
+  deleteBindGroupData(bg: unknown): void;
   utils?: { getCurrentColorFormats?(rc: unknown): string[]; getCurrentDepthStencilFormat?(rc: unknown): string; getSampleCountRenderContext?(rc: unknown): number };
 };
 export type RendererLike = {
@@ -56,7 +61,7 @@ export type RendererLike = {
 };
 
 /** Debug counters (window.__faefight.bundleStats via render.ts): re-records forced by the guard, frames skipped. */
-export const bundleStats = { records: 0, staleRerecords: 0, staleSkips: 0, warned: false };
+export const bundleStats = { records: 0, staleRerecords: 0, staleSkips: 0, checks: 0, fullChecks: 0, warned: false };
 
 export function bundleOrderFromUrl(): BundleOrder {
   const v = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('bundleorder') : null;
@@ -78,11 +83,20 @@ export function installBundleSubmit(gpu: THREE.WebGPURenderer, order?: BundleOrd
     return `${u?.getCurrentColorFormats?.(rc)?.join(',')}|${u?.getCurrentDepthStencilFormat?.(rc)}|${u?.getSampleCountRenderContext?.(rc)}`;
   };
 
+  // every way a bind group's GPU object or a texture can be replaced bumps `gen`; while it is unchanged a recorded
+  // bundle only needs its material versions checked (the full check is ~7 µs per bundle per pass, ×5 passes)
+  let gen = 0;
   const destroyTexture = be.destroyTexture;
   be.destroyTexture = function (t, isDefault) {
+    gen++;
     if (t && typeof t === 'object') destroys.set(t, (destroys.get(t) ?? 0) + 1);
     return destroyTexture.call(this, t, isDefault);
   };
+  for (const k of ['createBindings', 'updateBindings', 'deleteBindGroupData'] as const) {
+    const f = be[k] as (...a: unknown[]) => void;
+    if (typeof f !== 'function') continue;
+    be[k] = function (this: Backend, ...a: unknown[]) { gen++; return f.apply(this, a); };
+  }
 
   const finishBundle = be.finishBundle;
   be.finishBundle = function (rc, bundle) {
@@ -98,22 +112,27 @@ export function installBundleSubmit(gpu: THREE.WebGPURenderer, order?: BundleOrd
         }
       }
     }
-    d.snap = { bundle: bundle as Snap['bundle'], gpu: d.bundleGPU, groups, mats, texs, texDestroys, formats: formatsOf(rc) };
+    d.snap = { bundle: bundle as Snap['bundle'], gpu: d.bundleGPU, groups, mats, texs, texDestroys, formats: formatsOf(rc), gen };
     bundleStats.records++;
   };
 
   /** true when the recorded bundle references a GPU object or state that has since been replaced */
   const isStale = (rc: unknown, d: BundleData): boolean => {
     const s = d.snap;
+    bundleStats.checks++;
     if (!s || s.gpu !== d.bundleGPU) return true;
-    let gi = 0, mi = 0;
-    for (const ro of d.renderObjects ?? []) {
-      if (ro.material.version !== s.mats[mi++]) return true;
-      for (const bg of ro.getBindings()) if (be.get(bg).group !== s.groups[gi++]) return true;
-    }
-    if (gi !== s.groups.length || mi !== s.mats.length) return true;
+    const ros = d.renderObjects ?? [];
+    if (ros.length !== s.mats.length) return true;
+    for (let i = 0; i < ros.length; i++) if (ros[i].material.version !== s.mats[i]) return true;
+    if (s.gen === gen) return false;
+    bundleStats.fullChecks++;
+    let gi = 0;
+    for (const ro of ros) for (const bg of ro.getBindings()) if (be.get(bg).group !== s.groups[gi++]) return true;
+    if (gi !== s.groups.length) return true;
     for (let i = 0; i < s.texs.length; i++) if ((destroys.get(s.texs[i] as object) ?? 0) !== s.texDestroys[i]) return true;
-    return s.formats !== formatsOf(rc);
+    if (s.formats !== formatsOf(rc)) return true;
+    s.gen = gen; // verified against everything replaced so far
+    return false;
   };
 
   // re-record a bundle found stale at submit, once, in the same frame
