@@ -15,7 +15,7 @@ const GUNS: readonly HotbarGun[] = ['pistol', 'smg', 'shotgun', 'rifle', 'rocket
 const PIECE_KINDS = Object.keys(PIECES) as PieceKind[];
 export const POTION_KINDS: readonly PotionKind[] = ['shieldSmall', 'shieldBig', 'healPotion', 'speedPotion'];
 /** Order used when filling slots for kinds that arrived without a slot (e.g. debug grants). */
-export const HOTBAR_ITEMS: readonly HotbarItem[] = [...GUNS, ...PIECE_KINDS, 'grenade', 'charge', 'medkit', 'trap', ...POTION_KINDS, 'grapple', 'smoke', 'flash'];
+export const HOTBAR_ITEMS: readonly HotbarItem[] = [...GUNS, ...PIECE_KINDS, 'grenade', 'charge', 'medkit', 'trap', ...POTION_KINDS, 'grapple', 'smoke', 'flash', 'turret'];
 /** The slot's item when it has a hand-held model that isn't a gun (grenade, smoke, flash, hook launcher), else null. */
 export const heldKind = (item: HotbarItem | null | undefined): HeldKind | null =>
   item === 'grenade' || item === 'smoke' || item === 'flash' || item === 'grapple' ? item : null;
@@ -36,6 +36,11 @@ export function emptyHotbar(): Hotbar {
 }
 
 /** How many of `kind` the inventory holds (a gun counts as 1). */
+/** Sets the turret count, leaving the field out at 0 (old inventories never had it). */
+export function setTurrets(inv: Inventory, n: number): void {
+  if (n > 0) inv.turrets = n; else delete inv.turrets;
+}
+
 export function countOf(inv: Inventory, kind: HotbarItem): number {
   if (isGunItem(kind)) return inv.weapons[kind] ? 1 : 0;
   if (kind === 'grenade') return inv.grenades;
@@ -43,6 +48,7 @@ export function countOf(inv: Inventory, kind: HotbarItem): number {
   if (kind === 'medkit') return inv.medkits;
   if (kind === 'grapple') return inv.grapples ?? 0;
   if (kind === 'trap') return inv.traps;
+  if (kind === 'turret') return inv.turrets ?? 0;
   if (isUtilItem(kind)) return utilCount(inv, kind);
   if (isPotionItem(kind)) return inv.potions[kind] ?? 0;
   return inv.pieces[kind] ?? 0;
@@ -124,6 +130,7 @@ export function takeOut(inv: Inventory, kind: HotbarItem, amount: 'one' | 'stack
   else if (kind === 'medkit') { inv.medkits -= n; out.medkits = n; }
   else if (kind === 'grapple') { setGrapples(inv, have - n); out.grapples = n; }
   else if (kind === 'trap') { inv.traps -= n; out.traps = n; }
+  else if (kind === 'turret') { setTurrets(inv, have - n); setTurrets(out, n); }
   else if (isUtilItem(kind)) { setUtil(inv, kind, have - n); setUtil(out, kind, n); }
   else if (isPotionItem(kind)) {
     const left = have - n;
