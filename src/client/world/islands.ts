@@ -12,6 +12,7 @@ import { barrierProp, containerCover, containerLite, reefer, rtg } from './mapPr
 import { CONTAINER_COLORS, mats } from './materials';
 import { bollard, container, containerStack, crane, drums, generatorProp, lightMast, pallet, palm, shopProp, vaultProp, warehouse } from './props';
 import { ISLAND_DECOR } from './decor';
+import { dressFlags } from './cloth';
 import { buildBeach, dressHarbor, dressIslandDetail, scatterHarbor, scatterIsland } from './detail';
 import { dressBackdrop, dressIsland } from './dressing';
 import type { Scatter } from './scatter';
@@ -462,6 +463,7 @@ function buildBackdrop(b: StaticBatch, L: THREE.Matrix4, rng: Rng, isl: IslandLa
   for (const [x, z] of [[-hw * 0.45, 4], [-hw * 0.42, 5.4], [hw * 0.02, 13]]) pallet(b, at(x, top, z0 + z));
   dressBackdrop(b, at, hw, z0, top, rng);
   dressHarbor(b, at, { hw, z0, top }, rng);
+  dressFlags(b, at, hw, z0, top, isl.index);
   if (scatter) {
     scatterHarbor(scatter, (x, y, z) => new THREE.Vector3(x, y, z).applyMatrix4(L), isl.bunker.facingYaw, { hw, z0, top }, rng);
     buildBeach(b, scatter, at, { hw, z0, top }, rng);
@@ -571,6 +573,7 @@ function buildYardBackdrop(b: StaticBatch, L: THREE.Matrix4, rng: Rng, isl: Isla
   for (const [x, z] of [[-hw * 0.82, 4], [hw * 0.82, 4], [-hw * 0.2, 26], [hw * 0.7, 26]]) lightMast(b, at(x, top, z0 + z));
   drums(b, at(hw * 0.3, top, z0 + 3), 4, rng);
   for (const [x, z] of [[hw * 0.36, 5.2], [hw * 0.4, 6.6]]) pallet(b, at(x, top, z0 + z));
+  dressFlags(b, at, hw, z0, top, isl.index);
   jungleHill(b, F, rng, isl, 120, 8);
 }
 

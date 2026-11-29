@@ -10,18 +10,20 @@
 // Mixer buses = Settings → Audio: Effects (sfxBus + echo), Interface (uiBus), Ambience (ambBus), Music
 // (musicBus, also on/off), under Master. Music skips the compressor so gunfire doesn't pump it.
 
-import type { DockDef, IslandLayout } from '../../sim/map';
+import type { Box, DockDef, IslandLayout } from '../../sim/map';
 import type { Snapshot, Vec3 } from '../../sim/types';
 import { type Cue, type Env, occlusion, type SoundId, SoundDirector } from './events';
 import { type Mood, MUSIC_TRIM, MusicDirector, MusicPlayer } from './music';
 import { casingClink, clank, critterCall, fireLoop, gull, heartbeat, type Kit, playRecipe, rocketLoop } from './sfx';
 import { registerAudio, type SfxOpts } from './api';
+import { MAX_TAPS, probeDir } from './acoustics';
 import {
-  audibility, DEFAULT_LIMITS, dist, distanceCutoff, echoSend, heartbeatInterval, MAX_DISTANCE, muffleCutoff,
-  REF_DISTANCE, ROLLOFF, VoiceLimiter, voicePriority, waveLevel, withinHearing,
+  audibility, DEFAULT_LIMITS, dist, distanceCutoff, distanceGain, echoSend, heartbeatInterval, MAX_DISTANCE, muffleCutoff,
+  REF_DISTANCE, ROLLOFF, VoiceLimiter, voicePriority, waveLevel, windCutoff, windLevel, windWhistle, withinHearing,
 } from './voices';
 import { isAction } from '../keymap';
 import { settings, type Settings } from '../settings/store';
+import { windStrength } from '../world/wind';
 
 /** 2D cues on the Interface bus: not muffled by low health or reverb. */
 const UI_SOUNDS = new Set(['hitmarker', 'headshot', 'shieldCrack', 'kill', 'death', 'eliminated', 'elimination', 'win', 'lose', 'draw', 'alarm', 'tick', 'escaped', 'horn', 'coin', 'loot', 'purchase', 'vault', 'click', 'ping']);
@@ -31,7 +33,7 @@ const SOUND_DELAY_FROM = 40;
 const OCCLUDED = [{ hz: 1100, gain: 0.6 }, { hz: 600, gain: 0.4 }] as const;
 
 type Bus = 'sfx' | 'amb';
-type Chain = { input: GainNode; air: BiquadFilterNode; panner: PannerNode; echo: GainNode; bus: Bus };
+type Chain = { input: GainNode; air: BiquadFilterNode; panner: PannerNode; echo: GainNode; refl: GainNode; bus: Bus };
 type CameraLike = { matrixWorld: { elements: ArrayLike<number> } };
 
 
@@ -40,10 +42,14 @@ export type AudioStats = { state: string; played: number; dropped: number; activ
 /** Game-bus level while the commentator speaks (about -4.4 dB): a slight dip, not a mute. */
 /** Flashbang bangs past this distance (m) play 2D (engine.ts play). */
 const FLASH_NEAR = 30;
+/** Cues that throw early reflections and a tail off the surroundings. */
+const REFLECTS = new Set(['shot', 'explosion']);
+/** Echo-tail send for near shots in the open (raised by enclosure, see room()). */
+const TAIL_OPEN = 0.1;
 export const VOICE_DUCK = 0.6;
 
 /** What the title ambience hears: on a cliff above the shore, nobody alive, no storm. */
-const TITLE_ENV: Env = { alive: false, hp: 100, inBunker: false, shoreDist: 12, inWater: false, storm: false };
+const TITLE_ENV: Env = { alive: false, hp: 100, inBunker: false, shoreDist: 12, inWater: false, storm: false, wind: 0.5 }; // wind 0.5 = the original bed
 
 export class AudioSystem {
   /** Master volume / mute / bus levels mirror Settings → Audio (the store persists them). */
@@ -73,7 +79,17 @@ export class AudioSystem {
   private daylight = 1;
   private reverbSend!: GainNode;
   private echoIn!: GainNode;
-  private ambient: { bus: GainNode; lp: BiquadFilterNode; waves: GainNode; wind: GainNode; rain: GainNode } | null = null;
+  /** Distant echo's delay + feedback: retuned by how enclosed the listener is (room()). */
+  private echoDelay!: DelayNode;
+  private echoFb!: GainNode;
+  /** Early reflections: shots and blasts → MAX_TAPS delayed, filtered copies placed on the walls around the ear. */
+  private reflIn!: GainNode;
+  private taps: { delay: DelayNode; gain: GainNode; panner: PannerNode }[] = [];
+  /** Own (2D) shots' send into the echo tail, and its level for the current spot. */
+  private ownTail!: GainNode;
+  private tail = TAIL_OPEN;
+  private roomVersion = -1;
+  private ambient: { bus: GainNode; lp: BiquadFilterNode; waves: GainNode; wind: GainNode; wlp: BiquadFilterNode; whistle: GainNode; rain: GainNode } | null = null;
   private pools: Record<Bus, Chain[]> = { sfx: [], amb: [] };
   private voices = new Map<number, GainNode>();
   private limiter = new VoiceLimiter(DEFAULT_LIMITS);
@@ -135,6 +151,7 @@ export class AudioSystem {
       const k = this.voiceDuck;
       this.sfxBus.gain.setTargetAtTime(this.effects * k, t, 0.02);
       this.echoIn.gain.setTargetAtTime(this.effects, t, 0.02);
+      this.reflIn.gain.setTargetAtTime(this.effects, t, 0.02);
       this.uiBus.gain.setTargetAtTime(this.uiVol, t, 0.02);
       this.ambBus.gain.setTargetAtTime(this.ambience * k, t, 0.05);
       this.musicBus.gain.setTargetAtTime(this.musicLevel() * k, t, 0.05);
@@ -264,6 +281,25 @@ export class AudioSystem {
     fb.gain.value = 0.32;
     this.echoIn.connect(delay).connect(elp).connect(this.world);
     elp.connect(fb).connect(delay);
+    this.echoDelay = delay; this.echoFb = fb;
+    this.ownTail = ctx.createGain();
+    this.ownTail.gain.value = 0;
+    this.ownTail.connect(this.echoIn);
+
+    // Early reflections (slap-back off the containers / walls / bunkers around you): a few delay taps, each dulled
+    // (walls soak up the top end) and panned from that wall. Retuned a few times a second from the ear probe.
+    this.reflIn = ctx.createGain();
+    this.reflIn.gain.value = this.effects;
+    for (let i = 0; i < MAX_TAPS; i++) {
+      const tap = ctx.createDelay(0.3);
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass'; lp.frequency.value = 2600;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      const panner = new PannerNode(ctx, { panningModel: 'equalpower', distanceModel: 'linear', rolloffFactor: 0 });
+      this.reflIn.connect(tap).connect(lp).connect(gain).connect(panner).connect(this.world);
+      this.taps.push({ delay: tap, gain, panner });
+    }
   }
 
   private startAmbient(ctx: AudioContext) {
@@ -316,15 +352,27 @@ export class AudioSystem {
     hiss.connect(fhp).connect(foam).connect(waves);
     hiss.start();
 
-    // Wind: band-passed noise with a slowly wandering centre.
-    const wind = ctx.createGain();
-    wind.gain.value = 0.035;
-    lfo(0.05, 0.015, wind.gain);
+    // Wind: band-passed noise with a slowly wandering centre (gusts), then a level + low-pass that follow the
+    // listener's exposure (environment(): louder and brighter high and in the open, dull behind walls), plus a
+    // faint high whistle that only opens up on exposed spots.
+    const gusts = ctx.createGain();
+    gusts.gain.value = 1;
+    lfo(0.05, 0.43, gusts.gain);
     const wbp = ctx.createBiquadFilter();
     wbp.type = 'bandpass'; wbp.frequency.value = 520; wbp.Q.value = 0.8;
     lfo(0.037, 220, wbp.frequency);
+    const windLp = ctx.createBiquadFilter();
+    windLp.type = 'lowpass'; windLp.frequency.value = windCutoff(0.5); windLp.Q.value = 0.5;
+    const wind = ctx.createGain();
+    wind.gain.value = 0.035;
+    const whistle = ctx.createGain();
+    whistle.gain.value = 0;
+    const whp = ctx.createBiquadFilter();
+    whp.type = 'bandpass'; whp.frequency.value = 1900; whp.Q.value = 2.2;
+    lfo(0.023, 350, whp.frequency);
     const air = loop(6, false);
-    air.connect(wbp).connect(wind).connect(bus);
+    air.connect(wbp).connect(gusts).connect(windLp).connect(wind).connect(bus);
+    air.connect(whp).connect(whistle).connect(gusts);
     air.start();
 
     // Rain (sudden-death storm): a hiss of drops plus a low wash; silent until the storm starts.
@@ -344,15 +392,15 @@ export class AudioSystem {
     rain.connect(bus);
     drops.start(); brown2.start();
 
-    this.ambient = { bus, lp, waves, wind, rain };
+    this.ambient = { bus, lp, waves, wind, wlp: windLp, whistle, rain };
     this.nextAmbientAt = ctx.currentTime + 6 + Math.random() * 8;
   }
 
   /** Whose ears: the followed player while spectating, else the local player (viewed.ts). */
   setViewed(id: number) { this.director.setViewed(id); this.musicDir.setViewed(id); }
 
-  setMap(map: IslandLayout[], humanId: number, docks: readonly DockDef[] = []) {
-    this.director.setMap(map, humanId, docks);
+  setMap(map: IslandLayout[], humanId: number, docks: readonly DockDef[] = [], statics: readonly Box[] = [], center?: { center: Vec3; radius: number; groundY: number }) {
+    this.director.setMap(map, humanId, docks, statics, center);
     this.map = map;
     this.musicDir.reset();
     this.musicDir.setViewed(humanId);
@@ -364,6 +412,9 @@ export class AudioSystem {
    * gull now and then. Respects the Ambience volume and mute like any ambience. A match's first snapshot takes over.
    */
   titleAmbience(on: boolean) { this.title = on; }
+
+  /** Power saver: the ear probe (wind exposure) runs half as often. */
+  set powerSaver(on: boolean) { this.director.saver = on; }
 
   /** Day/night (0 = night, 1 = day): gulls and clanks by day, crickets and owls at night. */
   setDaylight(k: number) { this.daylight = Math.min(1, Math.max(0, k)); }
@@ -552,7 +603,28 @@ export class AudioSystem {
     }
     if (this.title && !this.started) { this.started = true; this.startAmbient(ctx); } // fades in over ~1.5 s
     if (this.started) this.environment(ctx, this.title ? TITLE_ENV : this.director.env);
+    if (this.director.room.version !== this.roomVersion) this.room(ctx);
     this.music?.tick();
+  }
+
+  /** Retune the early-reflection taps and the echo tail for where the ear is now (after each ear probe). */
+  private room(ctx: AudioContext) {
+    const r = this.director.room, now = ctx.currentTime;
+    this.roomVersion = r.version;
+    for (let i = 0; i < this.taps.length; i++) {
+      const tap = this.taps[i], t = r.taps[i];
+      tap.gain.gain.setTargetAtTime(t ? t.gain : 0, now, 0.12);
+      if (!t) continue;
+      tap.delay.delayTime.setTargetAtTime(t.delay, now, 0.08);
+      const dir = probeDir(t.dir);
+      tap.panner.positionX.value = r.ear.x + dir.x * t.d; tap.panner.positionY.value = r.ear.y; tap.panner.positionZ.value = r.ear.z + dir.z * t.d;
+    }
+    // open ground: a long, sparse rolling tail (far shores, hills); boxed in by containers: short, dense flutter
+    const e = r.enclosure;
+    this.echoDelay.delayTime.setTargetAtTime(0.34 - 0.2 * e, now, 0.8);
+    this.echoFb.gain.setTargetAtTime(0.3 + 0.14 * e, now, 0.8);
+    this.tail = TAIL_OPEN + 0.12 * e;
+    this.ownTail.gain.setTargetAtTime(this.tail, now, 0.3);
   }
 
   private environment(ctx: AudioContext, env: Env) {
@@ -561,7 +633,9 @@ export class AudioSystem {
     this.reverbSend.gain.setTargetAtTime(env.inBunker ? 0.5 : 0.06, now, 0.15);
     const a = this.ambient!;
     a.waves.gain.setTargetAtTime(0.5 * waveLevel(env.shoreDist) * (env.inBunker ? 0.35 : 1), now, 0.5);
-    a.wind.gain.setTargetAtTime((env.storm ? 0.11 : 0.035) * (env.inBunker ? 0.35 : 1), now, env.storm ? 2 : 0.5);
+    a.wind.gain.setTargetAtTime(0.035 * windStrength(!!env.storm) * windLevel(env.wind), now, env.storm ? 2 : 0.6);
+    a.wlp.frequency.setTargetAtTime(windCutoff(env.wind), now, 0.6);
+    a.whistle.gain.setTargetAtTime(windWhistle(env.wind), now, 0.8);
     a.rain.gain.setTargetAtTime(env.storm ? (env.inBunker ? 0.03 : 0.12) : 0, now, env.storm ? 2.5 : 0.5);
     a.lp.frequency.setTargetAtTime(env.inBunker ? 500 : 20000, now, 0.15);
 
@@ -626,12 +700,18 @@ export class AudioSystem {
       input = ch.input;
       input.gain.value = cue.gain * (occ ? OCCLUDED[occ - 1].gain : 1);
       if (occ) ch.air.frequency.value = Math.min(ch.air.frequency.value, OCCLUDED[occ - 1].hz);
+      if (REFLECTS.has(cue.sound)) {
+        // pre-panner send, so apply the distance falloff here; plus a touch of the tail even up close
+        ch.refl.gain.value = distanceGain(d);
+        ch.echo.gain.value = Math.max(ch.echo.gain.value, this.tail);
+      }
       len = playRecipe(this.kit, input, t, cue, d) + 0.1 + delay;
       setTimeout(() => this.releaseChain(ch), (len + 0.3) * 1000);
     } else {
       input = ctx.createGain();
       input.gain.value = cue.gain;
       input.connect(UI_SOUNDS.has(cue.sound) ? this.uiBus : this.sfxBus);
+      if (REFLECTS.has(cue.sound)) { input.connect(this.reflIn); input.connect(this.ownTail); }
       len = playRecipe(this.kit, input, t, cue, d) + 0.1 + delay;
       setTimeout(() => input.disconnect(), (len + 0.3) * 1000);
     }
@@ -662,10 +742,13 @@ export class AudioSystem {
       const echo = ctx.createGain();
       input.connect(air).connect(panner).connect(bus === 'amb' ? this.ambBus : this.sfxBus);
       panner.connect(echo).connect(this.echoIn);
-      ch = { input, air, panner, echo, bus };
+      const refl = ctx.createGain();
+      air.connect(refl).connect(this.reflIn);
+      ch = { input, air, panner, echo, refl, bus };
     }
     ch.air.frequency.value = distanceCutoff(d);
     ch.echo.gain.value = echoSend(d);
+    ch.refl.gain.value = 0;
     ch.panner.positionX.value = pos.x; ch.panner.positionY.value = pos.y; ch.panner.positionZ.value = pos.z;
     return ch;
   }
@@ -673,7 +756,7 @@ export class AudioSystem {
   private releaseChain(ch: Chain) {
     const pool = this.pools[ch.bus];
     if (pool.length < 32) { ch.input.gain.cancelScheduledValues(0); ch.input.gain.value = 1; pool.push(ch); }
-    else { ch.input.disconnect(); ch.panner.disconnect(); }
+    else { ch.input.disconnect(); ch.panner.disconnect(); ch.refl.disconnect(); }
   }
 
   private stopVoice(id: number) {

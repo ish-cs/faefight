@@ -2,7 +2,8 @@
 
 import { insideBunker } from '../../sim/bots/nav';
 import { MAP, PIECES, PLAYER, WEAPONS } from '../../sim/constants';
-import type { DockDef, IslandLayout } from '../../sim/map';
+import type { Box, DockDef, IslandLayout } from '../../sim/map';
+import { groundBelow, MAX_TAPS, pieceWall, probe, PROBE_DIRS, REFLECT_RANGE, reflections, staticWalls, type Tap, type Wall, windExposure } from './acoustics';
 import { overDock } from '../../sim/docks';
 import type { PieceKind, PieceState, PlayerState, Snapshot, Vec3, WeaponKind } from '../../sim/types';
 import { beatsBetween } from '../../sim/gunplay';
@@ -34,7 +35,9 @@ export type SoundId =
   /** Sudden death: a concrete doorway barrier slamming down (world/barriers.ts plays it as each bunker's slabs land). */
   | 'barrierSlam'
   /** A smoke grenade popping (pop + long hiss); a flashbang going off (engine.ts: map-wide, 2D with a floor when far; kind 'far'). */
-  | 'smokePop' | 'flashPop';
+  | 'smokePop' | 'flashPop'
+  /** Someone else's bullet passing close to your head (kind = WeaponKind): a supersonic snap + a short zip. */
+  | 'whizz';
 
 export type Cue = {
   sound: SoundId;
@@ -49,9 +52,16 @@ export type Cue = {
 };
 
 /** Where the listener's player is, for ambience and the low-health muffle. */
-export type Env = { alive: boolean; hp: number; inBunker: boolean; shoreDist: number; inWater: boolean; storm?: boolean };
+export type Env = {
+  alive: boolean; hp: number; inBunker: boolean; shoreDist: number; inWater: boolean; storm?: boolean;
+  /** Wind exposure 0..1 at the ear (acoustics.ts windExposure): 0 in a bunker, 1 high on an open spot. */
+  wind: number;
+};
 
 export const LOW_HP = 30;
+/** Ear probe cadence (snapshots) and the move (m) that forces a fresh one. */
+const PROBE_EVERY = 6;
+const PROBE_MOVE = 0.75;
 const STRIDE = 1.7; // metres between footsteps
 const STEP_MIN_SPEED = 0.8; // m/s
 const TELEPORT = 4; // metres in one snapshot = respawn/teleport, not walking
@@ -101,6 +111,27 @@ export function pieceSurface(kind: PieceKind): Surface {
     case 'scaffold': return 'hollow';
     default: return 'metal';
   }
+}
+
+/** A bullet passing within this many metres of the listener's head is heard going by. */
+export const NEAR_MISS = 2.6;
+
+/**
+ * Closest pass of the bullet path `from`→`to` to `ear` (the listener's head), when it comes within NEAR_MISS and
+ * the bullet actually got that far (it didn't stop more than 1 m short of you). Returns where it passed and how close.
+ */
+export function nearMiss(from: Vec3, to: Vec3, ear: Vec3): { pos: Vec3; d: number } | null {
+  const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z;
+  const len2 = dx * dx + dy * dy + dz * dz;
+  if (len2 < 1) return null;
+  const t = ((ear.x - from.x) * dx + (ear.y - from.y) * dy + (ear.z - from.z) * dz) / len2;
+  if (t <= 0) return null; // behind the shooter
+  const len = Math.sqrt(len2);
+  if (t > 1 && (t - 1) * len > 1) return null; // stopped short of you
+  const k = Math.min(1, t);
+  const pos = { x: from.x + dx * k, y: from.y + dy * k, z: from.z + dz * k };
+  const d = Math.hypot(ear.x - pos.x, ear.y - pos.y, ear.z - pos.z);
+  return d <= NEAR_MISS ? { pos, d } : null;
 }
 
 /** Horizontal distance to the nearest shoreline (0 = at the waterline). */
@@ -179,12 +210,25 @@ export class SoundDirector {
   private lastTickSec: number | null = null;
   /** Per player: the reload being voiced (its end time) and how far into it we've played. */
   private reloads = new Map<number, { until: number; heard: number }>();
-  env: Env = { alive: false, hp: 100, inBunker: false, shoreDist: 50, inWater: false };
+  env: Env = { alive: false, hp: 100, inBunker: false, shoreDist: 50, inWater: false, wind: 0.5 };
+  /** Built-in cover + bunker walls (acoustics.ts), and the ground levels (islands + centre) for ear height. */
+  private walls: Wall[] = [];
+  private ground: { center: Vec3; radius: number; groundY: number }[] = [];
+  /** Cached ear probe: re-run every PROBE_EVERY snapshots (doubled in the power saver) or after moving PROBE_MOVE. */
+  private probeAt = { x: Infinity, y: Infinity, z: Infinity, n: 0 };
+  private readonly dists = new Float32Array(PROBE_DIRS);
+  /** Early reflections around the ear (acoustics.ts reflections), re-made with each probe (`version` bumps). */
+  room: { ear: Vec3; taps: Tap[]; enclosure: number; version: number } = { ear: { x: 0, y: 0, z: 0 }, taps: [], enclosure: 0, version: 0 };
+  /** Power saver: probe half as often. */
+  saver = false;
 
   /** A new match (also a rematch): forget the previous match's snapshot so nothing is diffed across them. */
-  setMap(map: IslandLayout[], humanId: number, docks: readonly DockDef[] = []) {
+  setMap(map: IslandLayout[], humanId: number, docks: readonly DockDef[] = [], statics: readonly Box[] = [], center?: { center: Vec3; radius: number; groundY: number }) {
     this.map = map;
     this.docks = docks;
+    this.walls = staticWalls(statics, map);
+    this.ground = center ? [...map, center] : map;
+    this.probeAt.x = Infinity;
     this.humanId = humanId;
     this.prev = null;
     this.steps.clear();
@@ -218,6 +262,7 @@ export class SoundDirector {
           // The echo of your predicted shot (shotPredict.ts) already played its bang; its impacts still sound.
           const own = d.by === this.humanId;
           if (!d.echo) out.push({ sound: 'shot', kind: d.weapon as WeaponKind, pos: own ? null : (d.from as Vec3), gain: own ? 1 : 0.9, own });
+          if (!own && me?.alive && d.weapon !== 'rocket') this.whizz(d, me, s, out);
           this.impacts(d, struck, s, out);
           break;
         }
@@ -381,10 +426,28 @@ export class SoundDirector {
         shoreDist: shoreDistance(me.pos, this.map),
         inWater: me.pos.y < s.waterY + 0.2,
         storm: s.suddenDeath,
+        wind: this.env.wind,
       };
+      this.exposure(me.pos, s);
     }
     this.prev = s;
     return out;
+  }
+
+  /** Wind exposure and early reflections at the ear, from a cached horizontal probe (a few dozen slab tests, a few times a second). */
+  private exposure(feet: Vec3, s: Snapshot) {
+    const ear = { x: feet.x, y: feet.y + PLAYER.eyeHeight, z: feet.z };
+    const q = this.probeAt, moved = Math.hypot(ear.x - q.x, ear.y - q.y, ear.z - q.z);
+    const every = this.saver ? PROBE_EVERY * 2 : PROBE_EVERY;
+    if (++q.n < every && moved < (this.saver ? PROBE_MOVE * 2 : PROBE_MOVE)) return;
+    q.x = ear.x; q.y = ear.y; q.z = ear.z; q.n = 0;
+    const pw: Wall[] = [];
+    for (const pc of s.pieces) { const w = pieceWall(pc); if (w) pw.push(w); }
+    probe(ear, [this.walls, pw], REFLECT_RANGE, this.dists);
+    this.env.wind = windExposure(this.dists, ear.y - groundBelow(ear, this.ground, s.waterY), this.env.shoreDist, this.env.inBunker);
+    // inside a bunker the room reverb already speaks for the walls
+    const r = this.env.inBunker ? { taps: [], enclosure: 0 } : reflections(this.dists, this.saver ? 1 : MAX_TAPS);
+    this.room = { ear, taps: r.taps, enclosure: r.enclosure, version: this.room.version + 1 };
   }
 
   /** Cash up → coin jingle (or loot rustle when a bag at your feet vanished); cash down not into the vault → purchase ding. */
@@ -478,6 +541,19 @@ export class SoundDirector {
         out.push({ sound: 'jump', kind: this.stepSurface(was.pos, s), pos: own ? null : { ...was.pos }, gain: own ? 0.45 : 0.7, own });
       }
     }
+  }
+
+  /** Near miss: the closest of the shot's pellets that went past your head (not into you: that's a hurt). */
+  private whizz(d: Record<string, unknown>, me: PlayerState, s: Snapshot, out: Cue[]) {
+    for (const e of s.events) if (e.type === 'hit' && e.data.target === me.id && e.data.by === d.by) return;
+    const ear = { x: me.pos.x, y: me.pos.y + PLAYER.eyeHeight, z: me.pos.z };
+    const from = d.from as Vec3;
+    let best: { pos: Vec3; d: number } | null = null;
+    for (const to of [d.to as Vec3, ...((d.tos as Vec3[] | undefined) ?? [])]) {
+      const m = to ? nearMiss(from, to, ear) : null;
+      if (m && (!best || m.d < best.d)) best = m;
+    }
+    if (best) out.push({ sound: 'whizz', kind: d.weapon as string, pos: best.pos, gain: 0.35 + 0.5 * (1 - best.d / NEAR_MISS) });
   }
 
   /** Underfoot, with grass and sand turned wet in the storm's rain. */

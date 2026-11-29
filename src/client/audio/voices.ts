@@ -79,6 +79,22 @@ export function waveLevel(shoreDist: number): number {
   return 0.2 + 0.8 * Math.exp(-Math.max(0, shoreDist) / 10);
 }
 
+/**
+ * Wind bed by exposure (Env.wind, 0..1): level multiplier, low-pass cutoff (Hz) and the high whistle's level.
+ * 0.5 (open ground) keeps the original bed (×1, ~1.7 kHz); a bunker (0) is ×0.35 and dull; high and open (1) is
+ * ×1.65 (+4 dB) and bright with a faint whistle.
+ */
+export function windLevel(e: number): number {
+  return 0.35 + 1.3 * Math.min(1, Math.max(0, e));
+}
+export function windCutoff(e: number): number {
+  return 600 * Math.pow(2, 3 * Math.min(1, Math.max(0, e)));
+}
+export function windWhistle(e: number): number {
+  const k = Math.min(1, Math.max(0, (e - 0.6) / 0.4));
+  return 0.35 * k * k;
+}
+
 /** Subtle per-play pitch/timing variation. `r` in [0,1). */
 export function jitter(r: number, spread: number): number {
   return 1 + (r * 2 - 1) * spread;
@@ -109,7 +125,7 @@ export type LimiterOptions = {
 export const DEFAULT_LIMITS: LimiterOptions = {
   maxVoices: 24,
   perFrame: 2,
-  perFrameByKey: { footstep: 3, land: 2, impact: 3, hitmarker: 1, headshot: 1, shieldCrack: 1, coin: 1, tick: 1, reload: 3 },
+  perFrameByKey: { footstep: 3, land: 2, impact: 3, hitmarker: 1, headshot: 1, shieldCrack: 1, whizz: 1, coin: 1, tick: 1, reload: 3 },
   minLevel: 0.02,
 };
 

@@ -23,6 +23,7 @@ import { ScreenFx } from './screenFx';
 import { BuildPredictor } from './buildPredict';
 import type { BrainDigest } from '../sim/bots/introspect';
 import { adoptSpawnLook, moveForAim } from './aim';
+import { CamFeel } from './camFeel';
 import { BodyCam, SpectatorCamera, viewedPlayer, KillerLock, followAfterDeath } from './viewed';
 import { AudioSystem } from './audio/engine';
 import { Commentary } from './cinematic/commentary';
@@ -1232,6 +1233,7 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
     renderer.blur.spectate = st.video.motionBlurSpectate;
     renderer.blur.saver = power.saver; // the power saver forces motion blur off
     renderer.world.powerSaver = power.saver;
+    audio.powerSaver = power.saver;
   };
   applyBlur(settings.get());
   const applySettings = (st: ReturnType<typeof settings.get>) => {
@@ -1254,6 +1256,7 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
   const applyPower = () => {
     renderer.blur.saver = power.saver;
     renderer.world.powerSaver = power.saver; // static render bundle on every preset while saving (world/index.ts)
+    audio.powerSaver = power.saver;
     governor.enabled = settings.get().video.dynamicResolution || power.saver;
     applyGovernor();
     console.info(`[power] ${power.saver ? 'saver' : 'full'} (${power.reason})`);
@@ -1315,6 +1318,8 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
   }
   const camera = new ThirdPersonCamera(renderer.camera, () => renderer.collidables);
   const fpv = new FirstPersonView(renderer, () => input.enabled);
+/** Landing dip + directional hit flinch on the view camera (camFeel.ts). */
+const camFeel = new CamFeel();
   renderer.localGunPoint = (which, out) => fpv.gunPoint(which, out);
   // Sim clock as of now: the latest snapshot's time plus how long ago it arrived (reload animation/beats).
   let snapTime = 0, snapAt = performance.now();
@@ -1867,6 +1872,7 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
     // Camera feel (shake, recoil punch, hit-stop) follows the viewed player: us, or whoever we spectate.
     const viewSnap = s.players.find((p) => p.id === viewer);
     fpv.onEvents(s.events, viewer, viewSnap?.alive ? viewSnap.pos : null);
+    camFeel.onEvents(s.events, viewer, viewSnap?.alive ? viewSnap.pos : null, (id) => s.players.find((p) => p.id === id)?.pos ?? null);
     // (Own 'shot'/'hit' events flagged echo were already shown when predicted; their effects skip them.)
     // My recoil: the sim reports each kick with the shot; it moves my real aim (I have to pull against it).
     for (const e of s.events) {
@@ -1959,7 +1965,7 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
     hud.genMult = def.settings?.genMult ?? 1;
     if (practice && map[island]) practice.setBunker(map[island].bunker);
     qol.setMap(map, humanId, island);
-    audio.setMap(map, humanId, def.docks ?? []);
+    audio.setMap(map, humanId, def.docks ?? [], def.statics, def.center);
     mapBuilding = false;
     for (const s of heldSnaps.splice(0)) onSnapshot(s);
   }
@@ -2099,6 +2105,8 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
       killcam: () => killcam.info(),
       /** live motion blur: the shader uniforms (on, shutter, radial, hold) + the frame's context and the levels */
       motionBlur: () => ({ ...blurInfo(), ctx: renderer.blur.ctx, play: renderer.blur.play, spectate: renderer.blur.spectate }),
+      /** A/B: landing dip + hit flinch on/off */
+      camFeel: (on?: boolean) => { if (on !== undefined) camFeel.enabled = on; return camFeel.enabled; },
       audioPlay: (cue: Parameters<AudioSystem['debugPlay']>[0]) => audio.debugPlay(cue),
       settings: () => settings.get(),
       updateSettings: (mutate: Parameters<typeof settings.update>[0]) => settings.update(mutate),
@@ -2557,6 +2565,12 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
       bobSpeed = Math.abs(vMotion.vel.y) < 0.8 ? Math.hypot(vMotion.vel.x, vMotion.vel.z) : 0;
     }
     fpv.applyShake(dt, bobSpeed); // visual only: the aim ray above was taken without it
+    {
+      // Landing dip + hit flinch for whoever's eyes (or shoulder) we're on; not over the killcam's replay camera.
+      const vy = kc ? NaN : spectating ? (vMotion ? vMotion.vel.y : NaN) : me?.alive ? (predicting ? predicted.vel.y : me.vel.y) : NaN;
+      if (kc) camFeel.reset();
+      else { const g = settings.get().gameplay; camFeel.frame(dt, renderer.camera, vy, renderer.camera.rotation.y, g.screenShake, g.cameraBob); }
+    }
     probe.lap(S.hudFx);
     if (!warmLoop.paused && !warmLoop.compiling) {
       warmLoop.before?.();
