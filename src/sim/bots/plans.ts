@@ -153,7 +153,9 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   const heals = inv.medkits + (inv.potions.healPotion ?? 0);
   const deckCost = Math.max(0, needs.scaffolds + (needs.build?.scaffold ?? 0) - (inv.pieces.scaffold ?? 0)) * PIECES.scaffold.price;
   if (heals === 0 && (needs.medkits ?? 0) > 0 && room('medkit') && cash >= MEDKIT.price + deckCost) return 'medkit';
-  if (needs.grapple === 'cross' && !inv.grapples && room('grapple')) return cash >= GRAPPLE.price ? 'grapple' : null;
+  // A hook for a crossing only when the cash is there now: at $200 a crossing that saved up for one held up the decks
+  // (mixed x120: Medium sat on a full bridge's cash short of a hook; frozen bots and undecided games went up).
+  if (needs.grapple === 'cross' && !inv.grapples && room('grapple') && cash >= GRAPPLE.price) return 'grapple';
   if ((inv.pieces.scaffold ?? 0) < needs.scaffolds + (needs.build?.scaffold ?? 0) && room('scaffold')) return cash >= PIECES.scaffold.price ? 'scaffold' : null;
   // Otherwise right after the decks (before the seal kit): a strong player never heads out without one.
   if (heals === 0 && (needs.medkits ?? 0) > 0 && room('medkit') && cash >= MEDKIT.price) return 'medkit';
