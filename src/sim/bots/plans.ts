@@ -156,7 +156,9 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   // The first heal before bridging gear when the cash covers the decks too (it never holds up a crossing).
   const heals = inv.medkits + (inv.potions.healPotion ?? 0);
   const deckCost = Math.max(0, needs.scaffolds + (needs.build?.scaffold ?? 0) - (inv.pieces.scaffold ?? 0)) * PIECES.scaffold.price;
-  if (heals === 0 && (needs.medkits ?? 0) > 0 && room('medkit') && cash >= MEDKIT.price + deckCost) return 'medkit';
+  // (With a crossing hook to buy, its price and the decks before it count as the decks: the heal waits for both.)
+  const crossCost = needs.grapple === 'cross' && !inv.grapples ? GRAPPLE.price + (needs.hookPreDecks ?? 0) * PIECES.scaffold.price : 0;
+  if (heals === 0 && (needs.medkits ?? 0) > 0 && room('medkit') && cash >= MEDKIT.price + Math.max(deckCost, crossCost)) return 'medkit';
   // A hook for a crossing when the cash covers it and the decks still to lay before it reaches (never saved up for:
   // short of that, the decks come first and the hook on a later visit).
   if (needs.grapple === 'cross' && !inv.grapples && room('grapple')) {
@@ -187,6 +189,9 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   // A kit of wood/sandbags gets shot out by the respawned owner: swap in metal plugs when the cash is there.
   const hardPlugs = (inv.pieces.metal ?? 0) + (inv.pieces.steel ?? 0);
   if (needs.hardKit && hardPlugs < needs.kit && cash >= needs.hardKit * PIECES.metal.price && room('metal')) return 'metal';
+  // Hard/PRO with spare cash: the hook (yanks, escapes, a crossing later) before more smoke and the rest of the heal
+  // stock, when the cash is there (at $200 the extras ate the cash it came out of; never saved up for here).
+  if (needs.grapple === 'rich' && (difficulty === 'hard' || difficulty === 'pro') && !inv.grapples && room('grapple') && cash >= GRAPPLE.price) return 'grapple';
   // More smoke, and a flash (bots/utilityPlan.ts), once the seal kit is in hand; never saved up for.
   if (!rifleFirst && (inv.smokes ?? 0) < (needs.smokes ?? 0) && room('smoke') && cash >= SMOKE.price) return 'smoke';
   if (!rifleFirst && (inv.flashes ?? 0) < (needs.flashes ?? 0) && room('flash') && cash >= FLASH.price) return 'flash';
