@@ -1,6 +1,6 @@
 import * as dm from '../dmath';
 import { spreadDeg } from '../gunplay';
-import { THROW, AMMO_BOX, CHARGE, DT, ECONOMY, GRAPPLE, GRENADE, HEAD, LIFECYCLE, MAP, MEDKIT, PIECES, PLAYER, ROCKET, SEAL, STORM, TRAP, TURRET, WEAPONS } from '../constants';
+import { THROW, AMMO_BOX, CENTER, CHARGE, DT, ECONOMY, GRAPPLE, GRENADE, HEAD, LIFECYCLE, MAP, MEDKIT, PIECES, PLAYER, ROCKET, SEAL, STORM, TRAP, TURRET, WEAPONS } from '../constants';
 import { eyePos, glintsAt, nearestOnPiece, throwSpeed } from '../combat';
 import { isFlammable, steerFromFire } from '../fire';
 import { friendly, trapCenter } from '../traps';
@@ -17,13 +17,13 @@ import type {
 import { funds } from '../economy';
 import { canAdd } from '../hotbar';
 import { vaultLevel, vaultSpec, vaultUpgradePrice } from '../vault';
-import { add, clone, dist2D, forward, norm, right, rotateY, scale, sub, v3, yawOf } from '../vec';
+import { add, clone, dist, dist2D, forward, norm, right, rotateY, scale, sub, v3, yawOf } from '../vec';
 import { isRng, mulberry32 } from '../rng';
 import { AIM, Aim, angleBetween, lookAt, wrapAngle, type Angles } from './aim';
 import { flankSide, fortPlan, fortShare, fumble, ghost, ownBunkerSafe, shields, slotBuilt, type Slot } from './build';
 import { BunkerGrid, blockingPieces, breakCost, pieceToBreak } from './escape';
 import { DEFAULT_BOT_PARAMS, type BotParams } from './params';
-import { crossTo, escapeFrom, hookReady, ropeRelease, yankReason, type HookIntent } from './hook';
+import { crossTo, crossToPoint, escapeFrom, hookReady, ropeRelease, yankReason, type HookIntent } from './hook';
 import { dropForHeal, healPlan, healStock, hpHealsHeld, type HealPlan } from './heal';
 import { Beliefs } from './belief';
 import { Memory, commitment, rivalScore, type RivalFacts, type Sighting } from './mind';
@@ -137,6 +137,21 @@ const WAIT_BREAK_SEC = 30;
 const PREFERRED_RANGE: Record<WeaponKind, number> = { fists: 1.2, shotgun: 6, smg: 12, pistol: 16, rifle: 25, rocket: 20, sniper: 45 };
 /** Memory horizons: an intruder seen on my island, a rival's whereabouts. */
 const INTRUDER_SEC = 8, WHEREABOUTS_SEC = 20;
+/** Judgement (drive.judgement): rough seconds per deck laid out over the water (walk out on it + place). */
+const BRIDGE_DECK_SEC = 1.0;
+/**
+ * Judgement constants (drive.judgement). threatBase/threatDanger: the threat in pDie, idle and under fire; elimCost:
+ * what a death costs when it's an elimination, respawnCost when it isn't (plus carried cash); plugSec, clearSec: s per
+ * plug placed / cleared; detour: walk length over straight line; raceSlack: s of uncertainty in a respawn race;
+ * homeSec: the clock a trip home races; homeBase, plugStake: home's worth beyond the elimination risk, and for a
+ * plugged (not sealed) doorway; farFoeM: a foe closer than this is near whatever the water; recover*: the well/seller
+ * goal (line: hp+shield fraction, base, per missing fraction, the most metres off).
+ */
+const JUDGE = {
+  threatBase: 0.35, threatDanger: 0.35, elimCost: 1.5, respawnCost: 0.3, plugSec: 1.2, clearSec: 1.5, detour: 1.25,
+  raceSlack: 2.5, homeSec: 22, homeBase: 0.6, plugStake: 0.45, farFoeM: 20,
+  recoverLine: 0.6, recoverBase: 1.45, recoverPerHp: 1.0, recoverM: 30,
+};
 const LOOT_RANGE = 35;
 /** An enemy farther than this doesn't pull my gun off what my goal is shooting at (a plug, a wall). */
 const SHOOT_AT_OVER_FOE_M = 25;
@@ -279,6 +294,12 @@ type Ctx = {
   centerReach: boolean;
   /** Someone is shooting at me or close to me right now. */
   danger: boolean;
+  /**
+   * My home is sealed, or being plugged (doorway pieces with an enemy seen on my island just now), and I can't walk
+   * home: how I'd get back (homeRun), else null. hook: where to fire from; tip: aim at my own unfinished bridge's end
+   * (it hangs off home) instead of the island; bridge: lay the decks home from where I stand.
+   */
+  homeWay: { kind: 'hook' | 'bridge'; from: Vec3; tip: Vec3 | null; sec: number } | null;
 };
 
 export class Bot {
@@ -686,7 +707,9 @@ export class Bot {
     const heal = this.healDecide(ctx);
     if (ctx.enemy && this.healHideAct && this.healHideAt !== null && this.goal !== 'storm' && (heal?.act === 'hide' || heal?.act === 'wait')) act = this.healHideAct;
     // Passing the potion seller short of heals or shields: step over and buy.
-    const detour = !ctx.enemy && !heal && !act.shop && !act.build ? this.sellerDetour(ctx) : null;
+    // (A foe across the water with no walk to me isn't in my face: replay da08b5, Briar at 9 hp; judgement tiers.)
+    const calm = !ctx.enemy || (this.judge >= 0.5 && this.farFoe(ctx));
+    const detour = calm && !heal && !act.shop && !act.build ? this.sellerDetour(ctx) : null;
     if (detour) act = detour;
     const dropSlot = heal?.act !== 'use' && !act.build && !act.shop
       ? (!ctx.enemy ? this.healDrop(ctx) : null) ?? (!ctx.danger ? this.deckDrop(ctx) : null) : null;
@@ -1023,7 +1046,7 @@ export class Bot {
     // Potions: stock up at a potion seller (heal potions toward the heal stock, then shields), drink out of combat.
     if (!act.shop && !act.build && !fire && !useMedkit && !drink && !throwGrenade && !throwUtil && !act.placeCharge && !grapple) {
       const atSeller = (view.potionShops ?? []).some((s) => dist2D(me.pos, s) <= USE_RANGE);
-      const pot = potionAction(me, now, !!enemy, atSeller, this.healWant);
+      const pot = potionAction(me, now, !!enemy && !(this.judge >= 0.5 && this.farFoe(ctx)), atSeller, this.healWant);
       if (pot && 'buy' in pot) out.shop = { buy: pot.buy };
       // (Not mid-reload: drinking takes the gun out of my hands and the reload with it; it can wait a moment.)
       else if (pot && me.reloadUntil === 0) Object.assign(out, { select: pot.drink, slot: null, drink: true });
@@ -1111,7 +1134,11 @@ export class Bot {
     if (it?.why === 'escape' && st && Math.hypot(it.to.x - st.x, it.to.z - st.z) > this.stormSafeR(st)) it = null;
     // Crossing: not with someone close (a rope ride is a free target), but someone far off across the water doesn't
     // stop a push.
-    if (!it && (!e || c.enemyDist > H.escapeNear) && want !== null && this.nav.nodes[want] && this.canReturn(c, want)) it = crossTo(c.view, H, this.nav.nodes[want]);
+    if (!it && (!e || c.enemyDist > H.escapeNear) && want !== null && this.nav.nodes[want] && this.canReturn(c, want)) {
+      // Going home by my own bridge's end (homeWay tip): hook that, not the island beyond hook reach.
+      const tip = want === c.home.index && c.homeWay?.kind === 'hook' ? c.homeWay.tip : null;
+      it = tip ? crossToPoint(c.view, H, tip, want) : crossTo(c.view, H, this.nav.nodes[want]);
+    }
     if (it) this.hookIntent = { ...it, until: now + HOOK_HOLD_SEC };
     return it;
   }
@@ -1720,7 +1747,170 @@ export class Bot {
     // Nothing to bridge when it would start where it ends (e.g. hunting someone seen on my own island while I'm off
     // it with no ground under me: ffa8-mixed seed 5 crashed in nav.lane).
     if (bridgeTo === bridgeFrom) bridgeTo = null;
-    return { view, me, home, on, src, rival, rivalIsl, enemy, enemyDist, reach, hookFrom, hunt, homeReach, openDoors, bridgeTo, bridgeFrom, centerReach, danger };
+    // Home sealed or being plugged, no walk back (replay da08b5: Dusk farmed the centre while Briar plugged his doors in
+    // plain sight, then pushed a seal he couldn't make in time and was eliminated): the way home, if there is one.
+    const homeWay = !homeReach && !view.suddenDeath && stand.length && stand[0] !== home.index && this.homeAtRisk(view, home)
+      ? this.homeWayFrom(view, me, stand[0], home) : null;
+    // Going home by bridge: it's the bridge goal's next lane (homeRun scores it).
+    if (homeWay?.kind === 'bridge') bridgeTo = home.index;
+    const ctxFrom = homeWay?.kind === 'bridge' ? stand[0] : bridgeFrom;
+    return { view, me, home, on, src, rival, rivalIsl, enemy, enemyDist, reach, hookFrom, hunt, homeReach, openDoors, bridgeTo, bridgeFrom: ctxFrom, centerReach, danger, homeWay };
+  }
+
+  /** My bunker sealed, or a doorway plugged with an enemy seen on my island in the last INTRUDER_SEC. */
+  private homeAtRisk(view: BotView, home: IslandLayout): boolean {
+    if (view.sealed[home.index]) return true;
+    if (!home.bunker.doorways.some((d) => doorBlocked(view.pieces, d))) return false;
+    return view.others.some((o) => {
+      const s = o.alive && !o.eliminated && !view.allies?.some((a) => a.id === o.id) ? this.mem.recent(o.id, view.now, INTRUDER_SEC) : null;
+      return !!s && s.island === home.index;
+    });
+  }
+
+  /**
+   * How I'd get home from node `from` and roughly how long it takes (s): a hook to the island (hookLaunch), a hook onto
+   * the end of my own unfinished bridge out from home (it's walkable to home: replay da08b5, 12 m from the centre's
+   * shore), or the decks I carry to lay a bridge home. Null: none of those.
+   */
+  private homeWayFrom(view: BotView, me: PlayerState, from: number, home: IslandLayout): Ctx['homeWay'] {
+    const run = PLAYER.sprint, n = this.nav.nodes[from], hn = this.nav.nodes[home.index];
+    if (!n || !hn) return null;
+    const toBunker = (p: Vec3) => dist2D(p, home.bunker.center) / run;
+    const H = this.P.hook, reach = Math.min(H.crossMax, (view.hookRange ?? GRAPPLE.range) - 0.5);
+    if ((me.inv.grapples ?? 0) > 0) {
+      const at = this.hookLaunch(view, me, this.nav.nodeAt(me.pos), home.index, home.index);
+      if (at) return { kind: 'hook', from: at, tip: null, sec: dist2D(me.pos, at) / run + GRAPPLE.pullSec + toBunker(at) };
+      // The tip of my own bridge out from home toward here, within hook reach of my shore facing it.
+      const l = this.nav.lane(home.index, from), f = this.nav.frontier(l);
+      if (!f.complete && f.s > landEdge(hn) + 1) {
+        const t = laneAt(l, f.s - 0.8);
+        const d = flat(sub(t, n.center)), dl = Math.hypot(d.x, d.z) || 1;
+        const shore = v3(n.center.x + (d.x / dl) * (n.radius - 0.7), n.groundY, n.center.z + (d.z / dl) * (n.radius - 0.7));
+        const tip = v3(t.x, view.groundAt(t.x, t.z) ?? hn.groundY, t.z);
+        if (dist(add(shore, v3(0, PLAYER.eyeHeight, 0)), tip) <= reach - 1) {
+          return { kind: 'hook', from: shore, tip, sec: dist2D(me.pos, shore) / run + GRAPPLE.pullSec + f.s / run };
+        }
+      }
+    }
+    const need = this.scaffoldsTo(from, home.index);
+    if ((me.inv.pieces.scaffold ?? 0) >= need) return { kind: 'bridge', from: n.center, tip: null, sec: need * BRIDGE_DECK_SEC + toBunker(n.center) };
+    return null;
+  }
+
+  // ------------------------------------------------------------ judgement (drive.judgement; replay da08b5)
+
+  /** How much of the expected-value read my tier uses (0: the crude fixed score, 1: the full EV). */
+  private get judge(): number {
+    return this.P.drive.judgement[this.difficulty];
+  }
+
+  /** The crude score moved toward the EV by my judgement. */
+  private judged(crude: number, ev: number): number {
+    return crude + this.judge * (ev - crude);
+  }
+
+  /**
+   * P(I die before this is over): the hp and shield I have left against a threat (a base, someone shooting at or close
+   * to me, `extra` for a known one ahead, e.g. a rival respawning full-hp where I'm going).
+   */
+  private pDie(c: Ctx, extra = 0): number {
+    const left = Math.max(0, Math.min(1, (c.me.hp + c.me.shield) / PLAYER.hp));
+    const threat = JUDGE.threatBase + (c.danger ? JUDGE.threatDanger : 0) + extra;
+    return Math.max(0, Math.min(1, Math.pow(1 - left, 1.5) * threat));
+  }
+
+  /** What a death costs me now: my game when my bunker is sealed (an elimination), else the respawn and what I carry. */
+  private deathCost(c: Ctx): number {
+    if (!c.view.suddenDeath && c.view.sealed[c.home.index]) return JUDGE.elimCost;
+    return JUDGE.respawnCost + Math.min(c.me.inv.cash, 3000) / 6000;
+  }
+
+  /**
+   * Seconds until I have their open doorways plugged: the trip to their bunker (walk, or walk + hook over) and a plug
+   * per doorway my kit covers. Infinity when I can't get there by walk or hook.
+   */
+  private sealEta(c: Ctx, isl: IslandLayout, reach: boolean, hookFrom: Vec3 | null, doors: number): number {
+    const run = PLAYER.sprint, me = c.me;
+    const plug = Math.min(sealKit(me.inv), doors) * JUDGE.plugSec;
+    if (reach) return dist2D(me.pos, isl.bunker.center) * JUDGE.detour / run + plug;
+    if (hookFrom) return dist2D(me.pos, hookFrom) / run + GRAPPLE.pullSec + dist2D(hookFrom, isl.bunker.center) * JUDGE.detour / run + plug;
+    return Infinity;
+  }
+
+  /** P(I get there and plug them in before they respawn): a ramp of JUDGE.raceSlack s either side of an even race. */
+  private sealOdds(c: Ctx): number {
+    if (!c.rival || c.rival.alive || c.rival.respawnAt === null || !c.rivalIsl) return 1;
+    const left = c.rival.respawnAt - c.view.now;
+    const eta = this.sealEta(c, c.rivalIsl, c.reach, c.hookFrom, c.openDoors.length);
+    return Math.max(0, Math.min(1, 0.5 + (left - eta) / (2 * JUDGE.raceSlack)));
+  }
+
+  /**
+   * Going home when sealed (or being plugged) and I can't walk there: P(home before the next threat) × (the elimination
+   * risk I remove + my home's economy). The threat clock: JUDGE.homeSec, shorter with someone on me. 0 with no way home.
+   * A long trip prices itself out (r8beb1e bisect: sealed-out bots trekking home dragged endgames out, mixed decided -12).
+   */
+  private homeRun(c: Ctx): number {
+    const w = c.homeWay;
+    if (!w) return 0;
+    const sealed = c.view.sealed[c.home.index];
+    const clear = this.blockers(c).length * JUDGE.clearSec;
+    const clock = JUDGE.homeSec * (c.enemy && c.enemyDist < 25 ? 0.6 : 1);
+    const pHome = Math.max(0, Math.min(1, 1.25 - (w.sec + clear) / clock));
+    const left = Math.max(0, Math.min(1, (c.me.hp + c.me.shield) / PLAYER.hp));
+    const stake = sealed ? JUDGE.elimCost * (0.5 + 0.5 * (1 - left)) : JUDGE.plugStake;
+    const econ = Math.min(c.view.generators[c.home.index], 600) / 2000;
+    const ev = pHome * (JUDGE.homeBase + stake + econ);
+    // The crude read: sealed out with a way home is worth going, however long the trip (r8beb1e's fixed line).
+    const crude = sealed ? 0.85 + 0.1 * this.t.caution : 0;
+    return this.judged(crude, ev);
+  }
+
+  /**
+   * A foe who isn't a threat right now: across the water out of walking reach (they'd have to bridge or hook to me)
+   * and not close. Replay da08b5: Briar at 9 hp skipped the well and the potion seller over an enemy 40 m across water.
+   */
+  private farFoe(c: Ctx): boolean {
+    const e = c.enemy;
+    if (!e) return true;
+    if (c.enemyDist < JUDGE.farFoeM || this.sameGround(c.me.pos, e.pos)) return false;
+    return !this.nav.routeTo(e.pos);
+  }
+
+  /**
+   * Where to recover close by (the centre's shield well, a potion seller on my node with something to sell me) and
+   * the walk there (s). Null: nothing within JUDGE.recoverM I can walk to.
+   */
+  private recoverSpot(c: Ctx): { at: Vec3; sec: number; well: boolean } | null {
+    const me = c.me, node = this.nav.nodeAt(me.pos);
+    let best: { at: Vec3; sec: number; well: boolean } | null = null;
+    const consider = (at: Vec3, well: boolean) => {
+      const d = dist2D(me.pos, at);
+      if (d > JUDGE.recoverM || (best && best.sec <= d / PLAYER.sprint)) return;
+      if (this.nav.nodeAt(at) !== node && !this.nav.routeTo(at)) return;
+      best = { at, sec: d / PLAYER.sprint, well };
+    };
+    // A potion to buy first (a big shield is +50 in one drink, the well 4/s), then the well.
+    const buy = potionAction(me, c.view.now, false, true, this.healWant);
+    if (buy && 'buy' in buy) for (const s of c.view.potionShops ?? []) consider(s, false);
+    const cv = c.view.center;
+    if (!best && cv && me.shield < CENTER.wellCap - 5) consider(cv.island.shieldWell, true);
+    return best;
+  }
+
+  /**
+   * Recover (the heal goal, at a well or seller close by): low on hp + shield with no threat on me. EV: how far under
+   * the line I am × P(I'm left alone while I'm at it).
+   */
+  private recoverScore(c: Ctx): number {
+    if (c.view.suddenDeath || hpHealsHeld(c.me) > 0) return 0;
+    const left = (c.me.hp + c.me.shield) / PLAYER.hp;
+    if (left >= JUDGE.recoverLine) return 0;
+    const spot = this.recoverSpot(c);
+    if (!spot) return 0;
+    const safe = this.farFoe(c) ? 1 : c.enemyDist > 25 ? 0.4 : 0;
+    const ev = safe * (JUDGE.recoverBase + JUDGE.recoverPerHp * (JUDGE.recoverLine - left)) - spot.sec / 30;
+    return this.judged(0, ev);
   }
 
   private scaffoldsNeeded(c: Ctx): number {
@@ -2058,6 +2248,7 @@ export class Bot {
           id: o.id, island: o.island, alive: o.alive, eliminated: o.eliminated,
           respawnIn: !o.alive && !o.eliminated && o.respawnAt !== null ? o.respawnAt - now : null,
           sealed: view.sealed[o.island], trapped: !!o.trapped, reach: f?.reach ?? false,
+          sealEta: f?.reach ? this.sealEta(c, view.map[o.island], true, null, view.map[o.island].bunker.doorways.filter((d) => !doorBlocked(view.pieces, d)).length) : undefined,
           openDoors: view.map[o.island].bunker.doorways.filter((d) => !doorBlocked(view.pieces, d)).length,
           busy: f?.busy ?? false, onMyIsland: f?.onMyIsland ?? false,
           kills: o.kills, dist: f?.dist, scaffolds: f?.scaffolds, seenHp: f?.seenHp ?? null, away: f?.away ?? false,
@@ -2203,7 +2394,8 @@ export class Bot {
         // Dying while sealed is an instant elimination: unseal before anything else unless someone is on top of me.
         // No walk home: nothing to do at the plug from here (replay a.faereplay: it stood 10.7 min "shooting" its
         // own plug from the far island); getting home (bridge, hook) or hunting comes first.
-        if (view.sealed[home.index] && !c.homeReach) return 0;
+        // ...unless a hook gets me home (homeRun: walk to its launch spot, hookPlan fires it; defend is a home goal).
+        if (!c.homeReach) return c.homeWay?.kind === 'hook' ? this.homeRun(c) : 0;
         // Nothing I carry gets through, but I can pay for a charge: defend walks to the shop for it (discipline.chargeShop;
         // the PRO match: it scored 0 here and lived ~5 min with a plugged doorway, $6k in its pocket next to its shop).
         const buy = !can && c.homeReach ? this.chargeTrip(c) : 0;
@@ -2220,9 +2412,11 @@ export class Bot {
       }
       case 'heal': {
         // Health comes back slowly out of combat: low and away from home, go back and recover.
-        if (view.suddenDeath || c.enemy || c.on === home.index || !c.homeReach || hpHealsHeld(me) > 0) return 0;
+        // Close to the centre's shield well or a potion seller, low, nobody on me: recover there (recoverScore).
+        const recover = this.recoverScore(c);
+        if (view.suddenDeath || c.enemy || c.on === home.index || !c.homeReach || hpHealsHeld(me) > 0) return recover;
         const low = 0.35 + 0.25 * t.caution - 0.15 * t.aggression;
-        return hp < low ? 0.75 + (low - hp) : 0;
+        return Math.max(recover, hp < low ? 0.75 + (low - hp) : 0);
       }
       case 'assist': {
         // Teams: help a teammate under fire nearby (no one in my own face, a gun, a way there); the lower they are,
@@ -2316,6 +2510,8 @@ export class Bot {
         if (c.bridgeTo === null || have === 0 || view.now < this.bridgeHoldUntil || this.centerBridgeShort(c)) return 0;
         // Bridges are one-way (see Nav.bridge): don't finish one to a rival before carrying a full seal kit.
         const need = this.scaffoldsNeeded(c);
+        // Sealed (or being plugged) with no walk home: the bridge home is the way back, worth what getting home is.
+        if (c.bridgeTo === home.index) return c.homeWay?.kind === 'bridge' ? this.homeRun(c) : 0;
         const toRival = c.bridgeTo !== this.nav.centerNode && !this.allyIsland(view, c.bridgeTo);
         if (toRival && need <= 1 && sealKit(me.inv) < c.openDoors.length) return 0;
         // Already out over the water laying it: lay what I carry before turning back (a walk home and out again
@@ -2369,8 +2565,17 @@ export class Bot {
         // Standing on their island with nobody home (not seen here lately): the door is open, plug it now.
         const empty = c.on === c.rivalIsl.index && !!c.rival && c.rival.alive && !ownerAway &&
           this.mem.recent(c.rival.id, view.now, this.P.drive.emptyHomeSec)?.island !== c.rival.island;
-        return this.P.drive.sealBonus + this.endgameSeal(c) + (this.inWindow(c) ? this.P.drive.windowPush : 0) + (kit >= c.openDoors.length ? 0.6 : 0.3) + (rivalDown ? 0.5 + 0.3 * t.opportunism : 0) + (near ? 0.1 : 0) +
+        const timed = (this.inWindow(c) ? this.P.drive.windowPush : 0) + (rivalDown ? 0.5 + 0.3 * t.opportunism : 0);
+        const crude = this.P.drive.sealBonus + this.endgameSeal(c) + timed + (kit >= c.openDoors.length ? 0.6 : 0.3) + (near ? 0.1 : 0) +
           (ownerAway || empty ? this.P.drive.sealAway + 0.2 * t.opportunism : 0);
+        // Judgement (replay da08b5): the respawn-race bonus is only worth P(I get there and plug before they're back)
+        // × the share of their doors my kit covers (Dusk: 15 s needed, 9.6 s left), and a death on the way costs what
+        // it costs (my game, when my own bunker is sealed: Dusk at 40 hp; Ash at 11 hp with 1 plug for 3 doors).
+        const race = rivalDown ? this.sealOdds(c) : 1;
+        const share = Math.min(1, kit / c.openDoors.length);
+        const late = rivalDown && race < 0.5 ? JUDGE.threatDanger : 0;
+        const ev = crude - timed * (1 - race * share) - this.pDie(c, late) * this.deathCost(c);
+        return this.judged(crude, ev);
       }
       case 'cut': {
         if (!gun || c.on !== home.index || view.suddenDeath) return 0;
@@ -2710,7 +2915,7 @@ export class Bot {
   /** Goals that take me out at a rival (capped while my own doorway is plugged: discipline.homeFirst). */
   private offence(g: Goal, c: Ctx): boolean {
     if (g === 'seal' || g === 'attack' || g === 'raid' || g === 'contest') return true;
-    return g === 'bridge' && c.bridgeTo !== null && c.bridgeTo !== this.nav.centerNode && !this.allyIsland(c.view, c.bridgeTo);
+    return g === 'bridge' && c.bridgeTo !== null && c.bridgeTo !== this.nav.centerNode && c.bridgeTo !== c.home.index && !this.allyIsland(c.view, c.bridgeTo);
   }
 
   /** On an offensive plan: gun in hand and either the money for a few walls or enough time gone by. */
@@ -2798,7 +3003,12 @@ export class Bot {
       case 'cut': return this.doCut(c);
       case 'loot': return this.doLoot(c);
       case 'raid': return this.doRaid(c);
-      case 'heal': return this.goTo(c.home.vault, 2.0);
+      case 'heal': {
+        // Recovering close by (recoverScore): the well (stand in it) or the seller (the counter buys, then I drink).
+        const r = this.recoverScore(c) > 0 ? this.recoverSpot(c) : null;
+        if (r) return this.goTo(r.at, r.well ? CENTER.wellRadius * 0.5 : USE_RANGE - 0.3);
+        return this.goTo(c.home.vault, 2.0);
+      }
       case 'fight': return this.doFight(c);
       case 'disengage': return this.doDisengage(c);
       case 'cover': return this.doCover(c);
@@ -2905,7 +3115,7 @@ export class Bot {
   private doBridge(c: Ctx): Act {
     if (c.bridgeTo === null) return IDLE;
     const to = c.bridgeTo, now = c.view.now;
-    const toRival = to !== this.nav.centerNode && !this.allyIsland(c.view, to);
+    const toRival = to !== this.nav.centerNode && to !== c.home.index && !this.allyIsland(c.view, to);
     // Main lane runs from my side (s grows toward them); the mirror lane (rivals only) is measured from their side.
     const mirror = toRival && this.alt.has(to) && c.bridgeFrom === c.home.index;
     const m = mirror ? this.mirrorFrontier(to) : null;
@@ -3173,6 +3383,12 @@ export class Bot {
   private doDefend(c: Ctx): Act {
     const { me, home } = c;
     const b = home.bunker;
+    // No walk home, a hook way back (homeRun): to its launch spot; hookPlan fires it (defend is a home goal).
+    if (!c.homeReach && !this.trapped(c)) {
+      if (c.homeWay?.kind !== 'hook') { this.nextScoreAt = c.view.now; return IDLE; }
+      const walk = this.goTo(c.homeWay.from, 0.8);
+      return walk.dir ? { ...walk, sprint: true } : { dir: null, face: c.homeWay.tip ?? home.center };
+    }
     const inside = insideBunker(b, me.pos);
     // Inside: walk out around whatever is in the way, or break through (top priority under the countdown).
     if (inside) return this.escape(c);
