@@ -37,52 +37,58 @@ in ms from navigation start, median of 3.
       wordmark/menu fonts so the splash and the menu use the brand faces from the first paint.
 - [x] **Wordmark glide.** When the splash leaves, its wordmark glides and scales into the menu card's `<h1>`, and the
       rest of the splash fades. No pop.
-- [x] **Title backdrop.** `src/client/title/backdrop.ts`: the real world renderer (Renderer + harbor map) at golden
-      hour, with a slow orbiting drift camera. Cheap settings: ≤ 30 fps, 0.6× render scale, no characters, paused
-      while the tab is hidden. Shaders are compiled time-sliced (`compileScenePass`) before the first visible frame,
-      so the reveal has no compile hitch. It crossfades in under the menu (`body.title-scene`; the lobby agent makes
-      `.menu`'s painted background fade out under it).
-  - Building it takes seconds (measured 4.5–8 s on this machine under load: map build ~2.5 s, shader compile ~2–4 s),
-    so boot does **not** wait for it by default: the menu appears as fast as before and the island crossfades in
-    behind it when its first frame is ready. Boot holds the splash for it (and the bar then includes the real `scene`
-    phase: code, WebGPU, textures, map, shader compile) only when it went live within 2.5 s of navigation on the
-    previous visit (`faefight.titleReadyMs`), so a quick machine with warm caches reveals straight onto the island.
-  - Clicking Play while it is still building aborts the build at its next step (it doesn't compete with the match).
-  - The power saver turning on while it runs (unplugged on Power = auto, or Power = performance) releases it.
-  - Skipped (painted fallback stays) under the power saver (Power = performance, or auto on battery), with no
-    WebGPU adapter (the WebGL2 fallback is too slow to spend on a backdrop; also keeps CI's software GPU free), `?title=0`, with `prefers-reduced-motion` (no drift: a still frame), on phones (computer-only card) and on `?watch=1`.
-  - **Released before every match** (`releaseTitle()` at the top of `startGame()`, which every match, practice, watch
-    and replay goes through): renderer disposed, canvas removed, frame loop stopped, before the match's renderer exists.
+- [x] **Title backdrop.** `src/client/title/backdrop.ts`: the harbor at golden hour behind the menu, a slow drone
+      shot with no players, crossfading in under the menu (`body.title-scene`; the lobby pass fades `.menu`'s painted
+      background out under it). It starts once the menu is revealed.
+  - **Default = a pre-rendered seamless loop** (`src/client/title/assets/title-loop.webm|.mp4` + `title-poster.jpg`,
+    1600×900, 20 s, VP9 1.9 MB / H.264 2.2 MB / JPEG 105 KB, hashed + `immutable`). It is recorded from the real
+    renderer at Ultra: `?title=capture` exposes `window.__titleCapture.draw(t)` on a periodic drone path,
+    `scratchpad/fi/capture.mjs` drives it on a virtual clock (645 PNG frames at 1920×1080), and `scratchpad/fi/encode.sh`
+    blends the last 1.5 s into the first 1.5 s so the loop is seamless: the seam frame differs from its neighbour like
+    any two adjacent frames (PSNR 33.0 vs 33.2 dB).
+  - Why not live: building the world on the menu's main thread cost ~1 s of freeze right after the menu appeared. Traced:
+    a 754 ms `CanvasRenderingContext2D::FinalizeFrame` (CPU raster of the 2048² island-surface overlay canvas,
+    `world/textures.ts islandSurface`: blur filters, ~220 radial gradients) plus ~10 world-build steps of 60–220 ms
+    (KTX2 callbacks, `buildIslandsSteps`, `buildBackdrop`, first-frame pipeline builds). Splitting those means
+    re-chunking shared world code the match uses too. It also downloaded ~26 MB of island assets. The video decodes
+    off the main thread: no long task, ~2 MB.
+  - A still frame (the poster) instead under the power saver (Power = performance, or auto on battery) and with
+    `prefers-reduced-motion`. Skipped with `?title=0`, on phones (computer-only card) and on `?watch=1`.
+  - `?title=live`: the real renderer as before (≤ 30 fps, 0.6× scale, time-sliced shader compile, started in a quiet
+    moment, aborted at its next step by Play, released when the power saver turns on). For development and capture.
+  - **Released before every match** (`releaseTitle()` at the top of `startGame()`): video stopped and removed (or the
+    live renderer disposed) before the match's renderer exists.
 - [x] **Ambient audio.** The sea and wind loops, plus a distant gull now and then, under the title. They start on the
       first user gesture (autoplay rules; AudioSystem already unlocks on the first pointerdown/keydown) and respect
       the Ambience volume and mute.
-- [x] **Cache headers** (`vercel.json`): hashed build output `immutable, max-age=1y`. Fonts and the unhashed
+- [x] **Cache headers** (`vercel.json`): hashed build output (JS, CSS, wasm, video, images, fonts) `immutable, max-age=1y`. Fonts and the unhashed
       public assets (textures, models, characters) get `max-age=3600, stale-while-revalidate=604800`, so repeat
       visits do not wait on revalidation. index.html stays `must-revalidate`.
 - [x] **Share metadata:** favicon (SVG + 180 px apple-touch-icon), a descriptive `<title>`, meta description,
       theme-color, Open Graph + Twitter `summary_large_image` with a 1200×630 card rendered from the game's own
       title scene (original art).
-- [x] Measure after; before/after cold-load video (`scratchpad/fi/film2/`).
+- [x] Measure after; before/after cold-load video (`scratchpad/fi/film3/`).
 - [x] **Ghost wordmark** (reported by the lobby pass, also on origin/main): the boot splash's plain 520 ms fade left
       its big wordmark showing through the menu card for ~0.3 s. The wordmark glide fixes it: the mark moves onto the
       heading and the real heading is hidden until it lands. Checked frame by frame at 1440×900 and 1920×1080.
 
 ## After (rebased on origin/main 48b52a24, measured 2026-11-29, same harness, median of 3)
 
-Before = origin/main 48b52a24 (prod cache headers). After = this branch with its `vercel.json` headers.
+Before = origin/main 48b52a24 (prod cache headers). After = this branch with its `vercel.json` headers. "Title on
+screen" = the backdrop's first frame behind the menu. Times in ms.
 
-| | FCP | menu in DOM | interactive | network requests | KB before interactive | longest task | max frame gap ≤ 3 s after reveal |
+| | FCP | interactive | title on screen | network requests | KB total (12 s) | longest task | max frame gap ≤ 3 s after reveal |
 |---|---|---|---|---|---|---|---|
-| unthrottled cold | 52 → 52 | 95 → 97 | 830 → 1003 | 28 → 82 | 2434 → 2463 | 67 → 804 | 0 → 1017 |
-| unthrottled warm | 40 → 40 | 111 → 104 | 840 → 1013 | 28 → 3 (78 from cache) | 7 → 0 | 65 → 793 | 0 → 1017 |
-| Fast 4G cold | 452 → 480 | 672 → 666 | 1398 → 1583 | 28 → 58 | 2151 → 2180 | 66 → 71 | 0 → 0 |
-| Fast 4G warm | 384 → 216 | 564 → 280 | 1310 → 1182 | 28 → 23 (48 from cache) | 7 → 0 | 63 → 69 | 0 → 0 |
+| unthrottled cold | 52 → 48 | 830 → 1009 | – → 1067 | 28 → 32 | 2434 → 4516 | 67 → 64 | 0 → 0 |
+| unthrottled warm | 40 → 36 | 840 → 998 | – → 1037 | 28 → 3 (28 from cache) | 7 → 0 | 65 → 62 | 0 → 0 |
+| Fast 4G cold | 452 → 480 | 1398 → 1595 | – → 2075 | 28 → 32 | 2434 → 4516 | 66 → 78 | 0 → 0 |
+| Fast 4G warm | 384 → 208 | 1310 → 1203 | – → 1249 | 28 → 3 (28 from cache) | 7 → 0 | 63 → 81 | 0 → 0 |
 
+- The only long task is the boot bundle's evaluation, as on main. The live backdrop (first version of this branch)
+  measured longest task 804 ms, a 1017 ms frame gap after the reveal and 28.9 MB on a cold load.
 - Interactive is ~170 ms later on a cold load: the wordmark glide (640 ms, after the card's entry animation) replaces
   the 520 ms fade. Warm loads on a slow network are faster: hashed assets are `immutable`, so no revalidation round trips.
-- Unthrottled, the title backdrop goes live at ~5.5–7.5 s and loads the island's assets (~26 MB total, from cache
-  when warm). Building it has one ~0.8 s main-thread task (a ~1 s frame gap) about 1.2 s after the menu appears,
-  while the menu is already interactive. On Fast 4G it isn't live within 12 s, so no jank there.
+- The video starts downloading once the menu is shown (it doesn't delay the menu); +2.0 MB on a cold load.
 
 ## Not done (and why)
 
