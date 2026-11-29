@@ -64,17 +64,17 @@ describe('bots and the vault', () => {
     expect(interest).toBeGreaterThan(0);
   }, 600_000);
 
-  // One fixed setup, no seed lottery: a bot standing next to its own vault (a medkit held, so no heal comes first), an
+  // One fixed setup, no seed lottery: a bot standing next to its own vault (a medkit and an SMG held, so no heal or primary gun comes first), an
   // idle human on the far island. With the next level's price plus VaultParams.upgradeAt to spare it buys the level
   // (bank goal → vault action upgrade) within seconds; below the price it doesn't.
-  async function vaultRun(d: Difficulty, cash: number) {
+  async function vaultRun(d: Difficulty, cash: number, smg = true) {
     const m = await Match.create({ players: [{ name: '', isBot: true, difficulty: d }, { name: 'idle', isBot: false }], seed: 5 });
     const me = (m as unknown as { s: { players: Map<number, PlayerState> } }).s.players.get(1)!;
     let snap: Snapshot = m.tick(new Map());
     const isl = m.map[0], vault = isl.vault;
     const k = 2.5 / Math.hypot(isl.center.x - vault.x, isl.center.z - vault.z); // 2.5 m from the vault, toward the island centre
     m.debugTeleport(1, v3(vault.x + (isl.center.x - vault.x) * k, isl.groundY + 0.05, vault.z + (isl.center.z - vault.z) * k));
-    m.debugGive(1, { cash: cash - me.inv.cash, medkits: 1 });
+    m.debugGive(1, { cash: cash - me.inv.cash, medkits: 1, ...(smg ? { weapons: { smg: { mag: 30, spare: 60 } } } : {}) });
     let at = -1;
     const t0 = snap.time;
     for (let i = 0; i < 15 * 30 && at < 0; i++) {
@@ -97,6 +97,11 @@ describe('bots and the vault', () => {
       console.log(d, 'poor', JSON.stringify(poor));
       expect(poor.at).toBe(-1);
       expect(poor.level).toBe(1);
+      // Pistol only (replay 4146f0): a primary gun comes before a vault level.
+      const unarmed = await vaultRun(d, price + DEFAULT_BOT_PARAMS.vault.upgradeAt[d] + 100, false);
+      console.log(d, 'pistol only', JSON.stringify(unarmed));
+      expect(unarmed.at).toBe(-1);
+      expect(unarmed.level).toBe(1);
     }, 60_000);
   }
 });

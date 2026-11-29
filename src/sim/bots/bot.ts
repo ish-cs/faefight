@@ -2788,6 +2788,10 @@ export class Bot {
     // The heal stock for my money now, not the last plan's (cash just collected flipped this on for a tick, then off:
     // a vault trip started and dropped).
     if (healStock(me.inv.cash + me.vault.cash, this.difficulty, this.P.heal) > 0 && hpHealsHeld(me) === 0) return false;
+    // A primary gun before a vault level (replay 4146f0: a PRO put $788 into level 3 at 140 s and held a pistol for
+    // 286 of 414 s alive). Easy is left sloppy.
+    const w = me.inv.weapons;
+    if (this.difficulty !== 'easy' && !w.smg && !w.rifle && !w.shotgun && !w.sniper) return false;
     const price = vaultUpgradePrice(vaultLevel(me));
     return price !== null && funds(me) >= price + this.P.vault.upgradeAt[this.difficulty];
   }
