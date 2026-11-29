@@ -162,7 +162,8 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   const heals = inv.medkits + (inv.potions.healPotion ?? 0);
   const deckCost = Math.max(0, needs.scaffolds + (needs.build?.scaffold ?? 0) - (inv.pieces.scaffold ?? 0)) * PIECES.scaffold.price;
   if (heals === 0 && (needs.medkits ?? 0) > 0 && room('medkit') && cash >= MEDKIT.price + deckCost) return 'medkit';
-  if (needs.grapple === 'cross' && !inv.grapples && room('grapple')) return cash >= GRAPPLE.price ? 'grapple' : null;
+  // A hook for the crossing (needs.grapple: only out of spare cash, bots/bot.ts hookWant): never saved up for.
+  if (needs.grapple === 'cross' && !inv.grapples && room('grapple') && cash >= GRAPPLE.price) return 'grapple';
   if ((inv.pieces.scaffold ?? 0) < needs.scaffolds + (needs.build?.scaffold ?? 0) && room('scaffold')) return cash >= PIECES.scaffold.price ? 'scaffold' : null;
   // Otherwise right after the decks (before the seal kit): a strong player never heads out without one.
   if (heals === 0 && (needs.medkits ?? 0) > 0 && room('medkit') && cash >= MEDKIT.price) return 'medkit';
@@ -186,6 +187,8 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   // A kit of wood/sandbags gets shot out by the respawned owner: swap in metal plugs when the cash is there.
   const hardPlugs = (inv.pieces.metal ?? 0) + (inv.pieces.steel ?? 0);
   if (needs.hardKit && hardPlugs < needs.kit && cash >= needs.hardKit * PIECES.metal.price && room('metal')) return 'metal';
+  // Spare cash (hookWant counted the heal stock and the rest in): the hook right after the seal kit, before the extras eat it.
+  if (needs.grapple === 'rich' && !inv.grapples && room('grapple') && cash >= GRAPPLE.price) return 'grapple';
   // More smoke, and a flash (bots/utilityPlan.ts), once the seal kit is in hand; never saved up for.
   if (!rifleFirst && (inv.smokes ?? 0) < (needs.smokes ?? 0) && room('smoke') && cash >= SMOKE.price) return 'smoke';
   if (!rifleFirst && (inv.flashes ?? 0) < (needs.flashes ?? 0) && room('flash') && cash >= FLASH.price) return 'flash';
@@ -196,7 +199,7 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   if (style.invest && genPrice !== null && cash >= genPrice + WEAPONS.smg.price) return 'genUpgrade';
   if (!inv.weapons.smg && !inv.weapons.rifle && !style.longGun && !style.noSmg && room('smg') && cash >= WEAPONS.smg.price) return 'smg';
   if (!inv.weapons.rifle && room('rifle') && cash >= WEAPONS.rifle.price) return 'rifle';
-  if (needs.grapple && !inv.grapples && room('grapple')) return cash >= GRAPPLE.price ? 'grapple' : null;
+  if (needs.grapple && !inv.grapples && room('grapple') && cash >= GRAPPLE.price) return 'grapple';
   if (needs.rocket && !inv.weapons.rocket && canAdd(p.hotbar, 'rocket') && cash >= WEAPONS.rocket.price + 200) return 'rocket';
   // Extras only when there's a hotbar slot for them (a full hotbar makes the shop refuse: retrying every tick).
   if (inv.grenades < (needs.grenades ?? 0) && room('grenade')) return cash >= GRENADE.price ? 'grenade' : null;

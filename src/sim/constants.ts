@@ -182,7 +182,7 @@ export const MEDKIT = { price: 75, heal: 50, useSec: 2 };
  */
 export const GRAPPLE = {
   /** range: the most a hook ever reaches; a map's own reach is grappleRange(islands) (≤ this). gapMargin: see there. */
-  price: 90, uses: 3, range: 26, gapMargin: 8, tipSpeed: 160,
+  price: 200, uses: 3, range: 26, gapMargin: 8, tipSpeed: 160,
   pullSec: 2.4, arriveDist: 1.6, arrivePop: 4.5, arriveKeep: 0.3, arriveStep: 2.5, mantleMax: 7.5,
   /** The pull (movement.ts stepPull): see the comment above. */
   pullSpeed: 26, pullAccel: 160, pullBrake: 65, arriveSpeed: 9, easeLead: 1.2, easeSec: 0.2,

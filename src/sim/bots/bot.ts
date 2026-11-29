@@ -1680,7 +1680,7 @@ export class Bot {
     const wooden = this.difficulty !== 'easy' && total >= TORCH_RICH &&
       c.view.pieces.some((p) => p.owner !== c.me.id && p.owner > 0 && isFlammable(p.kind) && this.woodNear(c.view.pieces, p) >= 3);
     const sniperNext = this.sniperTaste(c) && (this.P.strength.rifleAt[this.difficulty] >= 1e6 || hasAmmo(c.me.inv, 'rifle'));
-    return {
+    const n: Needs = {
       rocket: wooden,
       // Bridging to the center before the storm: spares for decks that get shot out under me (one trip, not five).
       scaffolds: this.scaffoldsNeeded(c) + (c.bridgeTo !== null && c.bridgeTo === this.nav.centerNode && this.stormPrep(c.view) ? STORM_SPARE_DECKS : 0),
@@ -1700,9 +1700,6 @@ export class Bot {
       steel: skilled && total >= this.P.drive.steelRich,
       hardKit: this.P.drive.hardKit[this.difficulty],
       cheapKit: this.P.discipline.cheapKit[this.difficulty] > 0,
-      // A hook instead of buying a bridge's worth of scaffolds (one already carried: bridge it as before).
-      grapple: c.bridgeTo !== null && (c.me.inv.pieces.scaffold ?? 0) < this.scaffoldsNeeded(c) && total >= this.P.hook.crossBuyAt[this.difficulty] ? 'cross'
-        : total >= this.P.hook.buyAt[this.difficulty] ? 'rich' : undefined,
       genLevel: c.view.genLevels?.[c.home.index],
       build: this.buildNeeds(c, total),
       combatKit: this.combatKit(c),
@@ -1716,6 +1713,41 @@ export class Bot {
       sniperSlot: sniperNext && total >= WEAPONS.sniper.price,
       sniperAmmo: this.P.sniper.restock[this.difficulty] >= 0.5,
     };
+    n.grapple = this.hookWant(c, total, n);
+    return n;
+  }
+
+  /**
+   * A grappling hook by wealth, never saved up for: bought only out of spare cash (spendable minus everything the
+   * other needs still call for, minus hook.spareKeep), so early and cash-tight I bridge, and rich I carry one instead
+   * of sitting on the cash. 'cross' (bought before the decks) with a crossing to make (one already carried: bridge it
+   * as before), else 'rich'. A crossing I can't do otherwise (cut off from home, a ledge above me, Hard/PRO hunting a
+   * sealed-out rival) needs only the hook and the decks before it reaches. buyAt / crossBuyAt stay floors on the total.
+   */
+  private hookWant(c: Ctx, total: number, n: Needs): 'cross' | 'rich' | undefined {
+    const H = this.P.hook, d = this.difficulty, me = c.me, inv = me.inv;
+    const skilled = d === 'hard' || d === 'pro';
+    const cash = this.spendCash(me);
+    // What the other needs still cost (plans.ts nextPurchase buys them first or alongside).
+    const decks = Math.max(0, n.scaffolds + (n.build?.scaffold ?? 0) - (inv.pieces.scaffold ?? 0)) * PIECES.scaffold.price;
+    const heals = Math.max(0, (n.medkits ?? 0) - hpHealsHeld(me)) * MEDKIT.price;
+    const kit = Math.max(0, n.kit - sealKit(inv)) * (skilled ? PIECES.metal.price : PIECES.wood.price);
+    const gun = n.rifle && !inv.weapons.rifle ? WEAPONS.rifle.price : n.sniper && !inv.weapons.sniper ? WEAPONS.sniper.price : 0;
+    const reserve = decks + heals + kit + gun + AMMO_BOX.price + (n.charge && !inv.charges ? CHARGE.price : 0) + H.spareKeep[d];
+    const spare = cash - reserve;
+    const missing = this.scaffoldsNeeded(c) - (inv.pieces.scaffold ?? 0);
+    if (c.bridgeTo !== null && missing > 0 && total >= H.crossBuyAt[d]) {
+      const from = this.nav.nodes[c.bridgeFrom], to = this.nav.nodes[c.bridgeTo];
+      const ledge = !!from && !!to && to.groundY - from.groundY > 1.5;
+      if (!c.homeReach || this.strandedSince !== null || ledge || (skilled && c.hunt !== null)) {
+        const reach = Math.min(H.crossMax, (c.view.hookRange ?? GRAPPLE.range) - 0.5) - 1 - H.crossInset;
+        const pre = this.hookLaunch(c.view, me, this.nav.nodeAt(me.pos), c.home.index, c.bridgeTo, true) !== null ? 0
+          : Math.max(0, missing - Math.floor(reach / SCAFFOLD_STEP));
+        if (cash >= GRAPPLE.price + pre * PIECES.scaffold.price) return 'cross';
+      }
+      if (spare >= GRAPPLE.price) return 'cross';
+    }
+    return total >= H.buyAt[d] && spare >= GRAPPLE.price ? 'rich' : undefined;
   }
 
   /**
