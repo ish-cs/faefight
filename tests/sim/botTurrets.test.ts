@@ -165,4 +165,42 @@ describe('bots and sentry turrets', { timeout: 120_000 }, () => {
       expect(sawRisk, d).toBe(d !== 'medium');
     }
   }, 300_000);
+  test('counter judgement: which open doors an enemy turret covers (a sealer plugs those last), and spots out of its line to walk up by', async () => {
+    const { m, bot } = await game('pro', 3, 2);
+    m.tick(new Map());
+    const I = m.map[1], ph = physicsOf(m), front = I.bunker.doorways[0];
+    // Seat 2's turret ~7 m out of its front door.
+    let spot: Vec3 | null = null;
+    for (let r = 6; r < 10 && !spot; r += 0.5) {
+      const p = add(front.center, scale(forward(front.yaw), r)), y = ph.isGroundAt(p.x, p.z);
+      if (y !== null && validateTurret(ph, { pos: v3(p.x, y, p.z), rotY: 0 }, v3(p.x, y, p.z), I, []).ok) spot = v3(p.x, y, p.z);
+    }
+    expect(spot).not.toBeNull();
+    m.debugGive(2, { turrets: 1 });
+    m.debugTeleport(2, v3(spot!.x - 1.5, spot!.y, spot!.z));
+    m.tick(new Map<number, PlayerInput>([[2, { ...NO_INPUT, turret: { pos: spot!, rotY: 0 } }]]));
+    const t = m.debugTurrets()[0];
+    expect(t).toBeDefined();
+    type Priv = {
+      turretCovers(c: unknown, t: unknown, isl: unknown): unknown[];
+      hiddenSpots(c: unknown, t: unknown): Vec3[];
+      turretSees(c: unknown, spot: Vec3, to: Vec3, isl: unknown, pad: number): boolean;
+    };
+    const b = bot() as unknown as Priv;
+    const c = { view: { map: m.map, groundAt: (x: number, z: number) => ph.isGroundAt(x, z) }, openDoors: I.bunker.doorways, home: m.map[0] };
+    const covers = b.turretCovers(c, t, I);
+    expect(covers).toContain(front);
+    // One behind the bunker has no line on the front door (its walls are in the way).
+    const back = add(I.bunker.center, scale(forward(front.yaw), -7));
+    const behind = { ...t, id: 999, pos: v3(back.x, ph.isGroundAt(back.x, back.z) ?? I.groundY, back.z) };
+    expect(b.turretCovers(c, behind, I)).not.toContain(front);
+    // Not this island's turret: covers nothing there.
+    expect(b.turretCovers(c, t, m.map[2])).toEqual([]);
+    const hide = b.hiddenSpots(c, t);
+    expect(hide.length).toBeGreaterThan(0);
+    for (const h of hide) {
+      expect(dist2D(h, t.pos)).toBeLessThanOrEqual(13.5);
+      expect(b.turretSees(c, t.pos, v3(h.x, h.y + 1.2, h.z), I, 0)).toBe(false);
+    }
+  });
 });
