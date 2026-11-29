@@ -566,7 +566,7 @@ export const DRIVE: DriveParams = {
   stallBanSec: 20,
   fireRangeMult: 2,
   // PRO only (measured: ~80% of 8-PRO FFA hits were drive-by shots across water at ~40 m while bridging/sealing).
-  crossFire: D(Infinity, Infinity, 45, 25),
+  crossFire: D(Infinity, Infinity, Infinity, 25),
   crossMax: D(Infinity, Infinity, 60, Infinity),
   sealBonus: 0.35,
   sealedHunt: 0.6,

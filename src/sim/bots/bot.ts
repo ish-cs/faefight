@@ -271,11 +271,11 @@ type Ctx = {
 };
 
 /**
- * Hold fire at an enemy across the water (drive.crossFire): past `cross` m unless they're hitting me or are my last
+ * Hold fire at an enemy across the water: past `cross` m (drive.crossFire) unless they are hitting me or are my last
  * rival; past `max` m (drive.crossMax) whatever the excuse (r41d37b: Hard rifle duels at 60-120 m, 4-6% hits).
  */
 export function holdCrossFire(dist: number, cross: number, max: number, hittingMe: boolean, othersLeft: boolean): boolean {
-  return dist > cross && (dist > max || (!hittingMe && othersLeft));
+  return dist > max || (dist > cross && !hittingMe && othersLeft);
 }
 
 export class Bot {
