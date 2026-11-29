@@ -40,6 +40,7 @@ export { blurInfo } from './world/post';
 export { pieceGeometry };
 import { islandColor, setIslandPalette } from './colors';
 import { probe, S } from './perfHud';
+import { installBundleSubmit } from './bundleSubmit';
 export { ISLAND_COLORS, ISLAND_NAMES } from './colors';
 
 /** WebGPURenderer tone-maps everything on output (per-material toneMapped is ignored), so unlit
@@ -50,26 +51,6 @@ let reducedMotion: MediaQueryList | null | undefined;
 const boosted = (hex: number) => new THREE.Color(hex).multiplyScalar(UNLIT_BOOST);
 
 /** Thud sound per ground surface (audio/events.ts Surface). */
-/**
- * three's WebGPU backend queues render bundles (the static island BundleGroup, world/index.ts applyBundle) and executes
- * them at the END of the pass, after the transparent objects. Anything transparent that doesn't write depth (smoke,
- * dust, explosions, decals, beams) was then painted over by bundled geometry behind it: a smoke cloud in front of an
- * island showed the island through it. Execute each bundle where three draws it — first, before opaque and
- * transparent objects — and drop the pass's cached pipeline/bind groups/buffers, which executeBundles clears.
- */
-function bundlesFirst(gpu: THREE.WebGPURenderer) {
-  type Data = { currentPass: { executeBundles?: (b: unknown[]) => void } | null; currentSets: unknown };
-  const be = gpu.backend as unknown as { isWebGPUBackend?: boolean; addBundle?: (rc: unknown, b: unknown) => void; get(o: unknown): Data & { bundleGPU?: unknown } };
-  if (!be.isWebGPUBackend || typeof be.addBundle !== 'function') return;
-  const queue = be.addBundle;
-  be.addBundle = function (rc, bundle) {
-    const d = this.get(rc), gpuBundle = this.get(bundle).bundleGPU;
-    if (!d.currentPass?.executeBundles || !gpuBundle) { queue.call(this, rc, bundle); return; } // unexpected: three's own path
-    d.currentPass.executeBundles([gpuBundle]);
-    d.currentSets = { attributes: {}, bindingGroups: [], pipeline: null, index: null };
-  };
-}
-
 const THUD_SURFACE: Record<WorldSurface, Surface> = {
   concrete: 'concrete', quay: 'concrete', asphalt: 'concrete', metal: 'metal', container: 'metal', wood: 'wood', bark: 'wood',
   sand: 'sand', gravel: 'gravel', grass: 'grass', water: 'water',
@@ -191,7 +172,7 @@ export class Renderer {
   static async create(canvas: HTMLCanvasElement): Promise<Renderer> {
     const r = new Renderer(canvas);
     await r.gpu.init();
-    bundlesFirst(r.gpu);
+    installBundleSubmit(r.gpu); // static bundle: staleness guard + placement (bundleSubmit.ts)
     // compressed PBR maps in place before any material samples them; the baked container + structures before the world builds
     await Promise.all([preloadPbr(r.gpu, loadQuality()), preloadContainerModel(), preloadStructureModel()]);
     r.characters.camera = r.camera;
