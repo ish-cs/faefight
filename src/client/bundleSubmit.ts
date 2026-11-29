@@ -64,7 +64,11 @@ export function bundleOrderFromUrl(): BundleOrder {
 }
 
 /** Installs the guard and the placement on a WebGPU renderer (no-op on the WebGL2 fallback). */
-export function installBundleSubmit(gpu: THREE.WebGPURenderer, order: BundleOrder = bundleOrderFromUrl()) {
+/** Placement, read per bundle submit (live A/B: window.__faefight.bundleOrder). */
+export const bundleOptions: { order: BundleOrder } = { order: bundleOrderFromUrl() };
+
+export function installBundleSubmit(gpu: THREE.WebGPURenderer, order?: BundleOrder) {
+  if (order) bundleOptions.order = order;
   const r = gpu as unknown as RendererLike;
   const be = r.backend;
   if (!be.isWebGPUBackend || typeof be.addBundle !== 'function' || typeof r._renderBundle !== 'function') return;
@@ -141,11 +145,10 @@ export function installBundleSubmit(gpu: THREE.WebGPURenderer, order: BundleOrde
     if (isStale(rc, bd)) { stale = true; return; } // _renderBundle records it again
     const d = this.get(rc) as RcData;
     if (!d.currentPass?.executeBundles || !bd.bundleGPU) { queue.call(this, rc, bundle); return; } // unexpected: three's own path
-    if (order === 'first') { execute(d, bd.bundleGPU); return; }
+    if (bundleOptions.order === 'first') { execute(d, bd.bundleGPU); return; }
     (d.lateBundles ??= []).push(bd.snap!);
   };
 
-  if (order !== 'late') return;
   /** run the bundles held back for this pass: after its opaque list, before its transparents (or at its end) */
   const flush = (rc: unknown) => {
     const d = be.get(rc) as RcData;
