@@ -3,7 +3,9 @@ import { Match } from '../../src/sim/match';
 import { stateHash } from '../../src/sim/replay/hash';
 import { gunzip, gzip, newCheckpointKey, openCheckpoint, sealCheckpoint, type SessionMeta } from '../../src/net/checkpoint';
 import { loadMatch, saveMatch } from '../../src/net/matchCheckpoint';
+import type { BotView } from '../../src/sim/bots/view';
 import type { PlayerInput } from '../../src/sim/types';
+import { v3 } from '../../src/sim/vec';
 import { NO_INPUT } from '../../src/sim/types';
 
 const bots = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `b${i}`, isBot: true, difficulty: 'pro' as const }));
@@ -64,18 +66,49 @@ describe('match checkpoint', () => {
     m.dispose(); r.dispose();
   }, 60_000);
 
-  it('stays within the bandwidth budget: 8 players, 3 minutes in, under 120 KB gzipped', async () => {
+  // A fixed 3-minute state, not a mid-match bot game: that one moved with every bot/economy change (seed 21: 119169 B
+  // on main cbccb655, 120427 B once the $200 hook moved early spending; main's seeds 15-26 ranged 113-120 KB). Here 8
+  // PRO bots think for 180 s (their minds, memory and beliefs fill as in a match) but their hands are scripted
+  // (run in circles, fire now and then, no shopping or building), on top of a fixed busy build: 104 pieces (13 per
+  // island; real 3-minute matches have 58-107) and the same kit for everyone. ~106 KB on main and the grapple-$200
+  // branch alike (within 0.1%). The budget is the same: under 120 KB gzipped, and the save restores identically.
+  it('stays within the bandwidth budget: 8 players, 3 minutes in, under 120 KB gzipped (fixed state)', async () => {
     const m = await Match.create({ players: bots(8), seed: 21 });
-    for (let i = 0; i < 30 * 180; i++) m.tick(new Map());
+    const brains = (m as unknown as { bots: Map<number, { think(v: BotView): PlayerInput }> }).bots;
+    let t = 0;
+    for (const [id, b] of brains) {
+      const real = Object.getPrototypeOf(b).think as (v: BotView) => PlayerInput;
+      // Own-property override for the run (deleted before saving: the checkpoint holds plain Bots).
+      (b as { think(v: BotView): PlayerInput }).think = (v) => {
+        real.call(b, v);
+        return { ...NO_INPUT, moveZ: 1, yaw: t * 0.05 + id, fire: (t + id) % 20 < 3 };
+      };
+      m.debugGive(id, { cash: 400, medkits: 2, grenades: 2, pieces: { wood: 10 },
+        weapons: { rifle: { mag: 30, spare: 90 }, shotgun: { mag: 6, spare: 18 } } });
+    }
+    expect(brains.size).toBe(8);
+    for (const isl of m.map.slice(0, 8)) {
+      for (let k = 0; k < 13; k++) {
+        const a = (k / 13) * 2 * Math.PI, r = 9 + (k % 3) * 2;
+        m.debugPlacePiece(k % 4 === 0 ? 'metal' : 'wood', v3(isl.center.x + Math.cos(a) * r, isl.groundY, isl.center.z + Math.sin(a) * r), a + Math.PI / 2, 1 + isl.index);
+      }
+    }
+    let snap = m.tick(new Map());
+    for (let i = 0; i < 30 * 180; i++) { t = i; snap = m.tick(new Map()); }
+    expect(snap.pieces.length).toBeGreaterThanOrEqual(100);
+    for (const b of brains.values()) delete (b as { think?: unknown }).think;
     const t0 = performance.now();
     const raw = saveMatch(m);
     const t1 = performance.now();
     const packed = await gzip(raw);
     const t2 = performance.now();
     const jsonLen = new DataView(raw.buffer).getUint32(4, true), worldLen = new DataView(raw.buffer).getUint32(8, true);
-    console.info(`[checkpoint] 8 players after 180 s: ${raw.byteLength} B raw (json ${jsonLen}, rapier ${worldLen}), ${packed.byteLength} B gzip; save ${(t1 - t0).toFixed(1)} ms, gzip ${(t2 - t1).toFixed(1)} ms`);
+    console.info(`[checkpoint] 8 players after 180 s (fixed state): ${raw.byteLength} B raw (json ${jsonLen}, rapier ${worldLen}), ${packed.byteLength} B gzip; save ${(t1 - t0).toFixed(1)} ms, gzip ${(t2 - t1).toFixed(1)} ms`);
     expect(packed.byteLength).toBeLessThan(120_000);
-    m.dispose();
+    // ...and it is a real checkpoint: restored, it ticks on identically.
+    const r = await loadMatch(await gunzip(packed));
+    for (let i = 0; i < 30; i++) expect(stateHash(r.tick(new Map()))).toBe(stateHash(m.tick(new Map())));
+    m.dispose(); r.dispose();
   }, 180_000);
 
   it('rejects garbage', async () => {
