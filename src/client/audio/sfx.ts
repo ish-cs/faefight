@@ -505,6 +505,22 @@ export function playRecipe(k: Kit, out: AudioNode, t: number, cue: Cue, d: numbe
       tone(k, out, t, { f0: 120 * p, f1: 50, dur: 0.12, peak: 0.7 });
       noise(k, out, t + 0.01, { type: 'bandpass', freq: 3500 * p, freqEnd: 6500, q: 3, dur: 0.25, peak: 0.35 });
       return partials(k, out, t + 0.01, 1800 * p, 0.3, [[1, 1, 0.6], [2.2, 0.6, 0.4], [3.7, 0.3, 0.25]]) + 0.01;
+    case 'turretShot': // a lighter, drier crack than a pistol, the bolt cycling, a servo tick
+      noise(k, out, t, { type: 'highpass', freq: 2200, dur: 0.025, peak: 0.85, attack: 0.0005 });
+      tone(k, out, t, { f0: 190 * p, f1: 70, dur: 0.09, peak: 0.6, attack: 0.001 });
+      noise(k, out, t + 0.005, { type: 'bandpass', freq: 1200 * p, q: 1.2, dur: 0.12, peak: 0.4 });
+      return 0.06 + noise(k, out, t + 0.06, { type: 'bandpass', freq: 3200 * p, q: 4, dur: 0.02, peak: 0.25 });
+    case 'turretLock': { // two rising electronic beeps (on you: a third, higher)
+      const n = cue.kind === 'me' ? 3 : 2;
+      let len = 0;
+      for (let i = 0; i < n; i++) len = i * 0.11 + tone(k, out, t + i * 0.11, { type: 'square', f0: (1400 + 260 * i) * p, dur: 0.07, peak: 0.22, attack: 0.002 });
+      return len;
+    }
+    case 'turretSet': { // set down on its feet, then the head whirring round
+      tone(k, out, t, { f0: 110 * p, f1: 60, dur: 0.12, peak: 0.6, attack: 0.002 });
+      noise(k, out, t, { type: 'bandpass', freq: 900 * p, q: 1.5, dur: 0.05, peak: 0.5 });
+      return 0.15 + tone(k, out, t + 0.15, { type: 'sawtooth', f0: 300 * p, f1: 520, dur: 0.35, peak: 0.08, attack: 0.03 });
+    }
     case 'shellCasing': return shellCasing(k, out, t, cue);
     case 'ragdollThud': // a body hitting the ground
       tone(k, out, t, { f0: 80 * p, f1: 40, dur: 0.2, peak: 0.8, attack: 0.003 });
