@@ -64,6 +64,12 @@ const DEBT_NEARER_M = 3;
 /** Misjudgement in goal/target scores (decision mistakes). */
 const NOISE: Record<Difficulty, number> = { easy: 0.3, medium: 0.15, hard: 0.08, pro: 0.03 };
 const BUY_GAP: Record<Difficulty, number> = { easy: 3, medium: 1.5, hard: 0.6, pro: 0.35 };
+/**
+ * Gap between buys once on a run at the counter (see Bot.buyGap): a human clicks through a decided list without a
+ * fresh think per unit. Easy/Medium stood 30-55 s at the counter one unit per BUY_GAP (replay de3d3d: sniped there
+ * twice). Hard/PRO are already quick (and their tests sit on the economy), so they keep BUY_GAP.
+ */
+const STACK_GAP: Record<Difficulty, number> = { easy: 1.2, medium: 0.6, hard: 0.6, pro: 0.35 };
 /** Chance an easy bot buys sandbags instead of the piece it meant to. */
 const EASY_MISBUY = 0.1;
 /** A purchase that didn't go through (e.g. no room to carry it) is retried this many times, then left alone a while. */
@@ -310,6 +316,8 @@ export class Bot {
   /** Settled into a cover spot (holdCover). */
   private inCover = false;
   private nextBuyAt = 0;
+  /** When I last sent a buy to the shop (the next one on the same run goes at STACK_GAP). */
+  private lastBuyAt = -1;
   private pendingBuy: { item: ShopItem; cash: number; at: number } | null = null;
   private buyFails = new Map<ShopItem, number>();
   private buyBlockedUntil = new Map<ShopItem, number>();
@@ -2749,8 +2757,19 @@ export class Bot {
     if (item && shop !== c.home.shop && isHomeOnly(item)) { this.buyBlockedUntil.set(item, now + BUY_BACKOFF_SEC); item = null; }
     if (!item || this.buyBlocked(item)) { this.nextScoreAt = now; return walk; }
     if (this.difficulty === 'easy' && item in PIECES && item !== 'scaffold' && this.rng() < EASY_MISBUY && me.inv.cash >= PIECES.sandbags.price) item = 'sandbags';
-    this.nextBuyAt = now + BUY_GAP[this.difficulty];
+    this.nextBuyAt = now + this.buyGap(now);
     return { ...walk, shop: item };
+  }
+
+  /**
+   * Seconds until my next shop buy: BUY_GAP after the first buy of a counter visit (the think), STACK_GAP once I'm
+   * on a run (the last buy went out within BUY_GAP + 0.5 s): the list is already decided, I click through it.
+   */
+  private buyGap(now: number): number {
+    const gap = BUY_GAP[this.difficulty];
+    const onARun = this.lastBuyAt >= 0 && now - this.lastBuyAt <= gap + 0.5;
+    this.lastBuyAt = now;
+    return onARun ? STACK_GAP[this.difficulty] : gap;
   }
 
   private doBank(c: Ctx): Act {
@@ -4194,7 +4213,7 @@ export class Bot {
     const walk = { ...this.goTo(c.home.shop, 2.0), sprint: true };
     this.healNote = { t: now, text: 'out of heals: running to my shop for a medkit' };
     if (dist2D(me.pos, c.home.shop) > USE_RANGE || now < this.nextBuyAt) return walk;
-    this.nextBuyAt = now + BUY_GAP[this.difficulty];
+    this.nextBuyAt = now + this.buyGap(now);
     return { ...walk, shop: 'medkit' };
   }
 
@@ -4354,7 +4373,7 @@ export class Bot {
     if (!shop) return null;
     const walk = this.goTo(shop, 2.0);
     if (dist2D(me.pos, shop) > USE_RANGE || now < this.nextBuyAt || this.buyBlocked('scaffold')) return { ...walk, sprint: true };
-    this.nextBuyAt = now + BUY_GAP[this.difficulty];
+    this.nextBuyAt = now + this.buyGap(now);
     return { ...walk, shop: 'scaffold' };
   }
 

@@ -128,6 +128,9 @@ export type ShopStyle = {
 export const PLAIN_STYLE: ShopStyle = { upgradeFirst: false, longGun: false, closeGun: false, metal: false, steel: false, coverWood: 0 };
 
 /** Next thing worth buying right now (null = nothing, or saving up for the top priority). */
+/** At or under this hp a short heal stock is bought first (nextPurchase). */
+const HURT_HP = 50;
+
 export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficulty, style: ShopStyle = PLAIN_STYLE): ShopItem | null {
   const inv = p.inv, cash = inv.cash;
   if (!ownsGun(inv)) {
@@ -150,6 +153,10 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   const free = p.hotbar.filter((x) => x === null).length;
   const room = (k: HotbarItem) => countOf(inv, k) > 0 ||
     (canAdd(p.hotbar, k) && free >= 1 + (healShort && k !== 'medkit' && k !== 'grapple' ? 1 : 0) + (rifleSlot && k !== 'rifle' ? 1 : 0) + (sniperSlot && k !== 'sniper' ? 1 : 0));
+  // Hurt and short of my heal stock: a medkit before anything but the gun's ammo (replay de3d3d: a bot at 15 hp with
+  // $2173 banked queued wood first and got shot at the counter holding no heal).
+  const healsHeld = inv.medkits + (inv.potions.healPotion ?? 0);
+  if (p.hp <= HURT_HP && healsHeld < (needs.medkits ?? 0) && room('medkit') && cash >= MEDKIT.price) return 'medkit';
   // Out-ranged (or rich enough): the rifle before anything but the gun's ammo; never saved up for.
   if (needs.rifle && !inv.weapons.rifle && room('rifle') && cash >= WEAPONS.rifle.price) return 'rifle';
   // Rich, with the taste for it and a long sight line to hold: the sniper next (never saved up for).
