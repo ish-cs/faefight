@@ -134,25 +134,30 @@ export class LoadingScreen {
     clearInterval(this.tipTimer);
     return new Promise((res) => {
       // The bar sweeps to 100% (tick, fast while hiding), a beat, then the fade.
-      this.hideTimer = window.setTimeout(() => {
-        const glide = !!opts.into && this.glideInto(opts.into);
+      this.hideTimer = window.setTimeout(async () => {
+        const target = opts.into ? await settledTarget(opts.into) : null;
+        const glide = !!target && this.glideInto(target);
         this.root.classList.add('hidden');
         this.hideTimer = window.setTimeout(() => {
+          // landed: the real heading takes over in the same frame the splash goes
+          if (glide) target.style.visibility = '';
           this.root.classList.add('gone');
           this.root.classList.remove('glide');
           this.mark.style.transform = '';
           this.root.remove();
           cancelAnimationFrame(this.raf);
           res();
-        }, glide ? 780 : 520);
+        }, glide ? GLIDE_MS : 520);
       }, 200);
     });
   }
 
-  /** Move the wordmark onto the target heading's text box (same face and case, so a translate + scale lands it). */
-  private glideInto(selector: string): boolean {
-    const target = document.querySelector<HTMLElement>(selector);
-    if (!target || matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+  /**
+   * Move the wordmark onto the target heading's text box (same face and case, so a translate + scale lands it). The
+   * real heading is hidden meanwhile so the two never show at once.
+   */
+  private glideInto(target: HTMLElement): boolean {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
     const range = document.createRange();
     range.selectNodeContents(target); // the text's own box: an h1 is as wide as its container
     const t = range.getBoundingClientRect(), m = this.mark.getBoundingClientRect();
@@ -161,6 +166,7 @@ export class LoadingScreen {
     const dx = t.left + t.width / 2 - (m.left + m.width / 2), dy = t.top + t.height / 2 - (m.top + m.height / 2);
     this.root.classList.add('glide');
     this.mark.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(${s.toFixed(4)})`;
+    target.style.visibility = 'hidden';
     return true;
   }
 
@@ -237,6 +243,18 @@ export class LoadingScreen {
     this.events.push({ ...e, total: this.target, t: Math.round(performance.now()) });
     if (this.events.length > 500) this.events.splice(0, this.events.length - 500);
   }
+}
+
+/** The wordmark glide's duration (ms): index.html `.ld.glide.hidden .ld-mark` transition. */
+const GLIDE_MS = 640;
+
+/** The glide target once its card's entry animation is done (it moves the heading), at most 400 ms later. */
+async function settledTarget(selector: string): Promise<HTMLElement | null> {
+  const el = document.querySelector<HTMLElement>(selector);
+  if (!el) return null;
+  const anims = (el.closest<HTMLElement>('.menu-card') ?? el).getAnimations({ subtree: true }).filter((a) => a.playState === 'running');
+  await Promise.race([Promise.all(anims.map((a) => a.finished.catch(() => {}))), new Promise((r) => setTimeout(r, 400))]);
+  return el.isConnected ? el : null;
 }
 
 let instance: LoadingScreen | null = null;
