@@ -147,9 +147,10 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   // Hard/PRO keep a slot for the rifle until they have one (needs.rifleSlot): spoils arrive with a full hotbar otherwise.
   const rifleSlot = !!needs.rifleSlot && !inv.weapons.rifle;
   const sniperSlot = !!needs.sniperSlot && !inv.weapons.sniper;
+  // (A wanted hook, only ever out of spare cash, may take the sniper's kept slot: a rich PRO sat on $2000+ with it kept.)
   const free = p.hotbar.filter((x) => x === null).length;
   const room = (k: HotbarItem) => countOf(inv, k) > 0 ||
-    (canAdd(p.hotbar, k) && free >= 1 + (healShort && k !== 'medkit' && k !== 'grapple' ? 1 : 0) + (rifleSlot && k !== 'rifle' ? 1 : 0) + (sniperSlot && k !== 'sniper' ? 1 : 0));
+    (canAdd(p.hotbar, k) && free >= 1 + (healShort && k !== 'medkit' && k !== 'grapple' ? 1 : 0) + (rifleSlot && k !== 'rifle' ? 1 : 0) + (sniperSlot && k !== 'sniper' && !(k === 'grapple' && needs.grapple) ? 1 : 0));
   // Out-ranged (or rich enough): the rifle before anything but the gun's ammo; never saved up for.
   if (needs.rifle && !inv.weapons.rifle && room('rifle') && cash >= WEAPONS.rifle.price) return 'rifle';
   // Rich, with the taste for it and a long sight line to hold: the sniper next (never saved up for).

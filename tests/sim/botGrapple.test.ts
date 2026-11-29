@@ -60,6 +60,9 @@ describe('bots and the grappling hook', () => {
     const m = await Match.create({ players: [{ name: '', isBot: true, difficulty: 'pro' }, { name: '', isBot: true, difficulty: 'easy' }], seed: 1 },
       { makeBot: (id, d, rng) => (id === 1 ? new Bot(id, d, rng) : { think: (v) => ({ ...NO_INPUT, yaw: v.self.yaw, pitch: v.self.pitch }) }) });
     let snap: Snapshot = m.tick(new Map());
+    // At $200 a hook is bought only out of spare cash (bots/bot.ts hookWant), so a fresh PRO never carries one in this
+    // 2-3 min game. Rich from the start instead (deterministic): it buys hooks and uses them, and must not strand itself.
+    m.debugGive(1, { cash: 1500 });
     let offSince: number | null = null, worst = 0, hooks = 0;
     for (let i = 0; i < 12 * 60 * 30 && snap.winner === null; i++) {
       snap = m.tick(new Map());
