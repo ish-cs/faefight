@@ -1,0 +1,9 @@
+{
+ "label": "g1-rnd3",
+ "why": "random control",
+ "params": {
+  "drive.sealAway": 0.65,
+  "heal.hideM": 3.49,
+  "strength.endgameSeal.hard": 0.32
+ }
+}

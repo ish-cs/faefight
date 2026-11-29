@@ -1,0 +1,8 @@
+{
+ "label": "g1-llm3",
+ "why": "cashConvert: Bots hoard cash; reduce steelRich and offenseCash thresholds so seal kits and offensive gear are bought earlier, raising seal count",
+ "params": {
+  "drive.steelRich": 500,
+  "drive.offenseCash.hard": 120
+ }
+}

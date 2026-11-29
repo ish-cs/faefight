@@ -1,0 +1,8 @@
+{
+ "label": "g1-llm2",
+ "why": "closePlink: Plinking across water wastes time; lower plinkRange and boost push weight so bot closes distance instead of long shots",
+ "params": {
+  "drive.plinkRange": 20,
+  "drive.push.hard": 0.5
+ }
+}
