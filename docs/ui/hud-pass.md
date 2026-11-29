@@ -25,21 +25,52 @@ Screenshots come from real solo matches against 3 medium bots at 1440×900, 1280
 
 ## Plan
 
-- [ ] 1. Move the HUD block out of `ui/skin.css` into `ui/hud.css` (pure move). The end screen and reduced-motion rules stay in skin.css, which the lobby pass owns.
-- [ ] 2. Add HUD tokens at the end of `tokens.css` (`--hud-*`): scale, edge gutter with safe-area, idle opacity, damage-chip colour and timings.
-- [ ] 3. Layout: anchors use `max(gutter, env(safe-area-inset-*))`. Each cluster scales with `transform: scale(var(--hud-k))` from its own corner, so nothing reflows. Narrow and short windows scale down automatically.
-- [ ] 4. HUD-scale setting (Gameplay → HUD, 75–125%), applied as `--hud-scale` on `<html>`.
-- [ ] 5. Bars: HP, shield and stamina fills use `transform: scaleX()`. A trailing damage chip drains after a short delay. The HP bar flashes on damage. All of this is GPU-composited, with no layout.
-- [ ] 6. Flash helper: the Web Animations API (`el.animate`) replaces the remove-class / reflow / add-class pattern, so there are no forced layouts.
-- [ ] 7. Contextual fade: empty hotbar slots collapse, the hotbar dims when idle, stamina hides when full, and the cash note only shows at risk. Everything comes back on change.
-- [ ] 8. Hit markers: thicker four-stroke marker with a pop. Head = amber, kill = red, larger, with a ring.
-- [ ] 9. Kill confirm: a small "ELIMINATED name" / "KNOCKED name" line under the crosshair (1.4 s) when the viewed player kills someone. The existing elimination banner is restyled to match.
-- [ ] 10. Cash counter tweens (rolling number, about 350 ms) and settles on the exact value. HP digits update immediately.
-- [ ] 11. Low HP: a thinner, darker edge vignette (centre stays clear). Heartbeat audio is untouched (feel pass).
-- [ ] 12. A/B perf: `hud.update` ms per call, plus style/layout ms per frame from CDP metrics, before vs after.
-- [ ] 13. Gates: tsc, client vitest, muted e2e (liveToggles, nextMatch, endOfMatch, menuExtras, smoke, potions, settings, shopInfo).
+- [x] 1. Move the HUD block out of `ui/skin.css` into `ui/hud.css` (pure move). The end screen and reduced-motion rules stay in skin.css, which the lobby pass owns.
+- [x] 2. Add HUD tokens at the end of `tokens.css` (`--hud-*`): scale, edge gutter with safe-area, idle opacity, damage-chip colour and timings.
+- [x] 3. Layout: anchors use `max(gutter, env(safe-area-inset-*))`. Each cluster scales with `transform: scale(var(--hud-k))` from its own corner, so nothing reflows. Narrow and short windows scale down automatically.
+- [x] 4. HUD-scale setting (Gameplay → HUD, 75–125%), applied as `--hud-scale` on `<html>`.
+- [x] 5. Bars: HP, shield and stamina fills use `transform: scaleX()`. A trailing damage chip drains after a short delay. The HP bar flashes on damage. All of this is GPU-composited, with no layout.
+- [x] 6. Flash helper: the Web Animations API (`el.animate`) replaces the remove-class / reflow / add-class pattern, so there are no forced layouts.
+- [x] 7. Contextual fade: empty hotbar slots recede (and shrink to their key in small windows), the hotbar dims when idle, stamina hides when full, and the cash note only shows at risk. Everything comes back on change.
+- [x] 8. Hit markers: thicker four-stroke marker with a pop. Head = amber, kill = red, larger, with a ring.
+- [x] 9. Kill confirm: a small "KILL name" line (or "ELIMINATED name" when the kill eliminates) under the crosshair (1.5 s) when the viewed player kills someone. The existing elimination banner is restyled to match.
+- [x] 10. Cash counter tweens (rolling number, about 350 ms) and settles on the exact value. HP digits update immediately.
+- [x] 11. Low HP: a thinner, darker edge vignette (centre stays clear). Heartbeat audio is untouched (feel pass).
+- [x] 12. A/B perf: `hud.update` ms per call, plus style/layout ms per frame from CDP metrics, before vs after.
+- [x] 13. Local gates: tsc, client vitest, muted e2e (liveToggles, nextMatch, endOfMatch, menuExtras, hudPass, smoke, potions, settings, shopInfo, spectateView, practice).
+- [ ] 14. CI on a pushed `ci/*` branch. This is waiting on approval to push.
 
 ## Perf budget
 
 The HUD may cost at most 0.1 ms of CPU per frame, with no per-frame layout reads. Writes are transforms, opacity and
 textContent, and only when a value changes. Results are in the "Results" section below.
+
+## Results
+
+**Perf A/B**
+
+- Setup: `scratchpad/hudpass/perf.mjs`, a solo match against 3 medium bots at 1280×720. Each run lasts 10 s, and HP, shield and cash change every 250 ms. The table shows the median of 3 runs.
+- A = this branch before the visual pass (5bd54278: the CSS move plus the cost hook). B = bd9dadba.
+- A and B were run back to back under the same machine load (load average around 25–40, because other agents' benchmarks were running). A first run of A at lower load gave hud 0.045 ms/frame.
+
+| per frame | A | B |
+|---|---|---|
+| HUD JS (`hud.update` + `pushEvents`) | 0.060 ms | 0.069 ms |
+| style recalc (whole page) | 0.137 ms | 0.136 ms |
+| layout (whole page) | 0.080 ms | 0.065 ms |
+| layouts per frame (whole page) | 0.92 | 0.59 |
+
+The HUD stays under its 0.1 ms/frame budget. There are about a third fewer page layouts, because the bars are now transforms and there are no forced reflows on hits.
+
+**Gates (local)**
+
+- tsc: clean.
+- Client vitest: 711/713 passed. The two failures were `clusters` (a 64 s timeout) and `migration` (loopback). Neither touches HUD code, and both passed on a rerun (19/19), so they look like flakes under load.
+- Muted e2e: 14/14 passed.
+
+**Screens:** `scratchpad/hudpass/before/` and `after/`, at 1440×900, 1280×720 and 844×390.
+
+**Known and left alone**
+
+- At 844×390 the shop panel scrolls. It did that before this pass too.
+- The repeated `TypeError: reading 'w'` page error is still there. It is not HUD code.
