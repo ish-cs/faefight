@@ -118,6 +118,8 @@ type SeatOut = {
   deposits?: number; banked?: number; vaultPaid?: number; restocks?: number; interest?: number; vaultLv?: number;
   /** Grappling hooks: times the carried hook uses rose while alive (a buy or a restock), and uses spent. */
   grappleBuys?: number; grappleUses?: number;
+  /** Wealth (tool): grapple buy times (s), inv+vault cash just before each death, inv+vault cash at the end, pieces placed by kind. */
+  grappleBuyT?: number[]; deathCash?: number[]; endCash?: number; cashSum?: number; cashN?: number; cashMax?: number; placedKinds?: Record<string, number>;
   /**
    * Frozen bot: longest stretch (s) alive with a rival still in the game without moving > FROZEN_M (2D), before sudden
    * death and from it on; frozenAt: when the longest pre-sudden-death one started. Not counted: a breakout countdown,
@@ -306,9 +308,9 @@ async function runOne(scenario: Scenario, seed0: number, paramsPath: string | nu
     difficulty: d, kills: 0, deaths: 0, aliveSec: 0, attackSec: 0, idleHome: 0, longestHomeIdle: 0, hitDists: [], eliminatedAt: null,
     archetype: brains[i]?.personality?.archetype, traits: brains[i]?.personality?.traits, damage: 0, seals: 0, healsGot: 0, healsUsed: 0, healsUsedFight: 0, lowHpDeaths: 0,
     deposits: 0, banked: 0, vaultPaid: 0, restocks: 0, interest: 0, vaultLv: 1, frozenMax: 0, frozenAt: 0, frozenMaxSd: 0,
-    hits: 0, headshots: 0, rifleHits: 0, elimsBy: 0, inGameSec: 0, grappleBuys: 0, grappleUses: 0,
+    hits: 0, headshots: 0, rifleHits: 0, elimsBy: 0, inGameSec: 0, grappleBuys: 0, grappleUses: 0, grappleBuyT: [], deathCash: [], endCash: 0, cashSum: 0, cashN: 0, cashMax: 0, placedKinds: {},
   }));
-  const lastGr = new Map<number, number>();
+  const lastGr = new Map<number, number>(), lastAlive = new Map<number, boolean>();
   const still = new Map<number, { x: number; z: number; t: number; note?: string }>();
   let lastAction = 0, deadAir = 0, deadAirAt = 0;
   type HealSeen = { alive: boolean; n: number; healAt: unknown; drinking: { kind: string } | null; lowSince: number | null; hurtAt: number };
@@ -401,8 +403,10 @@ async function runOne(scenario: Scenario, seed0: number, paramsPath: string | nu
       }
       lastCash.set(p.id, [p.inv.cash, p.vault.cash]);
       { const gr = (p.inv as { grapples?: number }).grapples ?? 0, pg = lastGr.get(p.id);
-        if (s && pg !== undefined && p.alive) { if (gr > pg) s.grappleBuys!++; else if (gr < pg) s.grappleUses! += pg - gr; }
-        lastGr.set(p.id, gr); }
+        if (s && pg !== undefined && p.alive) { if (gr > pg) { s.grappleBuys!++; s.grappleBuyT!.push(snap.time); } else if (gr < pg) s.grappleUses! += pg - gr; }
+        if (s && b && lastAlive.get(p.id) && !p.alive) s.deathCash!.push(b[0] + b[1]);
+        if (s && p.alive) { const w = p.inv.cash + p.vault.cash; s.cashSum! += w; s.cashN!++; s.cashMax = Math.max(s.cashMax!, w); }
+        lastAlive.set(p.id, p.alive); lastGr.set(p.id, gr); }
     }
     if (trackMoves) for (const p of snap.players) {
       const b = brains[p.id - 1], d = p.alive && p.breakoutUntil === null ? b?.moveDir : null;
@@ -488,6 +492,7 @@ async function runOne(scenario: Scenario, seed0: number, paramsPath: string | nu
       if (e.type === 'placed') {
         const by = e.data.by as number, kind = e.data.kind as string;
         pieceOwner.set(e.data.piece as number, by);
+        { const sk = seats[by - 1]; if (sk) sk.placedKinds![kind] = (sk.placedKinds![kind] ?? 0) + 1; }
         const f = fight[by - 1];
         if (f && kind !== 'scaffold') { f.pieces++; bo[by - 1].pieces++; bo[by - 1].kinds[kind] = (bo[by - 1].kinds[kind] ?? 0) + 1; }
       } else if (e.type === 'pieceHit') {
@@ -561,6 +566,7 @@ async function runOne(scenario: Scenario, seed0: number, paramsPath: string | nu
   (m as unknown as { physics?: { world?: { free?: () => void } } }).physics?.world?.free?.();
   const winner = snap.winner !== null && snap.winner > 0 ? snap.winner : null;
   for (const s of seats) s.inGameSec = s.eliminatedAt ?? snap.time;
+  for (const p of snap.players) { const s = seats[p.id - 1]; if (s) s.endCash = p.inv.cash + p.vault.cash; }
   return {
     scenario, seed, winner, winnerDifficulty: winner ? diffs[winner - 1] : null, time: snap.time,
     decisive: winner !== null && snap.time < SD, preSdElims, preSdSeals, lateKills, elims, credited, spoils, firstSeal, msPerTick, wallSec: (performance.now() - w0) / 1000, seats,
@@ -632,6 +638,8 @@ export type ScenarioSummary = {
   vault: { deposits: number; banked: number; vaultPaid: number; restocks: number; interest: number; upgrades: number };
   /** Grapple buys and uses per game, by tier (all seats of that tier together). */
   grapple?: Record<string, { buys: number; uses: number }> & { all: { buys: number; uses: number } };
+  /** Wealth (tool): per tier, buy-time histogram (2-min bins), mean cash at death / at end, pieces placed per game by kind. */
+  wealth?: Record<string, { buyBins: number[]; buyMedianSec: number | null; deathCashMean: number | null; deaths: number; cashAvg: number; cashMaxMean: number; endCashMean: number; endCashMedian: number; placedPerGame: Record<string, number> }>;
   shipCheck: { pass: boolean | null; checks: Check[] };
   /**
    * Stalls (absent on old shard files): the longest frozen bot (s) before sudden death, where (seed, seat, start), and
@@ -786,6 +794,21 @@ export function summarize(scenario: Scenario, games: GameOut[]): ScenarioSummary
       for (const t of ['all', 'pro', 'hard', 'medium', 'easy']) {
         const xs = seats.filter((x) => t === 'all' || x.difficulty === t);
         o[t] = { buys: xs.reduce((a, x) => a + (x.grappleBuys ?? 0), 0) / g, uses: xs.reduce((a, x) => a + (x.grappleUses ?? 0), 0) / g };
+      }
+      return o as never;
+    })(),
+    wealth: (() => {
+      const g = Math.max(1, games.length), o: Record<string, never> = {};
+      const med = (a: number[]) => { if (!a.length) return null; const b = [...a].sort((x, y) => x - y); return b[Math.floor(b.length / 2)]; };
+      for (const t of ['all', 'pro', 'hard', 'medium', 'easy']) {
+        const xs = seats.filter((x) => t === 'all' || x.difficulty === t);
+        if (!xs.length) continue;
+        const ts = xs.flatMap((x) => x.grappleBuyT ?? []), dc = xs.flatMap((x) => x.deathCash ?? []), ec = xs.map((x) => x.endCash ?? 0);
+        const bins = Array(8).fill(0) as number[]; for (const v of ts) bins[Math.min(7, Math.floor(v / 120))] += 1 / g;
+        const pk: Record<string, number> = {}; for (const x of xs) for (const [k, n] of Object.entries(x.placedKinds ?? {})) pk[k] = (pk[k] ?? 0) + n / g;
+        o[t] = { buyBins: bins.map((v) => Math.round(v * 100) / 100), buyMedianSec: med(ts), deathCashMean: dc.length ? Math.round(dc.reduce((a, v) => a + v, 0) / dc.length) : null, deaths: dc.length,
+          cashAvg: Math.round(xs.reduce((a, x) => a + (x.cashSum ?? 0), 0) / Math.max(1, xs.reduce((a, x) => a + (x.cashN ?? 0), 0))), cashMaxMean: Math.round(xs.reduce((a, x) => a + (x.cashMax ?? 0), 0) / xs.length),
+          endCashMean: Math.round(ec.reduce((a, v) => a + v, 0) / ec.length), endCashMedian: med(ec) ?? 0, placedPerGame: Object.fromEntries(Object.entries(pk).map(([k, v]) => [k, Math.round(v * 100) / 100])) } as never;
       }
       return o as never;
     })(),
