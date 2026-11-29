@@ -81,6 +81,7 @@ async function run(quality) {
     await page.waitForTimeout(900);
     await dbg('resetFrames');
     await dbg('resetLatency');
+    const bs0 = await page.evaluate(() => window.__faefight.bundleStats?.() ?? null);
     // input latency probe: tiny alternating mouse-look moves (view stays put) → look event to GPU done
     await page.evaluate(() => { window.__faefight.lookProbe(true); let k = 1; window.__probe = setInterval(() => { k = -k; window.dispatchEvent(new MouseEvent('mousemove', { movementX: k })); }, 8); });
     // draw calls / triangles: sampled a few times during the window (bots move, LOD changes)
@@ -91,11 +92,16 @@ async function run(quality) {
     const me = await page.evaluate(() => { const f = window.__faefight; const p = f.snapshot().players.find((q) => q.id === f.humanId()); return p ? { alive: p.alive, y: p.pos.y } : null; });
     if (!me?.alive || me.y < 0.5) throw new Error(`spot '${s.name}' is not measuring live play: ${me ? (me.alive ? `player at water level (y ${me.y.toFixed(2)})` : 'player dead') : 'no player'}`);
     const f = await dbg('frames');
+    const bs1 = await page.evaluate(() => window.__faefight.bundleStats?.() ?? null);
+    // hitches in the window, and static-bundle (re)records that landed in it (bundleSubmit.ts): p99 diagnosis
+    const log = await dbg('frameLog');
+    const spikes = log.dt.filter((x) => x > 33.4).length, spikes50 = log.dt.filter((x) => x > 50).length;
+    const rerec = bs0 && bs1 ? `${bs1.records - bs0.records}r/${bs1.staleRerecords - bs0.staleRerecords}s` : '-';
     const gpu = await dbg('gpuMs');
     const lat = await dbg('latency');
     const gfps = await page.evaluate(() => window.__faefight.gpuFps?.() ?? 0);
     per.push({
-      spot: s.name, avgMs: f.avg, p99: f.p99, cpu: f.cpuAvg, gpu: gpu.avg ?? 0, lat: lat.gpuAvg, gfps,
+      spot: s.name, avgMs: f.avg, p99: f.p99, spikes, spikes50, rerec, cpu: f.cpuAvg, gpu: gpu.avg ?? 0, lat: lat.gpuAvg, gfps,
       draws: infos.reduce((a, x) => a + x.drawCalls, 0) / infos.length,
       tris: infos.reduce((a, x) => a + x.triangles, 0) / infos.length,
     });
@@ -107,7 +113,9 @@ async function run(quality) {
   return {
     preset: quality, loadMs, pbr, fps: +(1000 / avgMs).toFixed(1), avgMs: +avgMs.toFixed(2), p99: +Math.max(...per.map((x) => x.p99)).toFixed(2),
     cpuMs: +mean('cpu').toFixed(2), gpuMs: +mean('gpu').toFixed(2), latMs: +mean('lat').toFixed(1), gpuFps: +mean('gfps').toFixed(1), draws: Math.round(mean('draws')), tris: Math.round(mean('tris')),
-    perSpot: per.map((x) => `${x.spot}:${(1000 / x.avgMs).toFixed(0)}fps/${x.gfps.toFixed(0)}gfps/${x.gpu.toFixed(1)}gms/${x.lat.toFixed(0)}lat/${x.cpu.toFixed(1)}cms/${Math.round(x.draws)}dc/${Math.round(x.tris / 1000)}kt`).join(' '),
+    p99Med: +[...per.map((x) => x.p99)].sort((a, b) => a - b)[Math.floor(per.length / 2)].toFixed(2),
+    spikes: per.reduce((a, x) => a + x.spikes, 0), spikes50: per.reduce((a, x) => a + x.spikes50, 0),
+    perSpot: per.map((x) => `${x.spot}:${(1000 / x.avgMs).toFixed(0)}fps/p99 ${x.p99.toFixed(1)}/${x.spikes}sp/${x.rerec}/${x.gfps.toFixed(0)}gfps/${x.gpu.toFixed(1)}gms/${x.lat.toFixed(0)}lat/${x.cpu.toFixed(1)}cms/${Math.round(x.draws)}dc/${Math.round(x.tris / 1000)}kt`).join(' '),
     errors: errors.slice(0, 5),
   };
 }
