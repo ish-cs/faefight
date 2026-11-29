@@ -136,7 +136,7 @@ describe('fix 2: sealed out with no walk home: get home', () => {
   test('my own bridge out ends short of here: closed from this end, fewer decks than a new one (it had jumped a 1-deck gap)', () => {
     const self = me(away, { pieces: { scaffold: 5 }, cash: 0 });
     const pieces = bridge(HOME, RIVAL, 16);
-    const v = view(self, pieces, { sealed: [true, false, false, false], canPlace: () => ({ ok: true }) });
+    const v = view(self, pieces, { sealed: [true, false, false, false], canPlace: (_k, pos) => ({ ok: true, pos }) });
     const b = hardBot();
     b.think(v);
     const c = b.context(v);
