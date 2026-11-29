@@ -4287,7 +4287,7 @@ export class Bot {
     const isl = c.view.map[islandAt(c.view.map, t.pos) ?? -1];
     const out: Vec3[] = [];
     if (isl) for (const r of [5, 9, 13]) for (let k = 0; k < 12; k++) {
-      const a = (k / 12) * 2 * Math.PI, x = t.pos.x + r * Math.cos(a), z = t.pos.z + r * Math.sin(a);
+      const a = (k / 12) * 2 * Math.PI, x = t.pos.x + r * dm.cos(a), z = t.pos.z + r * dm.sin(a);
       const g = c.view.groundAt(x, z);
       if (g === null || Math.abs(g - isl.groundY) > 0.3 || insideBunker(isl.bunker, v3(x, g + 1, z))) continue;
       if (!this.turretSees(c, t.pos, v3(x, g + CHEST, z), isl, 0) && !this.turretSees(c, t.pos, v3(x, g + 0.3, z), isl, 0)) out.push(v3(x, g, z));
