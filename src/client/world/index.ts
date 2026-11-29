@@ -33,6 +33,9 @@ import { lods, releaseLods } from './lod';
 import { STRESS, stressOffsets } from './stress';
 import { buildWater, type Ocean } from './water';
 
+/** ?bundle=1: the static render bundle on every preset, ultra on mains too (A/B; world.applyBundle) */
+const FORCE_BUNDLE = typeof location !== 'undefined' && /[?&]bundle=1\b/.test(location.search);
+
 export { pieceGeometry } from './pieces';
 export type { Quality } from './sky';
 
@@ -292,9 +295,10 @@ export class World {
    * opaque list, so their pixels can't be early-z rejected under near objects: on ultra at 2× DPR (GPU-bound when
    * plugged in) that cost ~5 % GPU-done fps at some views. So: on for low/high and whenever the power saver runs
    * (battery: CPU-bound); off for ultra on mains. Off = the bundle group is drawn as a plain, culled group.
+   * ?bundle=1: on for every preset (A/B).
    */
   private applyBundle() {
-    const want = this.sky.quality !== 'ultra' || this.powerSaver;
+    const want = this.sky.quality !== 'ultra' || this.powerSaver || FORCE_BUNDLE;
     if (want === this.bundleOn || !this.islands) return;
     this.bundleOn = want;
     for (const o of this.islands.children) if ((o as THREE.BundleGroup).type === 'BundleGroup') {
