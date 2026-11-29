@@ -15,7 +15,7 @@ import { perfOff } from './perfFlags';
  * scene's environmentIntensity (global app uniforms live in renderGroup: lightUniforms.ts, lighting.ts, sky.ts…),
  * and nothing mutates its material's plain properties without `material.needsUpdate`. What is still checked every
  * pass, any change → FULL for `WARM` more passes: world matrix, material (identity + version), geometry attribute
- * versions (and instance matrix / colour / count), every sampled texture in its non-shared bind groups (node value,
+ * versions (and instance matrix / colour / count), every sampled texture in its bind groups (node value,
  * version, GPU generation), scene.environmentIntensity, and `bumpStaticUniforms()` (quality / map / resize).
  * `?norefskip` turns it off (A/B).
  */
@@ -68,9 +68,14 @@ function instanceVersion(o: THREE.Mesh): number {
   return im.instanceMatrix.version * 3 + (im.instanceColor ? im.instanceColor.version * 7 : 0) + im.count * 131;
 }
 
+/**
+ * Every sampled texture the render object binds, shared groups included: a shadow map resized by a quality or power
+ * change keeps its Texture but gets a new GPU texture (generation), and a shared bind group still pointing at the
+ * old one is only rebuilt by a FULL refresh of a render object that uses it.
+ */
 function sampledTextures(ro: RO): Binding[] {
   const out: Binding[] = [];
-  for (const g of ro.getBindings()) for (const b of g.bindings) if (b.isSampledTexture && !b.groupNode?.shared) out.push(b);
+  for (const g of ro.getBindings()) for (const b of g.bindings) if (b.isSampledTexture) out.push(b);
   return out;
 }
 
@@ -90,6 +95,9 @@ export function installRefreshSkip(gpu: THREE.WebGPURenderer) {
   nodes.needsRefresh = (ro: RO) => {
     const t = orig(ro);
     if (t !== FULL || ro.object.userData[FLAG] !== true) return t;
+    // before anything is checked: the before-render nodes (shadow maps: a resize there destroys the texture this
+    // object samples) must have run, as three's own refresh would run them before drawing. Once per render (NodeFrame).
+    nodes.updateBefore(ro);
     const o = ro.object, e = o.matrixWorld.elements;
     let s = states.get(ro);
     if (!s) {
@@ -124,7 +132,6 @@ export function installRefreshSkip(gpu: THREE.WebGPURenderer) {
     for (const g of ro.getBindings()) if (g.bindings[0]?.groupNode?.shared && !seen.has(g)) { seen.add(g); fresh = true; }
     if (fresh) {
       for (const n of ro.getNodeBuilderState().updateNodes) if (n.updateType !== 'object') frame.updateNode(n);
-      nodes.updateBefore(ro);
       bindings.updateSharedForRender(ro);
       refreshSkipStats.shared++;
       return NONE;
