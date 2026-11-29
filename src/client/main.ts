@@ -37,7 +37,7 @@ import { InputController } from './input';
 import { ScopeSway } from './scopeSway';
 import { ACTIONS, activeKeymap, bindingLabel, isAction, type Action } from './keymap';
 import { loadingScreen as loadingOverlay } from './loading';
-import { releaseTitle, startTitle, titleHoldUntil } from './title/backdrop';
+import { quietFor, releaseTitle, startTitle, titleHoldUntil } from './title/backdrop';
 import { LobbyUi, MapPicker, renderMapThumb } from './lobbyUi';
 import { installMenuNav } from './ui/menuNav';
 import { GameSettingsPanel, formatSetting } from './gameSettingsUi';
@@ -2625,6 +2625,8 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
 
 /** Boot holds the splash for the title backdrop only if it was live this soon (ms after navigation) last visit. */
 const TITLE_HOLD_MS = 2500;
+/** Otherwise the backdrop starts after the menu is revealed and nobody has clicked or typed for this long (ms). */
+const TITLE_QUIET_MS = 1200;
 
 /** First load: branded loading screen (already painted by index.html) → styles + fonts → menu → fade; then preload the game. */
 async function boot() {
@@ -2663,14 +2665,19 @@ async function boot() {
     watchBots(diff, Number(q.get('bots')) || WATCH_DEFAULT.count, storedMapChoice(), menuEl).catch((err) => console.error('[main] failed to start watch bots', err));
   } else {
     audio.titleAmbience(true);
-    let holding = holdUntil > 0;
-    const scene = startTitle((f, label) => { if (holding) loading.progress('scene', f, label); }, (cam) => audio.frame(cam));
-    // Reveal straight into the 3D island when it's ready in time; otherwise the menu now and the island fades in later.
-    const hold = Math.max(0, holdUntil - performance.now());
-    const inTime = hold > 0 && await Promise.race([scene, new Promise<false>((r) => setTimeout(() => r(false), hold))]);
-    holding = false;
-    console.info(`[title] ${inTime ? 'revealing over the live island' : `menu first (held ${Math.round(hold)} ms); the island fades in when ready`}`);
-    void loading.hide({ into: '.menu h1' }).then(firstLaunchHowTo);
+    const startScene = (report: boolean) => startTitle((f, label) => { if (report) loading.progress('scene', f, label); }, (cam) => audio.frame(cam));
+    if (holdUntil > 0) {
+      // Reveal straight onto the 3D island if it's live in time (it was quick last visit), else the menu first.
+      const scene = startScene(true);
+      const hold = Math.max(0, holdUntil - performance.now());
+      const inTime = await Promise.race([scene, new Promise<false>((r) => setTimeout(() => r(false), hold))]);
+      console.info(`[title] ${inTime ? 'revealing over the live island' : `not live after ${Math.round(hold)} ms: menu first`}`);
+      void loading.hide({ into: '.menu h1' }).then(firstLaunchHowTo);
+    } else {
+      // The backdrop's build is main-thread work: start it only once the menu is fully revealed, so the splash and
+      // the menu's first moments stay smooth; the island fades in behind the menu when it's ready.
+      void loading.hide({ into: '.menu h1' }).then(() => { firstLaunchHowTo(); return quietFor(TITLE_QUIET_MS); }).then(() => startScene(false));
+    }
   }
   preloadGame();
 }
