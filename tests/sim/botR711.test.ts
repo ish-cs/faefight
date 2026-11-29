@@ -78,7 +78,7 @@ describe('fix 2: whoever just hit me takes my aim (aim.hurtSec)', () => {
     view.now = 50.2 + DEFAULT_BOT_PARAMS.aim.hurtSec + 0.1;
     expect(b.answering(view, 3)).toBe(false);
   });
-  test('the enemy pick: the attacker comes first over a nearer, non-hitting enemy', async () => {
+  test('the gun goes to the attacker over a nearer, non-hitting enemy; the enemy pick (where I walk) stays', async () => {
     // A real bot view from a Match: bot 1 sees two rivals; the farther one hit it a moment ago.
     const m = await Match.create({ players: [{ name: '', isBot: true, difficulty: 'hard' }, { name: 'a', isBot: false }, { name: 'b', isBot: false }], seed: 3 });
     const players = (m as unknown as { s: { players: Map<number, PlayerState> } }).s.players;
@@ -92,8 +92,11 @@ describe('fix 2: whoever just hit me takes my aim (aim.hurtSec)', () => {
     const view = b.view as BotView;
     expect(view.enemies.map((e) => e.id).sort()).toEqual([2, 3]);
     b.mem.lastHurtBy = 3; b.mem.lastHurtAt = view.now;
-    expect(b.context(view).enemy.id).toBe(3);
+    const pick = b.context(view).enemy;
+    expect(pick.id).toBe(2);
+    expect(b.aimTarget(view, pick, view.now).id).toBe(3);
     b.mem.lastHurtAt = view.now - DEFAULT_BOT_PARAMS.aim.hurtSec - 1;
+    expect(b.answering(view, 3)).toBe(false);
     expect(b.context(view).enemy.id).toBe(2);
     m.dispose();
   }, 60_000);
@@ -220,7 +223,7 @@ describe('fix 5: rich bots restock a dry sniper and drink shields mid-fight', ()
 });
 
 describe('fix 3b / 4b: no standing still on a bag out of reach, or on a bridge tip with no decks', () => {
-  test('walking at a bag 6 s+ without getting closer: given up a while (a bag on a deck it cannot get onto)', () => {
+  test('walking at a bag 15 s+ without getting closer: given up a while (a bag on a deck it cannot get onto)', () => {
     const b = bot('pro');
     const bagAt = at(3, 24);
     b.nearestLoot = () => bagAt; b.nearestCrate = () => null; b.goTo = () => ({ dir: v3(0, 0, 1) });
@@ -229,9 +232,9 @@ describe('fix 3b / 4b: no standing still on a bag out of reach, or on a bridge t
     const walk = (from: number, to: number) => { for (let t = from; t <= to; t += 0.5) expect(b.doLoot(c(t)).dir).not.toBeNull(); };
     walk(100, 104);
     // Off doing something else for 2 s, then back at it: a fresh try (the clock restarts), not an instant ban.
-    walk(106, 111.5);
+    walk(106, 120.5);
     expect(b.lootBans.length).toBe(0);
-    expect(b.doLoot(c(112.5)).dir).toBeNull();
+    expect(b.doLoot(c(121.5)).dir).toBeNull();
     expect(b.lootBans.length).toBe(1);
   });
   test('idle on a bridge with 0 decks for drive.tipSec: walk back to its island; cut off: swim home unless that death is final', () => {

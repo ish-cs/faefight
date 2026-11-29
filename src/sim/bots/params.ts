@@ -327,9 +327,9 @@ export type AimFeel = { spring: number; damping: number; maxAccel: number; drift
  * - commitSec: stay on the enemy I'm aiming at at least this long while I can still see them.
  * - switchRatio: after that, switch only to an enemy closer than this × the current one's distance.
  * - hurtSec: whoever hit me in the last hurtSec s, while in sight and within reach of a gun I have rounds for, is the
- *   enemy I shoot back at, ahead of the nearest / sealed / kill-leader pick and the commitSec stickiness (replay 711c27:
- *   a Hard kept its rifle on a human 150 m off, a shot it wouldn't take, while a PRO sniped it from 88 m). Out of reach
- *   they get no pull (the old pick stands). 0 = off.
+ *   enemy my gun goes to, past the nearest / sealed / kill-leader pick and the commitSec stickiness (replay 711c27: a
+ *   Hard kept its rifle on a human 150 m off, a shot it wouldn't take, while a PRO sniped it from 88 m). The gun only:
+ *   the pick that drives where I walk stays. Out of reach they get no pull. 0 = off.
  */
 export type AimParams = { feel: Record<Difficulty, AimFeel>; commitSec: number; switchRatio: number; hurtSec: number };
 

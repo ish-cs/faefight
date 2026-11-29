@@ -71,8 +71,8 @@ const BUY_RETRIES = 2;
 const BUY_BACKOFF_SEC = 20;
 const ARRIVE = 0.6;
 const USE_RANGE = ECONOMY.interactRadius - 0.2;
-/** Walking at a loot bag this long without getting 0.5 m closer: banned from nearestLoot for LOOT_BAN_SEC. */
-const LOOT_STALL_SEC = 6, LOOT_BAN_SEC = 60;
+/** Walking at a loot bag this long without getting 0.5 m closer: banned from nearestLoot for LOOT_BAN_SEC (a freeze counts from 45 s). */
+const LOOT_STALL_SEC = 15, LOOT_BAN_SEC = 60;
 /** Arrive radius walking back off a bridge onto its island: well onto the land. */
 const isl0R = (nav: Nav, p: Vec3) => Math.max(2, (nav.nodes[nav.nodeAt(p)]?.radius ?? 6) - 4);
 /** A dry sniper drawn at the counter for its box stays in hand this long (a buy gap or two). */
@@ -1193,10 +1193,14 @@ export class Bot {
         !this.answering(view, nearest.id)) nearest = null;
     if (cur && nearest && nearest.id !== cur.id && now - this.aimSince >= A.commitSec &&
         dist2D(nearest.pos, me.pos) < A.switchRatio * dist2D(cur.pos, me.pos)) cur = null;
-    // Someone else just hit me (aim.hurtSec): my gun goes to them at once, past the stickiness.
-    if (cur && nearest && nearest.id !== cur.id && this.answering(view, nearest.id)) {
-      cur = null;
-      this.answerNote = { t: now, text: `@${nearest.id} hit me: turning on them` };
+    // Someone else just hit me and I can shoot back (answering): my gun goes to them at once, past the stickiness and
+    // whoever the enemy pick says. Only the gun: where I walk and what I do (the pick in context) stay as they were
+    // (pulling the pick onto the attacker too froze bots chasing them over bridges: mixed ×120 30 → 52 frozen games).
+    const att = this.mem.lastHurtBy !== null && this.answering(view, this.mem.lastHurtBy)
+      ? view.enemies.find((e) => e.id === this.mem.lastHurtBy) ?? null : null;
+    if (att && cur?.id !== att.id) {
+      cur = null; nearest = att;
+      this.answerNote = { t: now, text: `@${att.id} hit me: turning on them` };
     }
     if (!cur && nearest) { cur = nearest; this.aimId = nearest.id; this.aimSince = now; }
     if (cur) { this.aimAt = add(cur.pos, v3(0, CHEST, 0)); this.aimLost = null; }
@@ -1597,8 +1601,6 @@ export class Bot {
       // The kill leader is the threat to stop (strength.leaderFocus).
       eff /= 1 + this.leaderFocus(view, e);
       if (this.shutInIgnored(view, e, d)) continue;
-      // Whoever just hit me and is in my guns' reach (answering) is the one I shoot back at, ahead of everyone.
-      if (this.answering(view, e.id)) eff = 0;
       if (e.alive && eff < pickD) { enemy = e; enemyDist = d; pickD = eff; }
     }
     // Off any island (a bridge, a pier): from wherever that walk starts (a dock off a dead rival's island is not home;
