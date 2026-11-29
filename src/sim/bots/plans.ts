@@ -168,6 +168,10 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   if ((inv.pieces.scaffold ?? 0) < needs.scaffolds + (needs.build?.scaffold ?? 0) && room('scaffold')) return cash >= PIECES.scaffold.price ? 'scaffold' : null;
   // Otherwise right after the decks (before the seal kit): a strong player never heads out without one.
   if (heals === 0 && (needs.medkits ?? 0) > 0 && room('medkit') && cash >= MEDKIT.price) return 'medkit';
+  // Spare cash (hookWant already held back the decks, heal stock, seal kit, gun and ammo): the hook right after the first
+  // heal, before the seal kit. After the kit it was never bought: a full kit sends me off to seal before the next item
+  // (mixed seed 2: a PRO with $2000+ spare planned one for 6 minutes).
+  if (needs.grapple === 'rich' && !inv.grapples && room('grapple') && cash >= GRAPPLE.price) return 'grapple';
   // One smoke (then one flash) right after the first heal, when the decks are paid for too: cheap, never saved up for
   // (not while a wanted rifle is still to buy: that cash is the rifle's).
   const rifleFirst = (!!needs.rifle || !!needs.rifleSlot) && !inv.weapons.rifle;
@@ -188,8 +192,6 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   // A kit of wood/sandbags gets shot out by the respawned owner: swap in metal plugs when the cash is there.
   const hardPlugs = (inv.pieces.metal ?? 0) + (inv.pieces.steel ?? 0);
   if (needs.hardKit && hardPlugs < needs.kit && cash >= needs.hardKit * PIECES.metal.price && room('metal')) return 'metal';
-  // Spare cash (hookWant counted the heal stock and the rest in): the hook right after the seal kit, before the extras eat it.
-  if (needs.grapple === 'rich' && !inv.grapples && room('grapple') && cash >= GRAPPLE.price) return 'grapple';
   // More smoke, and a flash (bots/utilityPlan.ts), once the seal kit is in hand; never saved up for.
   if (!rifleFirst && (inv.smokes ?? 0) < (needs.smokes ?? 0) && room('smoke') && cash >= SMOKE.price) return 'smoke';
   if (!rifleFirst && (inv.flashes ?? 0) < (needs.flashes ?? 0) && room('flash') && cash >= FLASH.price) return 'flash';

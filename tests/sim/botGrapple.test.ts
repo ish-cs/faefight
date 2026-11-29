@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { Bot } from '../../src/sim/bots/bot';
 import { islandAt } from '../../src/sim/bots/nav';
 import { Match } from '../../src/sim/match';
+import { GRAPPLE } from '../../src/sim/constants';
 import { NO_INPUT } from '../../src/sim/types';
 import type { Difficulty, Snapshot } from '../../src/sim/types';
 
@@ -9,16 +10,26 @@ import type { Difficulty, Snapshot } from '../../src/sim/types';
 const SEEDS = [1, 2, 3];
 const LINEUP: Difficulty[] = ['pro', 'hard', 'hard', 'medium'];
 
+type Buy = { id: number; t: number; cash: number; spare: number };
+
 /**
- * One bot match until `until` s: every hook bought (who, when) and player 1's first latch or yank at or after `giveAt`,
- * when player 1 is handed $1500 of spare cash at `giveAt` (null: never).
+ * One bot match until `until` s: every hook bought (who, when, the cash it had and its last Bot.spareCash before the
+ * buy), seconds a bot could afford a hook ($200+) while its spare cash was short of one, and player 1's first latch or
+ * yank at or after `giveAt`, when player 1 is handed $1500 of spare cash at `giveAt` (null: never).
  */
 async function play(seed: number, giveAt: number | null, until: number) {
-  const m = await Match.create({ players: LINEUP.map((d) => ({ name: '', isBot: true, difficulty: d })), seed });
+  const spare = new Map<number, number>();
+  const m = await Match.create({ players: LINEUP.map((d) => ({ name: '', isBot: true, difficulty: d })), seed }, {
+    makeBot: (id, d, rng) => {
+      const b = new Bot(id, d, rng), f = b.spareCash.bind(b);
+      b.spareCash = (c, n) => { const v = f(c, n); spare.set(id, v); return v; };
+      return b;
+    },
+  });
   let snap: Snapshot = m.tick(new Map());
-  const had = new Map<number, number>();
-  const buys: { id: number; t: number }[] = [];
-  let given = false, used: number | null = null;
+  const had = new Map<number, number>(), cash = new Map<number, number>();
+  const buys: Buy[] = [];
+  let given = false, used: number | null = null, tightSec = 0;
   for (let i = 0; i < until * 30 && snap.winner === null; i++) {
     if (giveAt !== null && !given && snap.time >= giveAt) { m.debugGive(1, { cash: 1500 }); given = true; }
     snap = m.tick(new Map());
@@ -26,25 +37,33 @@ async function play(seed: number, giveAt: number | null, until: number) {
       if (given && used === null && e.type === 'grapple' && e.data.by === 1 && (e.data.phase === 'latch' || e.data.phase === 'yank')) used = snap.time;
     for (const p of snap.players) {
       const n = p.inv.grapples ?? 0;
-      if (n > (had.get(p.id) ?? 0) && p.alive) buys.push({ id: p.id, t: snap.time });
+      if (n > (had.get(p.id) ?? 0) && p.alive) buys.push({ id: p.id, t: Math.round(snap.time), cash: cash.get(p.id) ?? 0, spare: Math.round(spare.get(p.id) ?? 0) });
       had.set(p.id, n);
+      const total = p.inv.cash + p.vault.cash;
+      if (p.alive && total >= GRAPPLE.price && (spare.get(p.id) ?? 0) < GRAPPLE.price) tightSec += 1 / 30;
+      cash.set(p.id, total);
     }
   }
   m.dispose();
-  return { buys, used };
+  return { buys, used, tightSec };
 }
 
 describe('bots and the grappling hook', () => {
-  // At $200 a hook is bought by wealth (bots/bot.ts hookWant: only out of spare cash), never early on tight cash.
+  // At $200 a hook is bought by wealth (bots/bot.ts hookWant: only out of spare cash), never on tight cash early.
   // (Replaces "bots buy and use a hook within 10 min in >= 60% of games", which encoded the old $90 early-hook buying.)
-  test('cash-tight early: no bot buys a hook in the first 2:00 (it bridges instead)', async () => {
+  test('cash-tight early: in the first 3:00 a bot that can afford a hook but has no spare cash for one never buys it', async () => {
     const lines: string[] = [];
+    let tight = 0;
     for (const seed of SEEDS) {
-      const r = await play(seed, null, 120);
-      lines.push(`seed ${seed}: hooks bought ${JSON.stringify(r.buys)}`);
+      const r = await play(seed, null, 180);
+      tight += r.tightSec;
+      for (const b of r.buys) lines.push(`seed ${seed}: ${JSON.stringify(b)}${b.spare < GRAPPLE.price ? ' [FAIL: tight]' : ''}`);
     }
-    console.log(`early hook buys:\n  ${lines.join('\n  ')}`);
-    expect(lines.filter((l) => !l.endsWith('[]'))).toEqual([]);
+    console.log(`early hook buys (${tight.toFixed(0)} bot-seconds affordable but tight):\n  ${lines.join('\n  ')}`);
+    // Not vacuous: bots spent a good while able to pay $200 with the cash spoken for (decks, heals, seal kit).
+    expect(tight).toBeGreaterThan(60);
+    const bad = lines.filter((l) => l.endsWith('[FAIL: tight]'));
+    expect(bad, bad.join('; ')).toEqual([]);
   }, 600_000);
 
   test('rich (handed $1500 spare at 1:00, hunting the others): the PRO buys a hook within 60 s and uses it within 90 s', async () => {
@@ -57,7 +76,8 @@ describe('bots and the grappling hook', () => {
       lines.push(`seed ${seed}: bought ${bought?.toFixed(0)} s, first latch/yank ${r.used?.toFixed(0)} s${ok ? '' : ' [FAIL]'}`);
     }
     console.log(`rich PRO hook:\n  ${lines.join('\n  ')}`);
-    expect(lines.filter((l) => l.endsWith('[FAIL]'))).toEqual([]);
+    const bad = lines.filter((l) => l.endsWith('[FAIL]'));
+    expect(bad, bad.join('; ')).toEqual([]);
   }, 600_000);
 
   test('never strands itself: PRO vs a passive opponent, seed 1 (it used to hook to the center with its last hook and stay there)', async () => {
