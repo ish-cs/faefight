@@ -1121,7 +1121,7 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
     sky.busy = true;
     warmLoop.paused = true; // before the next frame: drawn now, it would build every invalidated material at once
     // a microtask later: the quality key saves the preset (this callback) before the sky rebuilds its chain
-    void Promise.resolve().then(() => mods.warmup.recompileScene(renderer, { setPaused: (on) => { warmLoop.paused = on; } }))
+    void Promise.resolve().then(() => mods.warmup.recompileScene(renderer, { setPaused: (on) => { warmLoop.compiling = on; } }))
       .catch((err) => console.warn('[render] graphics-change recompile failed; frames will build shaders as drawn', err))
       .finally(() => {
         warmLoop.paused = false;
@@ -1181,19 +1181,25 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
     loading.progress('characters', 1);
     maybeWarm();
   });
-  const revealTimer = setTimeout(() => { console.warn('[loading] warm-up took too long; showing the game anyway'); reveal(); }, REVEAL_TIMEOUT_MS);
+  const revealTimedOut = () => { console.warn('[loading] warm-up took too long; showing the game anyway'); reveal(); };
+  const revealTimer = setTimeout(revealTimedOut, REVEAL_TIMEOUT_MS);
   /** Frame-loop hooks for the warm-up (warmup.ts): pause drawing, count drawn frames, run a hook before each. */
   // Paused from the start: a frame drawn before the warm-up (the loading screen covers the canvas anyway) built every
   // visible material synchronously in one frame (~1.3 s main-thread stall at 2× DPR, the browser froze). The warm-up
   // compiles them time-sliced instead and unpauses; reveal() unpauses too, in case the warm-up never ran.
-  const warmLoop = { paused: true, left: 0, before: null as (() => void) | null, done: null as (() => void) | null };
+  // `compiling`: a scene-pass compile (warmup.compileScenePass) has the renderer's target/MRT/context borrowed. Only the
+  // compile itself clears it: reveal() (the timeout) clearing a shared pause flag mid-compile drew real frames with the
+  // borrowed state, building the post chain's pipelines for the MRT scene target (WebGPU "Color target has no
+  // corresponding fragment stage output"), and every command buffer after that was invalid: a frozen black screen.
+  const warmLoop = { paused: true, compiling: false, left: 0, before: null as (() => void) | null, done: null as (() => void) | null };
   function maybeWarm() {
     if (warmStarted || !snap || !map.length || !charsReady) return;
     warmStarted = true;
     // One normal frame first so the camera already sits behind the player.
     requestAnimationFrame(() => {
       const loop = {
-        setPaused: (on: boolean) => { warmLoop.paused = on; },
+        // the compile's end also lifts the loading-screen pause: the warm frames below draw
+        setPaused: (on: boolean) => { warmLoop.compiling = on; if (!on) warmLoop.paused = false; },
         frames: (n: number, before?: () => void) => new Promise<void>((done) => {
           warmLoop.before = before ?? null; warmLoop.left = n; warmLoop.done = done;
         }),
@@ -1933,6 +1939,8 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
       mapDef: () => mapDef,
       humanId: () => humanId,
       renderInfo: () => renderer.info(),
+      /** The reveal timeout firing now (tests/e2e/revealRace.spec.ts: a slow load timing out mid shader compile). */
+      revealTimeout: revealTimedOut,
       /** Wildlife: drawn instances per species / swarm, and live agents (incl. hidden + off-screen) per species. */
       critters: () => {
         const c = renderer.world.critters;
@@ -2418,7 +2426,7 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
     }
     fpv.applyShake(dt, bobSpeed); // visual only: the aim ray above was taken without it
     probe.lap(S.hudFx);
-    if (!warmLoop.paused) {
+    if (!warmLoop.paused && !warmLoop.compiling) {
       warmLoop.before?.();
       renderer.blur.ctx = kc ? 'killcam' : spectating ? 'spectate' : 'play'; // motion blur per context (Settings → Video)
       probe.skip();

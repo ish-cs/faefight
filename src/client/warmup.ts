@@ -3,7 +3,7 @@ import type { Renderer } from './render';
 
 /** What the warm-up needs from the game's frame loop (main.ts). */
 export type WarmLoop = {
-  /** Stop drawing the scene (the loading screen covers the canvas) while the renderer state is borrowed. */
+  /** Stop drawing the scene while the renderer state is borrowed. Nothing else may resume drawing until this is cleared. */
   setPaused(on: boolean): void;
   /** Resolves after `n` more drawn frames; `before` runs right before each is drawn. */
   frames(n: number, before?: () => void): Promise<void>;
