@@ -446,7 +446,7 @@ export class Bot {
   private tipSince: number | null = null;
   private tipSwim: Vec3 | null = null;
   /** A loot bag I've been walking to without getting closer (doLoot), and bags given up on that way until `until`. */
-  private lootTry: { pos: Vec3; best: number; at: number } | null = null;
+  private lootTry: { pos: Vec3; best: number; at: number; seen: number } | null = null;
   private lootBans: { pos: Vec3; until: number }[] = [];
   /** Drew my dry sniper at the counter for its box (until then it stays in hand). */
   private restockDrawUntil = 0;
@@ -1588,8 +1588,9 @@ export class Bot {
       // The kill leader is the threat to stop (strength.leaderFocus).
       eff /= 1 + this.leaderFocus(view, e);
       if (this.shutInIgnored(view, e, d)) continue;
-      // Whoever just hit me comes first (aim.hurtSec): answer them, not someone I'd only stare at.
-      if (this.answering(view, e.id)) eff = 0;
+      // Whoever just hit me (aim.hurtSec) ranks like a rival one death from out: answered ahead of anyone I'd only stare
+      // at, but not ahead of a closer sealed rival I'm finishing (eff 0 here cost mixed ×120 12 decided games).
+      if (this.answering(view, e.id)) eff = Math.min(eff, d / this.P.drive.sealedFocus);
       if (e.alive && eff < pickD) { enemy = e; enemyDist = d; pickD = eff; }
     }
     // Off any island (a bridge, a pier): from wherever that walk starts (a dock off a dead rival's island is not home;
@@ -3302,7 +3303,10 @@ export class Bot {
     if (!bag) { this.nextScoreAt = c.view.now; return IDLE; }
     // Walking at it LOOT_STALL_SEC without getting closer (a bag on a deck I can't get onto, past an edge): give it up a while.
     const now = c.view.now, d = dist2D(bag, c.me.pos), t = this.lootTry;
-    if (!t || dist2D(t.pos, bag) > 1 || d < t.best - 0.5) this.lootTry = { pos: clone(bag), best: Math.min(d, t && dist2D(t.pos, bag) <= 1 ? t.best : Infinity), at: now };
+    // (A fresh try when I come back to it after doing something else: the clock only runs while I walk at it.)
+    const same = !!t && dist2D(t.pos, bag) <= 1 && now - t.seen <= 1;
+    if (t) t.seen = now;
+    if (!t || !same || d < t.best - 0.5) this.lootTry = { pos: clone(bag), best: Math.min(d, same ? t!.best : Infinity), at: now, seen: now };
     else if (now - t.at > LOOT_STALL_SEC && d > 1) {
       this.lootBans.push({ pos: clone(bag), until: now + LOOT_BAN_SEC });
       this.lootTry = null; this.nextScoreAt = now;
