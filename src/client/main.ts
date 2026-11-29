@@ -35,7 +35,7 @@ import { loadGameModules, preloadGame } from './gameModules';
 import { InputAccumulator } from './inputAccum';
 import { InputController } from './input';
 import { ScopeSway } from './scopeSway';
-import { ACTIONS, activeKeymap, bindingLabel, isAction, type Action } from './keymap';
+import { ACTIONS, activeKeymap, bindingLabel, isAction } from './keymap';
 import { loadingScreen as loadingOverlay } from './loading';
 import { releaseTitle, startTitle } from './title/backdrop';
 import { LobbyUi, MapPicker, renderMapThumb } from './lobbyUi';
@@ -139,16 +139,6 @@ function pauseButton(icon: string, label: string, cls: string) {
   span.textContent = label;
   b.append(span);
   return b;
-}
-
-/** One-line key help from the live keymap (follows rebinding). */
-function keyHelp(): string {
-  const k = (a: Action) => bindingLabel(activeKeymap(), a).split(' / ')[0];
-  const move = (['forward', 'left', 'back', 'right'] as Action[]).map(k).join('');
-  const slots = ACTIONS.filter((a) => a.group === 'Hotbar').map((a) => k(a.id));
-  const slotText = slots.join('') === '123456789' ? '1–9' : slots.join(' ');
-  return `${move} move · ${k('sprint')} sprint · ${k('jump')} jump · Click fire / place / throw · ${k('aim')} aim · ${k('reload')} reload · ${k('interact')} interact · ${k('chat')} chat · hold ${k('emote')} emotes · ${k('camera')} first person · ${k('mute')} mute<br>`
-    + `${slotText} or wheel pick hotbar slot · ${k('drop')} drop (Ctrl/Shift+${k('drop')} stack) · ${k('inventory')} drag to reorder · hold ${k('scoreboard')} scoreboard · ${k('rotateLeft')}/${k('rotateRight')} rotate piece · ${k('freePlace')} free-place`;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -772,10 +762,6 @@ function showMenu() {
   codeIn.onkeydown = (e) => { if (e.key === 'Enter') doJoin(); };
   nameIn.onkeydown = (e) => { if (e.key === 'Enter') (codeIn.value.trim() ? doJoin() : hostBtn.click()); };
 
-  const keys = document.createElement('div');
-  keys.className = 'keys';
-  keys.innerHTML = keyHelp();
-  const unsub = settings.subscribe(() => { if (keys.isConnected) keys.innerHTML = keyHelp(); else unsub(); });
   const howBtn = document.createElement('button');
   howBtn.className = 'btn menu-settings';
   howBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5"/><path d="M9.3 9a2.8 2.8 0 0 1 5.4 1c0 1.9-2.7 2.4-2.7 4"/><circle cx="12" cy="17.6" r=".6" fill="currentColor"/></svg><span>How to play</span>';
@@ -862,7 +848,7 @@ function showMenu() {
   const body = document.createElement('div');
   body.className = 'home-body';
   body.append(solo, side);
-  card.append(head, body, status, keys);
+  card.append(head, body, status);
   menu.append(card);
   app.append(menu);
   if (!currentIsChromium()) menu.append(chromeBanner());
