@@ -72,7 +72,7 @@ describe('refreshSkip', () => {
     expect(refreshSkipStats.why.matrix).toBeGreaterThan(0);
   });
 
-  it('skips skinned and batched meshes when marking', () => {
+  it('skips skinned meshes when marking', () => {
     const g = new THREE.Group();
     const sk = new THREE.SkinnedMesh(new THREE.BoxGeometry(), new THREE.MeshStandardNodeMaterial());
     const plain = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardNodeMaterial());
