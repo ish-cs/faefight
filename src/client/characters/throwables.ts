@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import type { HotbarItem, UtilityKind } from '../../sim/types';
+import type { HeldKind, UtilityKind } from '../../sim/types';
 import { gunMaterial, metalMat, tinted, type Part } from './weapons';
 
 /**
@@ -13,9 +13,8 @@ import { gunMaterial, metalMat, tinted, type Part } from './weapons';
 
 export type ThrowKind = 'grenade' | UtilityKind;
 /** Held items with a model of their own (a gun's slot shows the gun; anything else is empty hands). */
-export type HeldKind = ThrowKind | 'grapple';
-export const heldKind = (item: HotbarItem | null | undefined): HeldKind | null =>
-  item === 'grenade' || item === 'smoke' || item === 'flash' || item === 'grapple' ? item : null;
+export type { HeldKind };
+export { heldKind } from '../../sim/hotbar';
 
 const STEEL = 0x6c6f72, RING = 0x9a9c9e, DARK = 0x111214;
 const BODY: Record<HeldKind, number> = { grenade: 0x48532f, flash: 0x3a3e44, smoke: 0x59614d, grapple: 0x3a3631 };

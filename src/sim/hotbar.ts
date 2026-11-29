@@ -1,5 +1,5 @@
 import { PIECES } from './constants';
-import type { HotbarItem, Inventory, PieceKind, PotionKind, UtilityKind, WeaponKind } from './types';
+import type { HeldKind, HotbarItem, Inventory, PieceKind, PotionKind, UtilityKind, WeaponKind } from './types';
 import { setUtil, utilCount } from './utility';
 
 /**
@@ -16,6 +16,9 @@ const PIECE_KINDS = Object.keys(PIECES) as PieceKind[];
 export const POTION_KINDS: readonly PotionKind[] = ['shieldSmall', 'shieldBig', 'healPotion', 'speedPotion'];
 /** Order used when filling slots for kinds that arrived without a slot (e.g. debug grants). */
 export const HOTBAR_ITEMS: readonly HotbarItem[] = [...GUNS, ...PIECE_KINDS, 'grenade', 'charge', 'medkit', 'trap', ...POTION_KINDS, 'grapple', 'smoke', 'flash'];
+/** The slot's item when it has a hand-held model that isn't a gun (grenade, smoke, flash, hook launcher), else null. */
+export const heldKind = (item: HotbarItem | null | undefined): HeldKind | null =>
+  item === 'grenade' || item === 'smoke' || item === 'flash' || item === 'grapple' ? item : null;
 export const isUtilItem = (k: unknown): k is UtilityKind => k === 'smoke' || k === 'flash';
 
 export const isGunItem = (k: unknown): k is HotbarGun => (GUNS as readonly unknown[]).includes(k);

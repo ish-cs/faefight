@@ -94,7 +94,7 @@ export type AvatarFrame = {
   alive: boolean;
   equipped: WeaponKind;
   /** The selected hotbar item when it has a model but isn't a gun (grenade, smoke, flash, hook launcher); known for
-   * players whose hotbar we receive (ourselves, or everyone on the host). */
+   * everyone: from the hotbar where we have it (ourselves, a followed player, everyone on the host), else the wire `held`. */
   held?: HotbarItem | null;
   blinkHidden: boolean; // invulnerability blink
   /** Shield 0..100, drawn as a thin blue bar over the name tag (everyone's is visible). */
@@ -869,7 +869,7 @@ export class CharacterSystem {
         a.lodOnScreen = this.frustum.intersectsSphere(_sphere);
       }
       a.update({
-        pos: m.pos, vel: m.vel, yaw: p.id === humanId ? localYaw : m.yaw, pitch: m.pitch, alive: p.alive, equipped: p.equipped, held: p.hotbar?.[p.selected] ?? null,
+        pos: m.pos, vel: m.vel, yaw: p.id === humanId ? localYaw : m.yaw, pitch: m.pitch, alive: p.alive, equipped: p.equipped, held: p.hotbar?.[p.selected] ?? p.held ?? null,
         blinkHidden: simTime < p.invulnUntil && Math.floor(now / 120) % 2 === 0, shield: p.shield ?? 0,
         ads: p.ads,
         grapple: !!p.hook && p.hook.st !== 3,

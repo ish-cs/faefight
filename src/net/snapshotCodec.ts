@@ -1,5 +1,5 @@
 import { emptyInventory } from '../sim/economy';
-import { emptyHotbar } from '../sim/hotbar';
+import { emptyHotbar, heldKind } from '../sim/hotbar';
 import type { PropPose } from '../sim/props';
 import type { BotBrainInfo, MatchEvent, PieceState, PlayerState, Snapshot, Vec3 } from '../sim/types';
 
@@ -10,7 +10,7 @@ import type { BotBrainInfo, MatchEvent, PieceState, PlayerState, Snapshot, Vec3 
  * still sent so their gun renders), and floats are rounded. Everyone's shield IS sent: it is shown on name tags.
  * Stamina goes only to its owner (inside `mv`) and, like inventory and hotbar, to a dead/eliminated
  * spectator for the one player they follow (`follow`, vetted by net/interest.ts spectateTarget), plus
- * that player's bot brain when it's a bot (`brain`).
+ * that player's bot brain when it's a bot (`brain`). Others get `held` instead of the hotbar (the selected item's model).
  */
 type Private = 'inv' | 'vault' | 'loadout' | 'vaultLevel' | 'hotbar' | 'locked' | 'bloom' | 'lastShotAt' | 'burst' | 'reloadUntil' | 'reloadSec' | 'reloadMag' | 'ads' | 'stamina';
 export type NetPlayer = Omit<PlayerState, Private> & Partial<Pick<PlayerState, Private>>;
@@ -131,6 +131,10 @@ export class SnapshotEncoder {
     } else if (!own) {
       delete out.stamina;
       delete out.inv; delete out.vault; delete out.loadout; delete out.vaultLevel; delete out.hotbar; delete out.locked; delete out.doorsBlocked;
+      // What's in their hand when it isn't a gun (`equipped` covers guns), so third-person avatars draw it.
+      // Absent while empty-handed / on a gun: the binary wire sends it only when it changes.
+      const held = heldKind(p.hotbar[p.selected]);
+      if (held) out.held = held;
       // Spread/recoil bookkeeping only drives your own crosshair.
       delete out.bloom; delete out.lastShotAt; delete out.burst;
       // Host-side bookkeeping a remote client never reads for other players (keeps 8 players under budget).

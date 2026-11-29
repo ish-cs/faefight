@@ -1986,6 +1986,9 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
         selfVisible: renderer.characters.hiddenId !== humanId &&
           !!(renderer.characters as unknown as { avatars: Map<number, { group: Object3D }> }).avatars.get(humanId)?.group.visible,
       }),
+      /** Third-person avatars' in-hand model per player id (gun, grenade / smoke / flash / grapple, fists): tests/e2e/remoteHeld.spec.ts. */
+      heldModels: () => Object.fromEntries([...(renderer.characters as unknown as { avatars: Map<number, { weaponKind: string | null }> }).avatars]
+        .map(([id, av]) => [id, av.weaponKind])),
       /** Free-fly camera position while spectating (offline map thumbnails: tests/visual/mapThumbs.mjs). */
       spectateAt: (x: number, y: number, z: number) => { spectator.pos.set(x, y, z); },
       scoreboard: () => scoreboard.visible,
