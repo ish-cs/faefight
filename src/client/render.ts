@@ -378,6 +378,9 @@ export class Renderer {
    * `saver` = the power saver's veto. Applied in render() once the camera is final; changing any of them is a few
    * uniform writes, never a pipeline rebuild.
    */
+  /** Title screen (title/backdrop.ts): hold the world's clock (day/night, weather) at this match time. */
+  holdTime: number | null = null;
+
   readonly blur: { ctx: BlurContext; play: BlurLevel; spectate: SpectateBlurLevel; saver: boolean; killcamSlow: number } =
     { ctx: 'play', play: 'off', spectate: 'auto', saver: false, killcamSlow: 0 };
   private blurCtxWas: BlurContext = 'play';
@@ -726,7 +729,7 @@ export class Renderer {
     }
     if (this.debugView) { this.camera.position.copy(this.debugView.pos); this.camera.lookAt(this.debugView.look); this.camera.updateMatrixWorld(); }
     this.gunFx.casings.limit = CASING_CAP[this.world.sky.quality];
-    const simT = this.playT ?? snap?.time ?? 0;
+    const simT = this.holdTime ?? this.playT ?? snap?.time ?? 0;
     this.dayNight.frame(simT, !!snap?.suddenDeath);
     this.storm.frame(dt, this.camera, this.world.sky.quality, simT);
     this.beacons.frame(dt, settings.get().gameplay.islandBeacons);

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- FAEFight mark: a stencil "F" in crane orange on steel navy, hazard notch top right. Original art. -->
+  <rect width="64" height="64" rx="12" fill="#07131c"/>
+  <path d="M46 0h18v18z" fill="#ffc62e"/>
+  <g fill="#ff6a1f">
+    <path d="M17 12h8v40h-8z"/>
+    <path d="M28 12h21l-3 8H28z"/>
+    <path d="M28 28h15l-3 8H28z"/>
+  </g>
+</svg>

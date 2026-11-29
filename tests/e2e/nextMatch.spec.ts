@@ -60,8 +60,12 @@ test('Play again ×2: the world is drawn every match, the previous match\'s GPU 
     await page.waitForTimeout(2000);
     lums.push(await worldLum(page));
     await page.screenshot({ path: info.outputPath(`match${m}.png`) });
-    // the earlier matches' devices are gone; only this match's is alive
-    await expect.poll(devices, { timeout: 10_000 }).toEqual([...Array(m - 1).fill('destroyed'), null]);
+    // the earlier matches' devices are gone; only this match's is alive (plus the title backdrop's, destroyed when the
+    // first match started, if it ran live: ?title=live, title/backdrop.ts)
+    await expect.poll(async () => {
+      const d = await devices();
+      return { alive: d.filter((x) => x === null).length, notDestroyed: d.filter((x) => x !== null && x !== 'destroyed'), atLeast: d.length >= m };
+    }, { timeout: 10_000 }).toEqual({ alive: 1, notDestroyed: [], atLeast: true });
     if (m === 3) break;
     const me = await dbg<number>(page, 'humanId');
     for (const p of (await dbg<Snap>(page, 'snapshot')).players) if (p.id !== me) await dbg(page, 'eliminate', p.id);

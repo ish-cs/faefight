@@ -37,6 +37,7 @@ import { InputController } from './input';
 import { ScopeSway } from './scopeSway';
 import { ACTIONS, activeKeymap, bindingLabel, isAction, type Action } from './keymap';
 import { loadingScreen as loadingOverlay } from './loading';
+import { releaseTitle, startTitle } from './title/backdrop';
 import { LobbyUi, MapPicker, renderMapThumb } from './lobbyUi';
 import { installMenuNav } from './ui/menuNav';
 import { GameSettingsPanel, formatSetting } from './gameSettingsUi';
@@ -1160,6 +1161,7 @@ const REVEAL_TIMEOUT_MS = 25_000;
 
 async function startGame(backend: Backend, menu: HTMLElement, onChat?: (c: ChatUi) => void,
   end: EndCtx = { role: { kind: 'client' }, hostId: null }): Promise<Game> {
+  releaseTitle(); // the title backdrop's GPU work and memory never overlap a match
   const loading = loadingOverlay();
   loading.show('match', MATCH_PHASES);
   try {
@@ -2654,7 +2656,12 @@ async function boot() {
     const menuEl = document.querySelector<HTMLElement>('.menu');
     if (!menuEl) throw new Error('watch link: the menu is missing');
     watchBots(diff, Number(q.get('bots')) || WATCH_DEFAULT.count, storedMapChoice(), menuEl).catch((err) => console.error('[main] failed to start watch bots', err));
-  } else void loading.hide().then(firstLaunchHowTo);
+  } else {
+    audio.titleAmbience(true);
+    // The title backdrop (title/backdrop.ts) starts once the menu is revealed, so it never competes with the menu's
+    // bytes; the harbor fades in behind the menu when its first frame plays.
+    void loading.hide({ into: '.menu h1' }).then(() => { firstLaunchHowTo(); void startTitle((cam) => audio.frame(cam)); });
+  }
   preloadGame();
 }
 
