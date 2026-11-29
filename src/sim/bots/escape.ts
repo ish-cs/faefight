@@ -1,5 +1,5 @@
 import { MAP, PIECES, PIECE_DMG_MULT, PLAYER, SEAL } from '../constants';
-import { bunkerWallBoxes, type Bunker } from '../map';
+import { bunkerWallBoxes, VAULT_HALF, type Bunker } from '../map';
 import type { PieceState, Vec3, WeaponKind } from '../types';
 import { dist2D, rotateY, v3 } from '../vec';
 
@@ -49,7 +49,8 @@ export class BunkerGrid {
   /** Per cell: 0 free, 1 wall, 2+i blocked by blockers[i] (first match). */
   private readonly cells: Int32Array;
 
-  constructor(readonly bunker: Bunker, readonly blockers: PieceState[]) {
+  /** `vault`: the owner's floor safe inside this bunker (map.ts), a wall to the grid. */
+  constructor(readonly bunker: Bunker, readonly blockers: PieceState[], vault?: Vec3) {
     this.x0 = bunker.center.x - SEAL.half;
     this.z0 = bunker.center.z - SEAL.half;
     const r = PLAYER.radius;
@@ -58,6 +59,7 @@ export class BunkerGrid {
       if (b.center.y - b.half.y >= bunker.center.y + BODY_TOP) continue;
       boxes.push({ center: b.center, hx: b.half.x + r, hz: b.half.z + r, rotY: b.rotY, piece: null });
     }
+    if (vault) boxes.push({ center: vault, hx: VAULT_HALF.x + r, hz: VAULT_HALF.z + r, rotY: bunker.facingYaw, piece: null });
     for (const p of blockers) boxes.push({ center: p.pos, hx: PIECES[p.kind].w / 2 + r, hz: PIECES[p.kind].d / 2 + r, rotY: p.rotY, piece: p });
     this.cells = new Int32Array(N * N);
     for (let i = 0; i < N; i++)

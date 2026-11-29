@@ -29,9 +29,28 @@ export type IslandLayout = {
   bunker: Bunker;
   spawn: Vec3;
   generator: Vec3;
+  /** On the bunker floor against the back wall (VAULT_BACK_M in from the bunker centre); owner-only. */
   vault: Vec3;
   shop: Vec3;
 };
+
+/** The vault sits this far behind the bunker centre (bunker-local +Z): flush with the back wall's inner face. */
+export const VAULT_BACK_M = 1.63;
+/** The floor safe's half extents (1.0 × 0.7 × 0.7 m): physics PROP_HALF.vault, the bots' bunker grid, the client model. */
+export const VAULT_HALF: Vec3 = { x: 0.5, y: 0.35, z: 0.35 };
+/** Where the vault stood before it moved into the bunker (8 m in front of the island centre): the bots' yard spot. */
+export const yardSpot = (isl: IslandLayout): Vec3 => {
+  const f = forward(isl.bunker.facingYaw);
+  return v3(isl.center.x + f.x * 8, isl.groundY, isl.center.z + f.z * 8);
+};
+
+/** Inside the bunker's outer footprint (room + doorway recesses), 2D. */
+export function withinWalls(isl: IslandLayout, pos: Vec3): boolean {
+  const b = isl.bunker;
+  const l = rotateY(v3(pos.x - b.center.x, 0, pos.z - b.center.z), -b.facingYaw);
+  const h = MAP.bunker.interior / 2 + MAP.bunker.wall;
+  return Math.abs(l.x) <= h && Math.abs(l.z) <= h;
+}
 export type Box = { center: Vec3; half: Vec3; rotY: number };
 
 /** Layout templates. `harbor` is the original map; every template has a neutral center island. */
@@ -201,7 +220,8 @@ export function buildMapDef(playerCount: number, template: MapTemplate = 'harbor
       bunker: { center: bunkerCenter, facingYaw, doorways },
       spawn: bunkerCenter,
       generator: at(6, -6),
-      vault: at(8, 0),
+      // Inside the bunker, on the floor at the back wall between its two slits (user design 2026-11-29).
+      vault: at(-(r - 7) - VAULT_BACK_M, 0),
       shop: at(6, 6),
     });
 

@@ -263,7 +263,9 @@ export function* buildIslandsSteps(def: MapDef, teamColors: number[], scatter?: 
     ];
     for (const p of props) {
       const h = PROP_HALF[p.key], pos = isl[p.key];
-      const PB = new THREE.Matrix4().compose(new THREE.Vector3(pos.x, pos.y, pos.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw), new THREE.Vector3(1, 1, 1));
+      // The vault's door (+Z) faces the bunker centre (it sits against the back wall inside); the others face as before.
+      const rot = p.key === 'vault' ? Math.atan2(b.center.x - pos.x, b.center.z - pos.z) : yaw;
+      const PB = new THREE.Matrix4().compose(new THREE.Vector3(pos.x, pos.y, pos.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rot), new THREE.Vector3(1, 1, 1));
       p.build(dress, PB, new THREE.Vector3(h.x, h.y, h.z));
       const proxy = new THREE.Mesh(new THREE.BoxGeometry(h.x * 2, h.y * 2, h.z * 2), M.matte);
       proxy.position.set(pos.x, pos.y + h.y, pos.z);
@@ -273,7 +275,7 @@ export function* buildIslandsSteps(def: MapDef, teamColors: number[], scatter?: 
       root.add(proxy);
       collidables.push(proxy);
       const s = labelSprite(p.label, p.bg);
-      s.position.set(pos.x, pos.y + h.y * 2 + (p.key === 'shop' ? 1.35 : 0.55), pos.z);
+      s.position.set(pos.x, pos.y + h.y * 2 + (p.key === 'shop' ? 1.35 : p.key === 'vault' ? 0.35 : 0.55), pos.z);
       root.add(s);
     }
 

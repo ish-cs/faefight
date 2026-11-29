@@ -70,6 +70,8 @@ export type Needs = {
   /** A rival's base is wooden: worth a rocket launcher to set it on fire (medium+ bots, when rich). */
   rocket?: boolean;
   scaffolds: number; kit: number; charge: boolean; grenades?: number;
+  /** One charge to buy for the vault (stored for a trapped respawn; bots/bot.ts stashDeposit puts it in). */
+  stashCharge?: boolean;
   /** Smoke grenades / flashbangs to carry (bots/utilParams.ts). */
   smokes?: number; flashes?: number;
   /** Heals to carry (medkits + heal potions; HealParams stock). */
@@ -166,6 +168,9 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   if ((inv.pieces.scaffold ?? 0) < needs.scaffolds + (needs.build?.scaffold ?? 0) && room('scaffold')) return cash >= PIECES.scaffold.price ? 'scaffold' : null;
   // Otherwise right after the decks (before the seal kit): a strong player never heads out without one.
   if (heals === 0 && (needs.medkits ?? 0) > 0 && room('medkit') && cash >= MEDKIT.price) return 'medkit';
+  // A charge to keep in the vault for a trapped respawn (VaultParams.stashCharge), once the decks and a heal are in
+  // hand: never saved up for (it leaves the hotbar again at the vault).
+  if (needs.stashCharge && inv.charges === 0 && room('charge') && cash >= CHARGE.price + deckCost) return 'charge';
   // One smoke (then one flash) right after the first heal, when the decks are paid for too: cheap, never saved up for
   // (not while a wanted rifle is still to buy: that cash is the rifle's).
   const rifleFirst = (!!needs.rifle || !!needs.rifleSlot) && !inv.weapons.rifle;
