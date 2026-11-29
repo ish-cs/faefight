@@ -254,6 +254,7 @@ describe('fix 3b / 4b: no standing still on a bag out of reach, or on a bridge t
     expect(b.tipAct(c(100), idle)).toBeNull();
     expect(b.tipAct(c(100 + DEFAULT_BOT_PARAMS.drive.tipSec + 0.1), idle).dir.x).toBe(1);
     const d = mk([0]);
+    d.goal = 'bridge'; // decks in hand while bridging: laying, not stuck
     d.tipAct(c(100, { decks: 2 }), idle);
     expect(d.tipAct(c(120, { decks: 2 }), idle)).toBeNull();
     const cut = mk([]);
@@ -264,6 +265,41 @@ describe('fix 3b / 4b: no standing still on a bag out of reach, or on a bridge t
     sd.goTo = () => ({ dir: null });
     sd.tipAct(c(100, { sd: true }), idle);
     expect(sd.tipAct(c(110, { sd: true }), idle)).toBeNull();
+  });
+  test('r7 freezes: a goal walk safeDir holds is idle, rivals in sight out of danger, decks in hand off a bridge goal', () => {
+    const c = (now: number, o: { decks?: number; danger?: boolean } = {}) => ({
+      me: { pos: at(10, 0), alive: true, inv: { pieces: { scaffold: o.decks ?? 0 } } }, enemy: { id: 2 }, danger: o.danger ?? false,
+      home: { index: 0, center: at(-40, 0) }, view: { now, suddenDeath: false, sealed: [false], groundAt: () => 2 },
+    }) as never;
+    const mk = () => {
+      const b = bot('pro');
+      b.nav = { ...b.nav, nodeAt: () => -1, standNodes: () => [0], nodes: [{ center: at(40, 0), groundY: 2, radius: 20 }] };
+      b.goTo = (p: Vec3) => ({ dir: v3(Math.sign(p.x), 0, 0) });
+      return b;
+    };
+    const push = { dir: v3(0, 0, 1) }, T = DEFAULT_BOT_PARAMS.drive.tipSec + 0.1;
+    // Seed 7: 'collect' pushes at the water, safeDir zeroes it every tick (moveDir null), a rival 30-60 m off.
+    const s7 = mk(); s7.moveDir = null;
+    s7.tipAct(c(100), push);
+    expect(s7.tipAct(c(100 + T), push).dir.x).toBe(1);
+    // A goal walk that went somewhere last tick is a walk; danger resets the clock.
+    const w = mk(); w.moveDir = v3(0, 0, 1);
+    w.tipAct(c(100), push);
+    expect(w.tipAct(c(100 + T), push)).toBeNull();
+    const d = mk(); d.moveDir = null;
+    d.tipAct(c(100), push);
+    expect(d.tipAct(c(100 + T, { danger: true }), push)).toBeNull();
+    // Seed 78: 14 decks at its half lane's end, the goal gone to a raid: walk back; while bridging, never.
+    const s78 = mk(); s78.moveDir = null; s78.goal = 'raid';
+    s78.tipAct(c(100, { decks: 14 }), push);
+    expect(s78.tipAct(c(100 + T, { decks: 14 }), push).dir.x).toBe(1);
+    const br = mk(); br.moveDir = null; br.goal = 'bridge';
+    br.tipAct(c(100, { decks: 14 }), push);
+    expect(br.tipAct(c(100 + T, { decks: 14 }), push)).toBeNull();
+    // Decks in hand and no walk back: no swim (the decks are the way off).
+    const sw = mk(); sw.moveDir = null; sw.goal = 'raid'; sw.goTo = () => ({ dir: null });
+    sw.tipAct(c(100, { decks: 3 }), push);
+    expect(sw.tipAct(c(100 + T, { decks: 3 }), push)).toBeNull();
   });
 });
 

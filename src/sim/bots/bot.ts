@@ -425,6 +425,8 @@ export class Bot {
   private cmdKey = 0;
   private cmdAt = -Infinity;
   private lastHealDropAt = -Infinity;
+  /** Last tick tipAct took over my walk (its own walk off the tip is no reason to call me busy next tick). */
+  private tipWalkAt = -Infinity;
   private healDrops: { pos: Vec3; t: number }[] = [];
   private grid: { key: string; grid: BunkerGrid } | null = null;
   private hideFrom: { pos: Vec3; until: number } | null = null;
@@ -4148,17 +4150,23 @@ export class Bot {
     const me = c.me, now = c.view.now, S = this.P.drive.tipSec;
     this.tipSwim = null;
     const off = this.nav.nodeAt(me.pos) < 0 && c.view.groundAt(me.pos.x, me.pos.z) !== null;
-    if (!(S > 0) || !off || (me.inv.pieces.scaffold ?? 0) > 0 || c.enemy || me.hook || me.mv?.pull || !me.alive) { this.tipSince = null; return null; }
+    const decks = me.inv.pieces.scaffold ?? 0;
+    // (Decks in hand only count while bridging: r7 seed 78, a PRO 553 s at its half lane's end with 14, the goal gone to
+    // a raid that walked at the water.)
+    if (!(S > 0) || !off || (decks > 0 && this.goal === 'bridge') || c.danger || me.hook || me.mv?.pull || !me.alive) { this.tipSince = null; return null; }
     this.tipSince ??= now;
-    if (act.dir || act.build || act.shootAt || act.shop || now - this.tipSince < S) return null;
+    // Idle by what I actually did: a goal walk that safeDir held at the tip's edge last tick is no walk (mixed ×120 r7
+    // seed 7: a PRO 498 s on a deckless tip, 'collect' pushing at the water, rivals 30-60 m off in sight the whole time).
+    if ((act.dir && this.moveDir && now - this.tipWalkAt > 0.5) || act.build || act.shootAt || act.shop || now - this.tipSince < S) return null;
     let best: Vec3 | null = null, bestD = Infinity;
     for (const n of this.nav.standNodes(me.pos)) {
       const isl = this.nav.nodes[n], d = dist2D(isl.center, me.pos);
       if (d < bestD) { bestD = d; best = v3(isl.center.x, isl.groundY, isl.center.z); }
     }
     const walk = best ? this.goTo(best, isl0R(this.nav, best)) : null;
+    this.tipWalkAt = now;
     if (walk?.dir) return { ...walk, sprint: true };
-    if (c.view.suddenDeath || c.view.sealed[c.home.index]) return null;
+    if (decks > 0 || c.view.suddenDeath || c.view.sealed[c.home.index]) return null;
     this.tipSwim = norm(flat(sub(c.home.center, me.pos)));
     return { dir: this.tipSwim, sprint: true };
   }

@@ -802,15 +802,16 @@ export class Nav {
     const now = this.view.now;
     const side = now - this.detour.at < DETOUR_KEEP_SEC ? this.detour.sign : 0;
     const order = side ? [...DETOURS.filter((a) => Math.sign(a) === side), ...DETOURS.filter((a) => Math.sign(a) !== side)] : DETOURS;
-    for (const maxDrop of [MAX_DROP, Infinity]) {
+    passes: for (const maxDrop of [MAX_DROP, Infinity]) {
       if (ok(dir, maxDrop)) return dir;
       for (const a of order) {
         const d = rotateY(dir, a);
         if (!ok(d, maxDrop)) continue;
         if (side && Math.sign(a) !== side) {
           // Round the other side again so soon: a dead end both ways (a pocket on the rim, a goal across the water).
-          // Stop and let the goal think again, rather than pace back and forth along the edge.
-          if (now - this.detour.swapAt < DETOUR_KEEP_SEC) return null;
+          // Stop and let the goal think again, rather than pace back and forth along the edge. Not before the hurtful
+          // drop straight on was looked at (r7 seed 28: a PRO 448 s on top of its own sandbag stack, 5 m up).
+          if (now - this.detour.swapAt < DETOUR_KEEP_SEC) { if (maxDrop !== Infinity) continue passes; return null; }
           this.detour.swapAt = now;
         }
         this.detour.sign = Math.sign(a); this.detour.at = now;
