@@ -235,6 +235,18 @@ function buildPurchase(inv: Inventory, needs: Needs, room: (k: PieceKind) => boo
   return null;
 }
 
+/**
+ * A plan that picks an item the shop then refuses: warn once per (item, reason) per process. Plans run every think, so
+ * a warning per plan was log spam (replay 4146f0: 72 warnings in one match, the same 'charge: Hotbar full').
+ */
+const warnedPlans = new Set<string>();
+function warnPlanOnce(item: ShopItem, reason: string | undefined): void {
+  const key = `${item}:${reason}`;
+  if (warnedPlans.has(key)) return;
+  warnedPlans.add(key);
+  console.warn(`shoppingPlan: chose ${item} but buy failed: ${reason} (further ${item}/${reason} plan failures not logged)`);
+}
+
 const ESSENTIAL: ShopItem[] = ['pistol', 'charge', 'ammo', 'scaffold', 'metal', 'wood'];
 
 /** Purchases affordable now in order, what they cost, and whether they cover every essential need. */
@@ -254,7 +266,7 @@ export function shoppingPlan(
     const r = buy(sim, { buy: item }, levels);
     n.genLevel = levels[p.island];
     if (!r.ok) {
-      console.warn(`shoppingPlan: chose ${item} but buy failed: ${r.reason}`);
+      warnPlanOnce(item, r.reason);
       break;
     }
     items.push(item);

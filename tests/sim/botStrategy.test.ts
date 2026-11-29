@@ -307,6 +307,43 @@ describe('game sense', () => {
     expect(insideBunker(map[0].bunker, at)).toBe(false);
   });
 
+  test('same, with a full hotbar (replay 4146f0): gives up its least-wanted slot at the shop, buys the charge, blasts a plug', () => {
+    const self = armed(0, 0, add(map[0].shop, v3(2, 0, 0)));
+    self.vault.cash = 600;
+    self.inv.weapons.smg = { mag: WEAPONS.smg.mag, spare: 90 };
+    self.equipped = 'smg';
+    self.inv.grapples = 3;
+    const pieces: PieceKind[] = ['sandbags', 'wood', 'metal', 'steel', 'scaffold', 'ramp'];
+    for (const k of pieces) self.inv.pieces[k] = 3;
+    self.hotbar = ['pistol', 'smg', ...pieces, 'grapple'].slice(0, self.hotbar.length) as typeof self.hotbar;
+    expect(self.hotbar.includes(null)).toBe(false);
+    const plugged = plugs(0, 'steel');
+    const view = makeView(self, { pieces: plugged, sealed: [true, false, false, false] });
+    const bot = new Bot(0, 'hard', mulberry32(4), preset('Turtle'));
+    const log = { charges: [] as Vec3[], nades: [] as PlayerInput[] };
+    const dropped: string[] = [];
+    let refused = 0;
+    const warn = console.warn, warnings: string[] = [];
+    console.warn = (...a: unknown[]) => { warnings.push(a.join(' ')); };
+    try {
+      for (let i = 0; i < 40 * TICK_HZ && !log.charges.length; i++) {
+        const inp = bot.think(view);
+        if (inp.drop && inp.select !== null && inp.select !== undefined) {
+          const k = self.hotbar[inp.select]!;
+          dropped.push(k);
+          self.hotbar[inp.select] = null;
+          if (k === 'pistol') delete self.inv.weapons.pistol;
+        }
+        if (inp.shop?.buy === 'charge' && dist2D(self.pos, map[0].shop) <= ECONOMY.interactRadius && self.hotbar.every((k) => k !== null)) refused++;
+        richStep(view, inp, log);
+      }
+    } finally { console.warn = warn; }
+    expect(dropped).toEqual(['pistol']); // the spare pistol (an smg in hand) is worth least; kit, decks, grapple kept
+    expect(refused).toBe(0); // the buy waits for the slot instead of being refused 'Hotbar full'
+    expect(log.charges.length).toBe(1);
+    expect(warnings.filter((w) => w.includes('Hotbar full'))).toEqual([]);
+  });
+
   test('own bunker sealed (dying now = out): unsealing outranks hunting a sealed rival, unless an enemy is on me', () => {
     const scores = (P: BotParams, enemyAt: number | null) => {
       const self = armed(0, 0, onIsland(0, 14));
