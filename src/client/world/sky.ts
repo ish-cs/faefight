@@ -333,8 +333,6 @@ export class SkyLighting {
   shadowCacheEnabled = true;
   private shadowCache: CascadeCacheState | null = null;
   private cacheAnchor = { pos: new THREE.Vector3(), dir: new THREE.Vector3(), tmp: new THREE.Vector3() };
-  /** cascade schedule knobs (debug / A/B harnesses: tests/visual/ultraCost.mjs) */
-  readonly shadowSchedule = SHADOW_CACHE;
   /** far-cascade renders skipped / done (debug) */
   readonly shadowCacheStats = { skipped: 0, rendered: 0 };
   private nearFrame = 0;
