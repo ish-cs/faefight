@@ -22,11 +22,17 @@ export const hasAmmo = (inv: Inventory, g: WeaponKind) => {
 export const ownsGun = (inv: Inventory) => GUNS.some((g) => hasAmmo(inv, g));
 export const isHard = (kind: PieceKind) => HARD.includes(kind);
 
-/** Best gun to hold at this range ('fists' if none has ammo); the shotgun inside `close` m, the sniper from `sniperM` m. */
+/**
+ * Best gun to hold at this range ('fists' if none has ammo); the shotgun inside `close` m, the sniper from `sniperM` m.
+ * Otherwise the first gun in GUNS order that still reaches (range within 95% of its range: the bot's fire gate), else the
+ * longest-reaching gun I have (replay 44dc7b: a Hard bot held its SMG at 50 m and never fired back, pistol unused).
+ */
 export function bestGun(inv: Inventory, range: number, close = 8, sniperM = Infinity): WeaponKind {
   if (range < close && hasAmmo(inv, 'shotgun')) return 'shotgun';
   if (range >= sniperM && hasAmmo(inv, 'sniper')) return 'sniper';
-  return GUNS.find((g) => hasAmmo(inv, g)) ?? 'fists';
+  const have = GUNS.filter((g) => hasAmmo(inv, g) && g !== 'sniper');
+  if (have.length === 0) return hasAmmo(inv, 'sniper') ? 'sniper' : 'fists';
+  return have.find((g) => range <= WEAPONS[g].range * 0.95) ?? have.reduce((a, g) => (WEAPONS[g].range > WEAPONS[a].range ? g : a));
 }
 
 /** How many doorways the carried pieces can plug (two sandbags stack to one). */

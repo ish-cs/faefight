@@ -685,6 +685,7 @@ export class Bot {
     const foeDist = foe ? dist2D(foe.pos, me.pos) : Infinity;
     const hittingMe = !!foe && this.mem.lastHurtBy === foe.id && now - this.mem.lastHurtAt < 3;
     let scratch = false, across = false;
+    const foeShielded = !!foe && (foe.spawnProtected || foe.invulnUntil > now);
     if (foe) {
       // Past where my gun still does real damage (falloff floor), don't give my position away for scratches,
       // unless they're the one shooting at me.
@@ -764,7 +765,9 @@ export class Bot {
       const scoped = me.equipped === 'sniper' && me.ads;
       const r = this.aim.track(now, dt, eye, add(foe.pos, v3(0, aimY, 0)), foe.id, cur, scoped ? this.P.sniper.scopeAim[this.difficulty] : 1);
       look = r;
-      fire = r.ready && r.onTarget && gunReady(foeDist) && !scratch && !across && !this.burstRest(now, me, foeDist);
+      // Spawn-protected (invulnerable): shots do nothing, so keep the aim on them and hold fire (a top-up reload is
+      // allowed below) until the protection ends (replay 44dc7b: a PRO emptied 22 SMG rounds into a protected player).
+      fire = r.ready && r.onTarget && gunReady(foeDist) && !scratch && !across && !foeShielded && !this.burstRest(now, me, foeDist);
       // Sniper: scoped in, then on target for sniper.steadySec before the shot (a steady shot, not a hip flick).
       if (me.equipped === 'sniper') {
         const steady = scoped && r.ready && r.onTarget && gunReady(foeDist) && !across;
@@ -816,7 +819,7 @@ export class Bot {
     if (slot) fire = false;
     // An empty mag gets reloaded whoever is in sight (a full one only tops up when nobody is).
     const reload = !slot && !!ammo && me.reloadUntil === 0 && ammo.spare > 0 &&
-      (ammo.mag === 0 || (!enemy && ammo.mag < WEAPONS[me.equipped].mag * 0.6));
+      (ammo.mag === 0 || ((!enemy || foeShielded) && ammo.mag < WEAPONS[me.equipped].mag * 0.6));
 
     // Movement: stuck recovery, then never step toward water.
     // Lining up a crossing: stand still for the shot (walking on would only take me off the edge).
