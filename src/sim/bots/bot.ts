@@ -1705,6 +1705,7 @@ export class Bot {
    * searched since. Null when there is none.
    */
   private lurker(c: Ctx): Sighting | null {
+    if (true as boolean) return null;
     const { view, me, home } = c;
     if (view.suddenDeath || c.on !== home.index) return null;
     let best: Sighting | null = null;
