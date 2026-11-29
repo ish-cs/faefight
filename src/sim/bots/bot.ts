@@ -1581,6 +1581,28 @@ export class Bot {
   }
 
   /**
+   * Is a hook worth its price for the crossing I have to make (else I bridge it)? Worth it when the decks it saves
+   * are worth hook.crossWorth × its price, when I'm chasing a sealed-out rival (Hard/PRO: they move, a bridge is
+   * slow), or when the far side stands a ledge above mine. Bought only with the cash for the decks that still have
+   * to go out before the hook reaches (preDecks) on top of it: the hook never eats the bridge it needs.
+   */
+  private crossHook(c: Ctx, total: number): { preDecks: number } | null {
+    if (c.bridgeTo === null) return null;
+    const H = this.P.hook, d = this.difficulty;
+    const missing = this.scaffoldsNeeded(c) - (c.me.inv.pieces.scaffold ?? 0);
+    if (missing <= 0 || total < H.crossBuyAt[d]) return null;
+    const reach = Math.min(H.crossMax, (c.view.hookRange ?? GRAPPLE.range) - 0.5) - 1 - H.crossInset;
+    const preDecks = this.hookLaunch(c.view, c.me, this.nav.nodeAt(c.me.pos), c.home.index, c.bridgeTo, true) !== null ? 0
+      : Math.max(0, missing - Math.floor(reach / SCAFFOLD_STEP));
+    if (total < GRAPPLE.price + preDecks * PIECES.scaffold.price) return null;
+    const saved = (missing - preDecks) * PIECES.scaffold.price;
+    const skilled = d === 'hard' || d === 'pro';
+    const from = this.nav.nodes[c.bridgeFrom], to = this.nav.nodes[c.bridgeTo];
+    const ledge = !!from && !!to && to.groundY - from.groundY > 1.5;
+    return saved >= H.crossWorth[d] * GRAPPLE.price || (skilled && c.hunt !== null) || ledge ? { preDecks } : null;
+  }
+
+  /**
    * A rival's wooden base worth a rocket (3+ flammable pieces of one owner within 5 m, none burning yet) in
    * rocket range; returns where to aim, or null. Medium+ only, one rocket per TORCH_GAP.
    */
@@ -1632,8 +1654,11 @@ export class Bot {
       hardKit: this.P.drive.hardKit[this.difficulty],
       cheapKit: this.P.discipline.cheapKit[this.difficulty] > 0,
       // A hook instead of buying a bridge's worth of scaffolds (one already carried: bridge it as before).
-      grapple: c.bridgeTo !== null && (c.me.inv.pieces.scaffold ?? 0) < this.scaffoldsNeeded(c) && total >= this.P.hook.crossBuyAt[this.difficulty] ? 'cross'
-        : total >= this.P.hook.buyAt[this.difficulty] ? 'rich' : undefined,
+      // (crossHook: only when the hook is worth more than the decks it saves; otherwise I bridge it.)
+      ...((): Pick<Needs, 'grapple' | 'hookPreDecks'> => {
+        const x = this.crossHook(c, total);
+        return x ? { grapple: 'cross', hookPreDecks: x.preDecks } : { grapple: total >= this.P.hook.buyAt[this.difficulty] ? 'rich' : undefined };
+      })(),
       genLevel: c.view.genLevels?.[c.home.index],
       build: this.buildNeeds(c, total),
       combatKit: this.combatKit(c),

@@ -80,6 +80,8 @@ export type Needs = {
   cheapKit?: boolean;
   /** Carry a grappling hook: 'cross' (a crossing to make: bought before scaffolds), 'rich' (spare cash). */
   grapple?: 'cross' | 'rich';
+  /** With grapple 'cross': decks to lay before the hook reaches the far side (their cash is kept back from the hook). */
+  hookPreDecks?: number;
   /** Spike traps to carry (on top of the ones standing). */
   traps?: number;
   /** Pieces wanted for building (fortifications, combat cover, bridge walls) on top of the seal kit. */
@@ -153,7 +155,9 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   const heals = inv.medkits + (inv.potions.healPotion ?? 0);
   const deckCost = Math.max(0, needs.scaffolds + (needs.build?.scaffold ?? 0) - (inv.pieces.scaffold ?? 0)) * PIECES.scaffold.price;
   if (heals === 0 && (needs.medkits ?? 0) > 0 && room('medkit') && cash >= MEDKIT.price + deckCost) return 'medkit';
-  if (needs.grapple === 'cross' && !inv.grapples && room('grapple')) return cash >= GRAPPLE.price ? 'grapple' : null;
+  // A hook for a crossing when the cash covers it and the decks still to lay before it reaches (never saved up for:
+  // short of that, the decks come first and the hook on a later visit).
+  if (needs.grapple === 'cross' && !inv.grapples && room('grapple') && cash >= GRAPPLE.price + (needs.hookPreDecks ?? 0) * PIECES.scaffold.price) return 'grapple';
   if ((inv.pieces.scaffold ?? 0) < needs.scaffolds + (needs.build?.scaffold ?? 0) && room('scaffold')) return cash >= PIECES.scaffold.price ? 'scaffold' : null;
   // Otherwise right after the decks (before the seal kit): a strong player never heads out without one.
   if (heals === 0 && (needs.medkits ?? 0) > 0 && room('medkit') && cash >= MEDKIT.price) return 'medkit';
@@ -187,7 +191,8 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   if (style.invest && genPrice !== null && cash >= genPrice + WEAPONS.smg.price) return 'genUpgrade';
   if (!inv.weapons.smg && !inv.weapons.rifle && !style.longGun && !style.noSmg && room('smg') && cash >= WEAPONS.smg.price) return 'smg';
   if (!inv.weapons.rifle && room('rifle') && cash >= WEAPONS.rifle.price) return 'rifle';
-  if (needs.grapple && !inv.grapples && room('grapple')) return cash >= GRAPPLE.price ? 'grapple' : null;
+  // Spare cash: a hook on top of the decks still to buy (never saved up for: the extras after it don't wait on it).
+  if (needs.grapple && !inv.grapples && room('grapple') && cash >= GRAPPLE.price + deckCost) return 'grapple';
   if (needs.rocket && !inv.weapons.rocket && canAdd(p.hotbar, 'rocket') && cash >= WEAPONS.rocket.price + 200) return 'rocket';
   // Extras only when there's a hotbar slot for them (a full hotbar makes the shop refuse: retrying every tick).
   if (inv.grenades < (needs.grenades ?? 0) && room('grenade')) return cash >= GRENADE.price ? 'grenade' : null;
