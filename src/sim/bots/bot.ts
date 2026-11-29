@@ -4449,13 +4449,13 @@ export class Bot {
         const w = sneak?.at ?? hide.reduce((a, p) => (dist2D(p, me.pos) + dist2D(p, t.pos) < dist2D(a, me.pos) + dist2D(a, t.pos) ? p : a));
         this.turretSneak = { id: t.id, at: w, reached: false };
         const walk = this.goTo(w, 1.0);
-        if (walk.dir) return { ...walk, sprint: true };
+        if (walk.dir) return walk;
         this.turretSneak.reached = true;
       }
     }
     if (charge) {
       const walk = this.goTo(foot, 0.9);
-      if (walk.dir) return { ...walk, sprint: true };
+      if (walk.dir) return walk;
       const facing = Math.abs(wrapAngle(me.yaw - lookAt(eye, t.pos).yaw)) < 0.15;
       if (facing && me.busyUntil <= now) {
         this.retreat = { from: t.pos, until: now + 3.5 };
@@ -4467,12 +4467,12 @@ export class Bot {
     // Closing in to shoot it with what reaches (Medium; a guard or one I sneaked up on, Hard+): no line yet, just walk.
     if (lvl === 1 || !outGun) {
       if (g === 'fists' || (lvl >= 2 && !guard && !(this.turretSneak?.id === t.id && this.turretSneak.reached))) return null;
-      if (!clear) return guard || this.turretSneak?.id === t.id ? { ...this.goTo(foot, Math.min(reach * 0.8, TURRET.range - 6)), sprint: true } : null;
+      if (!clear) return guard || this.turretSneak?.id === t.id ? this.goTo(foot, Math.min(reach * 0.8, TURRET.range - 6)) : null;
       this.turretShot = { d: bd, rocket: false, nade: null };
       if (bd > reach * 0.9 && (guard || this.turretSneak?.id === t.id)) return { ...this.goTo(foot, reach * 0.8), shootAt: at };
       return { ...act, ...first, shootAt: at };
     }
-    if (!clear) return { ...this.goTo(foot, TURRET.range + 4), sprint: true };
+    if (!clear) return this.goTo(foot, TURRET.range + 4);
     this.turretShot = { d: bd, rocket: false, nade: null };
     // Walking up to it: keep going until just outside its reach, then hold there and shoot it out.
     if (!inRange && bd > TURRET.range + 8) return guard ? { ...this.goTo(foot, TURRET.range + 4), shootAt: at } : { ...act, ...first, shootAt: at };
