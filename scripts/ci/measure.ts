@@ -116,6 +116,8 @@ type SeatOut = {
   archetype?: string; traits?: Record<string, number>; damage?: number; seals?: number;
   /** Vault use (read off snapshots, so it works on any ref): deposits, $ banked, shop buys paid from the vault, respawn restocks. */
   deposits?: number; banked?: number; vaultPaid?: number; restocks?: number; interest?: number; vaultLv?: number;
+  /** Rifle buys (tool): times a rifle appeared while alive with inv+vault cash down >= $250 that tick; first buy time (s). */
+  rifleBuys?: number; rifleFirstT?: number | null;
   /**
    * Frozen bot: longest stretch (s) alive with a rival still in the game without moving > FROZEN_M (2D), before sudden
    * death and from it on; frozenAt: when the longest pre-sudden-death one started. Not counted: a breakout countdown,
@@ -304,8 +306,9 @@ async function runOne(scenario: Scenario, seed0: number, paramsPath: string | nu
     difficulty: d, kills: 0, deaths: 0, aliveSec: 0, attackSec: 0, idleHome: 0, longestHomeIdle: 0, hitDists: [], eliminatedAt: null,
     archetype: brains[i]?.personality?.archetype, traits: brains[i]?.personality?.traits, damage: 0, seals: 0, healsGot: 0, healsUsed: 0, healsUsedFight: 0, lowHpDeaths: 0,
     deposits: 0, banked: 0, vaultPaid: 0, restocks: 0, interest: 0, vaultLv: 1, frozenMax: 0, frozenAt: 0, frozenMaxSd: 0,
-    hits: 0, headshots: 0, rifleHits: 0, elimsBy: 0, inGameSec: 0,
+    hits: 0, headshots: 0, rifleHits: 0, elimsBy: 0, inGameSec: 0, rifleBuys: 0, rifleFirstT: null,
   }));
+  const lastRifle = new Map<number, boolean>(), lastAliveR = new Map<number, boolean>();
   const still = new Map<number, { x: number; z: number; t: number; note?: string }>();
   let lastAction = 0, deadAir = 0, deadAirAt = 0;
   type HealSeen = { alive: boolean; n: number; healAt: unknown; drinking: { kind: string } | null; lowSince: number | null; hurtAt: number };
@@ -396,6 +399,10 @@ async function runOne(scenario: Scenario, seed0: number, paramsPath: string | nu
         else if (dv < 0 && di <= 0) s.vaultPaid!++;
         s.vaultLv = Math.max(s.vaultLv ?? 1, (p as { vaultLevel?: number }).vaultLevel ?? 1);
       }
+      { const has = !!p.inv.weapons.rifle;
+        if (s && b && p.alive && lastAliveR.get(p.id) && has && lastRifle.get(p.id) === false && p.inv.cash + p.vault.cash - b[0] - b[1] <= -250) {
+          s.rifleBuys!++; if (s.rifleFirstT === null || s.rifleFirstT === undefined) s.rifleFirstT = snap.time; }
+        lastRifle.set(p.id, has); lastAliveR.set(p.id, p.alive); }
       lastCash.set(p.id, [p.inv.cash, p.vault.cash]);
     }
     if (trackMoves) for (const p of snap.players) {
@@ -624,6 +631,8 @@ export type ScenarioSummary = {
   build?: Record<string, BuildSummary>;
   /** Vault use per game (all seats together). */
   vault: { deposits: number; banked: number; vaultPaid: number; restocks: number; interest: number; upgrades: number };
+  /** Rifle buys (tool), by tier: buys per game, % of seat-games that bought one, median / mean first-buy time (s). */
+  rifle?: Record<string, { buysPerGame: number; boughtPct: number; firstMedianSec: number | null; firstMeanSec: number | null; seats: number }>;
   shipCheck: { pass: boolean | null; checks: Check[] };
   /**
    * Stalls (absent on old shard files): the longest frozen bot (s) before sudden death, where (seed, seat, start), and
@@ -772,6 +781,17 @@ export function summarize(scenario: Scenario, games: GameOut[]): ScenarioSummary
       const per = (k: 'deposits' | 'banked' | 'vaultPaid' | 'restocks' | 'interest') => seats.reduce((a, x) => a + (x[k] ?? 0), 0) / Math.max(1, games.length);
       const upgrades = seats.reduce((a, x) => a + ((x.vaultLv ?? 1) - 1), 0) / Math.max(1, games.length);
       return { deposits: per('deposits'), banked: per('banked'), vaultPaid: per('vaultPaid'), restocks: per('restocks'), interest: per('interest'), upgrades };
+    })(),
+    rifle: (() => {
+      const g = Math.max(1, games.length), o: Record<string, never> = {};
+      for (const t of ['all', 'pro', 'hard', 'medium', 'easy']) {
+        const xs = seats.filter((x) => t === 'all' || x.difficulty === t);
+        if (!xs.length) continue;
+        const f = xs.map((x) => x.rifleFirstT).filter((v): v is number => typeof v === 'number').sort((a, b) => a - b);
+        o[t] = { buysPerGame: Math.round(1000 * xs.reduce((a, x) => a + (x.rifleBuys ?? 0), 0) / g) / 1000, boughtPct: Math.round(1000 * f.length / xs.length) / 10,
+          firstMedianSec: f.length ? Math.round(f[Math.floor(f.length / 2)]) : null, firstMeanSec: f.length ? Math.round(f.reduce((a, v) => a + v, 0) / f.length) : null, seats: xs.length } as never;
+      }
+      return o as never;
     })(),
     shipCheck: { pass: null, checks: [] },
     perGame: (['lateKills', 'elims', 'credited', 'spoils'] as const).reduce((o, k) => ({ ...o, [k]: games.reduce((a, g) => a + (g[k] ?? 0), 0) / Math.max(1, games.length) }),
