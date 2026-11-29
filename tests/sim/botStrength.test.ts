@@ -19,7 +19,7 @@ type B = Record<string, any>;
 // Only `outranged` is on by default since the 2026-11-27 knob A/B; the others are off but tunable. ON = every knob at
 // the values the A/B tried, so these checks keep covering the code paths the ES trainer can switch on.
 const ON = withParams({
-  'strength.rifleAt.hard': 300, 'strength.rifleAt.pro': 300, 'strength.bankAway.hard': 0.8, 'strength.bankAway.pro': 0.85,
+  'strength.rifleAt.hard': 350, 'strength.rifleAt.pro': 350, 'strength.bankAway.hard': 0.8, 'strength.bankAway.pro': 0.85,
   'strength.endgameSeal.hard': 0.45, 'strength.endgameSeal.pro': 0.6, 'strength.leaderFocus.hard': 0.35, 'strength.leaderFocus.pro': 0.5,
 });
 const bot = (d: Difficulty, P: typeof DEFAULT_BOT_PARAMS = ON) => new Bot(1, d, mulberry32(1), undefined, P) as unknown as B;
@@ -51,10 +51,10 @@ describe('strength.rifleAt / outranged: the rifle comes early', () => {
     expect(bot('pro').wantsRifle(ctx(5000, true))).toBe(false);
     // A rich-only rifle buyer (rifleAt above its price) still buys one once out-ranged.
     const b = bot('hard', withParams({ 'strength.rifleAt.hard': 900 }));
-    expect(b.wantsRifle(ctx(320))).toBe(false);
+    expect(b.wantsRifle(ctx(370))).toBe(false);
     b.outranged = { id: 2, t: 90 };
-    expect(b.wantsRifle(ctx(320))).toBe(true);
-    expect(b.wantsRifle(ctx(320, false, 90 + STRENGTH.outrangedMemSec + 1))).toBe(false);
+    expect(b.wantsRifle(ctx(370))).toBe(true);
+    expect(b.wantsRifle(ctx(370, false, 90 + STRENGTH.outrangedMemSec + 1))).toBe(false);
   });
   test('outrangedBy: a rifle that hit me lately from across the water, while my best gun is not a rifle', () => {
     const enemy = { id: 2, alive: true, pos: v3(45, 0) };

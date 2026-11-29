@@ -870,7 +870,7 @@ const RANGE_RULES: [string, [number, number]][] = [
   ['discipline.commitSec.*', [0, 6]], ['discipline.commitBonus', [0, 0.6]], ['discipline.sealAbortSec.*', [0, 60]], ['discipline.bridgeShort.*', [0, 10]],
   ['discipline.cheapKit.*', [0, 1]], ['discipline.kitShop.*', [0, 1.3]],
   ['cognition.commitSec.*', [1, 12]], ['cognition.policySec.*', [2, 15]], ['cognition.bias.*.*', [0, 1]],
-  ['strength.rifleAt.*', [300, 1500]], ['strength.longGun.*', [0, 1]], ['strength.outranged.*', [0, 1.5]], ['strength.outrangedM', [20, 50]], ['strength.outrangedSec', [1, 6]],
+  ['strength.rifleAt.*', [350, 1500]], ['strength.longGun.*', [0, 1]], ['strength.outranged.*', [0, 1.5]], ['strength.outrangedM', [20, 50]], ['strength.outrangedSec', [1, 6]],
   ['strength.outrangedMemSec', [10, 240]], ['strength.bankAway.*', [0, 1.5]], ['strength.richCarry', [200, 1500]], ['strength.endgameSeal.*', [0, 1.5]],
   ['strength.endgameLeft', [2, 4]], ['strength.leaderFocus.*', [0, 1.5]],
   ...UTIL_RANGES,

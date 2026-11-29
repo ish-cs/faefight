@@ -101,7 +101,8 @@ export const WEAPONS: Record<WeaponKind, WeaponSpec> = {
     recoil: { up: 4.2, upGrow: 0, side: 1.0, sideBias: 0 }, adsZoom: 1.2, adsMove: 0.75,
   },
   rifle: {
-    price: 300, dmg: 30, pellets: 1, rps: 6, mag: 25, reloadSec: 2.3, reloadEmptySec: 2.8, chamber: true, range: 150,
+    // $350 (2026-11-29, user; was $300). Lock = LOCK_PRICE_MULT x price; bot rifle buys key off this price.
+    price: 350, dmg: 30, pellets: 1, rps: 6, mag: 25, reloadSec: 2.3, reloadEmptySec: 2.8, chamber: true, range: 150,
     falloff: { start: 25, end: 60, minMult: 0.55 },
     spread: { base: 2.2, ads: 0.12, perShot: 0.7, max: 5, recover: 7, move: 2.5, sprint: 5, air: 7 },
     recoil: { up: 0.75, upGrow: 0.05, side: 0.4, sideBias: 0.15 }, adsZoom: 2, adsMove: 0.6,
