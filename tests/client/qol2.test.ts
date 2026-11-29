@@ -85,6 +85,12 @@ describe('kill feed entries', () => {
     expect(feedText(self, name)).toBe('p3 blew up via propane');
   });
 
+  it('a sentry turret kill: "X via turret", no explosion marker', () => {
+    const e = feedEntries([ev(1, 'kill', { victim: B, killer: A, via: 'turret' }), ev(1, 'hit', { target: B, by: A, weapon: 'turret', turret: 9 })], ctx)[0];
+    expect(e).toMatchObject({ killer: A, weapon: 'turret', via: 'turret', markers: [] });
+    expect(feedText(e, name)).toBe('p2 via turret ⟶ p3');
+  });
+
   it('environmental kill credit: "X via water" with the water marker, no explosion marker', () => {
     const e = feedEntries([ev(1, 'kill', { victim: B, killer: A, inWater: true, via: 'water' })], ctx)[0];
     expect(e).toMatchObject({ killer: A, via: 'water', markers: ['water'] });

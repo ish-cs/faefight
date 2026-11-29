@@ -7,13 +7,13 @@ import type { GunKind, Inventory, PieceKind, PotionKind } from '../sim/types';
 export type LootModel =
   | { model: 'gun'; kind: GunKind }
   | { model: 'piece'; kind: PieceKind }
-  | { model: 'icon'; kind: 'grenade' | 'smoke' | 'flash' | 'charge' | 'medkit' | 'trap' | PotionKind | 'cash' };
+  | { model: 'icon'; kind: 'grenade' | 'smoke' | 'flash' | 'charge' | 'medkit' | 'trap' | 'turret' | PotionKind | 'cash' };
 export type LootItem = LootModel & { text: string };
 
 const NAME: Record<string, string> = {
   pistol: 'Pistol', smg: 'SMG', shotgun: 'Shotgun', rifle: 'Rifle', sniper: 'Sniper rifle', rocket: 'Rocket launcher',
   sandbags: 'Sandbags', wood: 'Wood', metal: 'Sheet metal', steel: 'Steel plate', scaffold: 'Scaffold', ramp: 'Ramp', container: 'Container',
-  grenade: 'Grenade', charge: 'Breach charge', medkit: 'Medkit', trap: 'Spike trap', smoke: 'Smoke grenade', flash: 'Flashbang',
+  grenade: 'Grenade', charge: 'Breach charge', medkit: 'Medkit', trap: 'Spike trap', turret: 'Sentry turret', smoke: 'Smoke grenade', flash: 'Flashbang',
   shieldSmall: 'Small shield', shieldBig: 'Big shield', healPotion: 'Heal potion', speedPotion: 'Speed potion',
 };
 const count = (name: string, n: number) => (n > 1 ? `${name} ×${n}` : name);
@@ -31,6 +31,7 @@ export function lootItems(inv: Inventory): LootItem[] {
   if (inv.flashes) out.push({ model: 'icon', kind: 'flash', text: count(NAME.flash, inv.flashes) });
   if (inv.charges > 0) out.push({ model: 'icon', kind: 'charge', text: count(NAME.charge, inv.charges) });
   if (inv.traps > 0) out.push({ model: 'icon', kind: 'trap', text: count(NAME.trap, inv.traps) });
+  if (inv.turrets) out.push({ model: 'icon', kind: 'turret', text: count(NAME.turret, inv.turrets) });
   if (inv.medkits > 0) out.push({ model: 'icon', kind: 'medkit', text: count(NAME.medkit, inv.medkits) });
   for (const [k, n] of Object.entries(inv.potions) as [PotionKind, number | undefined][]) if (n && n > 0) out.push({ model: 'icon', kind: k, text: count(NAME[k], n) });
   if (inv.cash > 0) out.push({ model: 'icon', kind: 'cash', text: `$${inv.cash}` });
