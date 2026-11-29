@@ -25,13 +25,13 @@ Tokens live in `src/client/ui/tokens.css`, shared with the in-match HUD. Screens
    - Fits 1280x720 with no scrolling and stacks into one column on narrow windows.
    - Styled selects.
 3. [x] Status strip with tones: a busy spinner, a red error with an icon, and `aria-live`. The pressed button keeps a spinner while everything else dims. Invalid fields get a red ring (`aria-invalid`). Enter in the name field hosts, or joins when a code is filled.
-4. [ ] Lobby:
+4. [x] Lobby:
    - Compact header: "Hosting"/"Joined" kicker + title on the left, the invite code block with Copy / Copy link on the right.
    - A seats header with a player count (n / 8). Seat rows get colour bars and a teal "you" edge. Ready pills turn teal, not orange.
    - Footer: status on the left (toned, with a spinner while loading), actions on the right, Start the biggest.
    - Map thumbnail shrunk so the game settings are in view at 720. Chat gets an empty state.
-5. [ ] Join error card: "Couldn't join" plus the reason and a primary Back button.
-6. [ ] End screen: staggered entry, the main action biggest, and a spinner on "Waiting for host…". The main action is deliberately not auto-focused: a player still mashing Space or Enter would trigger it. The first arrow key or gamepad press focuses it instead.
+5. [x] Join error card: "Couldn't join" plus the reason and a primary Back button.
+6. [x] End screen: staggered entry, the main action biggest, and a spinner on "Waiting for host…". The main action is deliberately not auto-focused: a player still mashing Space or Enter would trigger it. The first arrow key or gamepad press focuses it instead.
 7. [x] Navigation (`ui/menuNav.ts`, unit-tested):
    - Arrow keys move focus spatially on every out-of-match screen. Text fields, sliders and the seat slider keep their arrows.
    - Gamepad: d-pad or stick moves, A presses, B goes back.
@@ -43,3 +43,9 @@ Tokens live in `src/client/ui/tokens.css`, shared with the in-match HUD. Screens
 - Flows and test ids. Every `data-testid` is kept, and the difficulty tiles still start a match in one click.
 - The watch-bots controls stay `<select>`. `cinematic.spec.ts` reads their values; they're restyled instead.
 - In-match HUD (`hud.ts`, `ui/hud.css`) belongs to the HUD agent. The end-screen CSS stays in `skin.css` / `menus.css`.
+
+## Verify
+
+- Screens: `node tests/visual/lobbyShots.mjs http://localhost:<port> <dir>` (desktop 1440x900, laptop 1280x720, 390x844 window, phone card).
+- Before/after sheet: `node tests/visual/lobbyCompare.mjs <beforeDir> <afterDir> out.png`.
+- Specs: `tests/e2e/menuNav.spec.ts` (new: arrow nav, error/busy states, Enter hosts, join error card, 720p fit, phone width) plus the existing lobbyLayout, lobbySlider, lobbySettings, teamsLobby, menuExtras, nextMatch, endOfMatch, online, settings, cinematic, qol and smoke specs.
