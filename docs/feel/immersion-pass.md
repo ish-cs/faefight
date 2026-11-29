@@ -22,7 +22,7 @@ critters (birds, fish, insects), water ripples under bridges, fire, smoke, debri
 | 4 | Landing dust (surface-tinted) + water-entry spray | Bodies touch the world; shared dust pool | [x] done |
 | 5 | Wind bed by exposure (louder/gustier high up and on the open quay edge) | Location-varying ambience | [x] done |
 | 6 | Cloth in wind (flags / windsock / tarps vertex sway) | World life; needs a vertex-shader pass on the flag meshes | [x] done (flags + windsock; tarps stay draped) |
-| 7 | Distant-shot tail by environment (longer tail between containers) | Small gain over the existing echo | [ ] later |
+| 7 | Distant-shot tail by environment (longer tail between containers) | Small gain over the existing echo | [x] done (+ early-reflection slap-back) |
 | 8 | ADS breathing (slow scope drift with a held-breath key) | Gameplay-adjacent: changes aim; needs a design call | [ ] needs user call |
 
 ## Done items: details and cost
@@ -51,6 +51,7 @@ scaled by Screen shake (0 = off). Dust/spray counts halve in the power saver. De
 |------|-------|-----|-----|
 | Wind bed by exposure | audio/acoustics.ts (new: ear probe + `windExposure`), events.ts (`Env.wind`, cached probe), engine.ts (wind graph: gusts → exposure low-pass → level, faint high whistle), voices.ts (curves) | probe 22–28 µs with 99–123 static walls + 300 pieces, run every 6th snapshot or after 0.75 m (≈5 Hz; power saver: every 12th / 1.5 m) → < 5 µs/frame average, < 0.03 ms worst frame | 0 |
 | Flags + windsock in the shared wind | world/wind.ts (new: one heading, strength 1 → 3 in the storm), world/cloth.ts (new: one cloth material, vertex-shader ripple/droop/wag, procedural patterns), islands.ts (3 flagpoles + a windsock per backdrop quay, both maps), render.ts (1 line), engine.ts (wind bed uses the same strength) | one uniform ease per frame (< 1 µs) | interleaved ABBA, ultra 1600×900, camera parked on a quay's flags: off 10.26 ms / on 9.67 ms GPU → Δ −0.59 ms (noise); 2.6k vertices, 1 draw, no shadow casting |
+| Gunshot tails + slap-back by surroundings | acoustics.ts (`reflections`, probe range 30 m), events.ts (`room`), engine.ts (3 early-reflection taps: delay → 2.6 kHz low-pass → gain → equal-power panner on the wall; echo delay/feedback by enclosure; near and own shots now send a little into the tail) | same cached probe (≤ 28 µs, ~5 Hz) + a few AudioParam sets per probe | 0 (Web Audio thread: 3 always-on delay taps) |
 
 Wind exposure: 8 horizontal rays at ear height against built-in cover, bunker walls and built pieces (scaffold
 floors and ramps are open). A wall within 6 m on a side shelters that side; height above the ground or sea below
@@ -64,3 +65,11 @@ with slow gusts out of phase from pole to pole. Strength eases from the breeze t
 sudden-death storm starts; the wind bed rises with it. Power saver: the fast flutter drops to a slow sway (the
 draw itself is already below noise). Flag designs are original plain tints (no real-world flags). Grass keeps its
 own literal of the same heading (grass.ts not touched).
+
+Tails + slap-back: the ear probe (now 30 m) feeds `reflections()`: the nearest ≤ 3 walls at ≥ 2 m (closer
+would only comb-filter the direct sound) on distinct headings become delay taps of 2d/343 s at 0.34/(1 + d/8),
+dulled to 2.6 kHz and panned from the wall. Shots and explosions (yours too) feed them; inside a bunker the
+existing room reverb takes over and the taps close. Enclosure (headings with a wall within 20 m) retunes the
+distant echo: open ground → 0.34 s sparse rolling tail, boxed in → 0.14 s denser flutter (feedback 0.30 → 0.44),
+and raises the tail send for near/own shots (0.10 → 0.22). Survey over 400 spots per island: harbor mostly open
+(65 % no taps, mean enclosure 0.05), container yard mostly 1–3 taps (mean enclosure 0.25). Power saver: one tap.
