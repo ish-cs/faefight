@@ -1,0 +1,93 @@
+name: rl-duel
+
+# RL duel research (scripts/rl-duel/): PPO self-play + curriculum on the 1v1 duel arena, CPU only. Nothing ships.
+#
+# MANUAL ONLY (workflow_dispatch), never scheduled. One run = one <=5.5 h training job that resumes from the previous
+# run's `rl-state` artifact and, while `chain` > 1, dispatches the next run with chain - 1 (hard stop, capped at 12).
+# One job at a time per label (concurrency group), so a chain holds one runner and never starves bot-measure.
+# Stop a chain early: gh run cancel <id> (the next one is only dispatched at the very end of a finished run).
+#
+#   gh workflow run rl-duel.yml --repo ish-cs/faefight --ref research/rl-duel -f ref=research/rl-duel -f chain=4 -f label=a
+
+on:
+  # Registration only (GitHub dispatches by --ref only once the workflow has run): the push run skips every job.
+  push:
+    paths: [.github/workflows/rl-duel.yml]
+  workflow_dispatch:
+    inputs:
+      ref: { description: Git ref with scripts/rl-duel, required: true, default: research/rl-duel }
+      chain: { description: 'Jobs left in this chain including this one (1..12)', required: true, default: '4' }
+      minutes: { description: Training minutes per job (the job saves and uploads before its 350 min timeout), required: true, default: '315' }
+      args: { description: Extra ppo.py args (fresh start only matters for seeds; e.g. --eval-every 800), required: false, default: '' }
+      prev_run: { description: Run id to resume from (set by the chain; empty = fresh start), required: false, default: '' }
+      label: { description: Name of this training run (carried along the chain), required: true, default: 'a' }
+
+run-name: "rl-duel ${{ inputs.label }} @ ${{ inputs.ref }} chain=${{ inputs.chain }}${{ inputs.prev_run && format(' (after {0})', inputs.prev_run) || ' (start)' }}"
+
+permissions:
+  contents: read
+  actions: write   # download the previous run's artifact, dispatch the next run
+
+concurrency:
+  group: rl-duel-${{ inputs.label }}
+  cancel-in-progress: false
+
+jobs:
+  train:
+    if: ${{ github.event_name != 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ inputs.ref }}' }
+      - uses: pnpm/action-setup@v4
+        with: { version: 9.15.9 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12', cache: pip, cache-dependency-path: scripts/rl-duel/requirements.txt }
+      - name: Install
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          pip install -r scripts/rl-duel/requirements.txt --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+          nproc; python -c "import torch; print('torch', torch.__version__)"
+      - name: Restore previous state
+        env: { GH_TOKEN: '${{ github.token }}', PREV: '${{ inputs.prev_run }}' }
+        run: |
+          set -euo pipefail
+          mkdir -p run
+          if [ -n "$PREV" ]; then
+            gh run download "$PREV" --repo "$GITHUB_REPOSITORY" -n rl-state -D run
+            test -f run/ckpt.pt || { echo "::error::run $PREV's rl-state has no ckpt.pt"; exit 1; }
+            echo "RESUME=--resume run/ckpt.pt" >> "$GITHUB_ENV"
+          else
+            echo "RESUME=" >> "$GITHUB_ENV"
+          fi
+      - name: Throughput probe (env only, 1 core)
+        run: |
+          npx tsx scripts/rl-duel/bench.ts 20 static random | tee -a run/bench.txt
+          npx tsx scripts/rl-duel/bench.ts 20 hard aimbot | tee -a run/bench.txt
+      - name: Train
+        env: { MINUTES: '${{ inputs.minutes }}', ARGS: '${{ inputs.args }}' }
+        run: |
+          set -euo pipefail
+          # 4 vCPUs: 3 env worker processes + the learner.
+          python scripts/rl-duel/ppo.py --out run $RESUME --minutes "$MINUTES" --workers 3 --envs 16 $ARGS 2>&1 | tee -a run/train.txt
+      - name: Summary
+        if: always()
+        run: |
+          python scripts/rl-duel/report.py run --md >> "$GITHUB_STEP_SUMMARY" || echo "report failed" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: rl-state, path: run/, retention-days: 30, if-no-files-found: error }
+      - name: Chain the next job
+        if: success()
+        env: { GH_TOKEN: '${{ github.token }}', CHAIN: '${{ inputs.chain }}', REF: '${{ inputs.ref }}', MINUTES: '${{ inputs.minutes }}', ARGS: '${{ inputs.args }}', LABEL: '${{ inputs.label }}' }
+        run: |
+          set -euo pipefail
+          n=$((CHAIN > 12 ? 12 : CHAIN))
+          if [ "$n" -le 1 ]; then echo "chain finished"; exit 0; fi
+          gh workflow run rl-duel.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" \
+            -f ref="$REF" -f chain=$((n - 1)) -f minutes="$MINUTES" -f args="$ARGS" -f prev_run="$GITHUB_RUN_ID" -f label="$LABEL"
+          echo "dispatched the next job (chain $((n - 1)))"
