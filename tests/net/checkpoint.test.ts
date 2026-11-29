@@ -4,6 +4,9 @@ import { Match } from '../../src/sim/match';
 import { stateHash } from '../../src/sim/replay/hash';
 import { gunzip, gzip, newCheckpointKey, openCheckpoint, sealCheckpoint, type SessionMeta } from '../../src/net/checkpoint';
 import { loadMatch, saveMatch } from '../../src/net/matchCheckpoint';
+import { decodeReplay } from '../../src/sim/replay/codec';
+import { Recorder } from '../../src/sim/replay/recorder';
+import { ReplayRunner } from '../../src/sim/replay/runner';
 import type { PlayerInput } from '../../src/sim/types';
 import { NO_INPUT } from '../../src/sim/types';
 
@@ -112,6 +115,21 @@ describe('match checkpoint', () => {
     for (let i = 0; i < 60; i++) expect(stateHash(b.tick(new Map()))).toBe(stateHash(a.tick(new Map())));
     expect(a.tick(new Map()).players.length).toBe(2);
     a.dispose(); b.dispose();
+  }, 60_000);
+
+  it('still plays an old replay segment that starts from an FFC1 checkpoint', async () => {
+    const ffc1 = await gunzip(new Uint8Array(readFileSync(new URL('./fixtures/checkpoint-ffc1.bin.gz', import.meta.url))));
+    const r = await loadMatch(ffc1);
+    const setup = { players: [{ name: 'a', isBot: true, difficulty: 'hard' as const }, { name: 'b', isBot: true, difficulty: 'hard' as const }], seed: 3 };
+    const rec = Recorder.fromCheckpoint(r, ffc1, { setup, kind: 'host', localId: 0, id: 'old', matchId: 'old0', segment: 1 });
+    const live: number[] = [];
+    for (let i = 0; i < 90; i++) live.push(stateHash(rec.tick(new Map())));
+    const replay = await decodeReplay((await rec.finish()).bytes);
+    r.dispose();
+    expect(new DataView(replay.checkpoint!.buffer, replay.checkpoint!.byteOffset).getUint32(0, true)).toBe(0x31434646);
+    const runner = await ReplayRunner.create(replay, { checkpointEvery: 30 });
+    for (const h of live) expect(stateHash(runner.step()!)).toBe(h);
+    expect(runner.divergedAt).toBeNull();
   }, 60_000);
 
   it('rejects garbage', async () => {
