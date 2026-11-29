@@ -36,6 +36,7 @@ import { InputController } from './input';
 import { ScopeSway } from './scopeSway';
 import { ACTIONS, activeKeymap, bindingLabel, isAction, type Action } from './keymap';
 import { loadingScreen as loadingOverlay } from './loading';
+import { releaseTitle, startTitle, titleHoldUntil } from './title/backdrop';
 import { LobbyUi, MapPicker } from './lobbyUi';
 import { GameSettingsPanel } from './gameSettingsUi';
 import { sanitizeSettings } from '../net/sanitize';
@@ -1055,6 +1056,7 @@ const REVEAL_TIMEOUT_MS = 25_000;
 
 async function startGame(backend: Backend, menu: HTMLElement, onChat?: (c: ChatUi) => void,
   end: EndCtx = { role: { kind: 'client' }, hostId: null }): Promise<Game> {
+  releaseTitle(); // the title backdrop's GPU work and memory never overlap a match
   const loading = loadingOverlay();
   loading.show('match', MATCH_PHASES);
   try {
@@ -2474,6 +2476,9 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
   };
 }
 
+/** Boot holds the splash for the title backdrop only if it was live this soon (ms after navigation) last visit. */
+const TITLE_HOLD_MS = 2500;
+
 /** First load: branded loading screen (already painted by index.html) → styles + fonts → menu → fade; then preload the game. */
 async function boot() {
   const loading = loadingOverlay();
@@ -2490,7 +2495,8 @@ async function boot() {
     showComputerOnly(app);
     return;
   }
-  loading.show('boot', { styles: 1, fonts: 1, menu: 1 });
+  // scene = the title backdrop (title/backdrop.ts): game code, WebGPU, textures, map, shader compile, all real progress
+  loading.show('boot', { styles: 1, fonts: 1, menu: 1, scene: 6 });
   applyDocumentSettings();
   loading.progress('styles', 1);
   // System fonts only, but wait for them (bounded) so the menu never reflows after it appears.
@@ -2506,7 +2512,15 @@ async function boot() {
     const menuEl = document.querySelector<HTMLElement>('.menu');
     if (!menuEl) throw new Error('watch link: the menu is missing');
     watchBots(diff, Number(q.get('bots')) || WATCH_DEFAULT.count, storedMapChoice(), menuEl).catch((err) => console.error('[main] failed to start watch bots', err));
-  } else void loading.hide().then(firstLaunchHowTo);
+  } else {
+    audio.titleAmbience(true);
+    const scene = startTitle((f, label) => loading.progress('scene', f, label), (cam) => audio.frame(cam));
+    // Reveal straight into the 3D island when it's ready in time; otherwise the menu now and the island fades in later.
+    const hold = Math.max(0, titleHoldUntil(TITLE_HOLD_MS) - performance.now());
+    const inTime = hold > 0 && await Promise.race([scene, new Promise<false>((r) => setTimeout(() => r(false), hold))]);
+    console.info(`[title] ${inTime ? 'revealing over the live island' : `menu first (held ${Math.round(hold)} ms); the island fades in when ready`}`);
+    void loading.hide({ into: '.menu h1' }).then(firstLaunchHowTo);
+  }
   preloadGame();
 }
 
