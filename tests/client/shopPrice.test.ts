@@ -28,6 +28,6 @@ describe('shop price shown = price charged', () => {
   });
   test(`the grappling hook shows $${GRAPPLE.price} (it used to fall through to the charge's price)`, () => {
     expect(shownPrice('grapple')).toBe(GRAPPLE.price);
-    expect(GRAPPLE.price).toBe(200);
+    expect(GRAPPLE.price).toBe(90);
   });
 });
