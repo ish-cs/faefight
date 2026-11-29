@@ -1,5 +1,5 @@
 /**
- * How the static render bundle (islands.ts 'staticBundle', every preset) is submitted on WebGPU.
+ * How the static render bundle (islands.ts 'staticBundle', world/index.ts applyBundle) is submitted on WebGPU.
  *
  * 1. Staleness guard. A GPURenderBundle bakes in the GPU objects it was recorded with: bind groups (uniform buffers,
  *    textures — the cascaded shadow map —, samplers) and the pass's attachment formats. three only re-records it when
@@ -16,9 +16,8 @@
  * 2. Placement. three queues bundles and executes them at the END of the pass, after the transparent objects: smoke,
  *    dust, decals (no depth write) were painted over by bundled geometry behind them. 'first' executes each bundle
  *    where three draws it, before opaque and transparent objects; 'late' (default) executes it after the opaque list,
- *    right before the transparents: the near opaque objects (characters, props) fill depth first, so the map-wide
- *    bundled meshes behind them are early-z rejected instead of shaded. 'first' cost ultra (2× DPR) GPU time, so ultra
- *    on mains used to draw the bundle plain; 'late' made it a win there too (perfMatch vs main, ultra 2×: +13.5 % fps).
+ *    right before the transparents: the near opaque objects (characters, props) fill depth first, so the
+ *    map-wide bundled meshes behind them are early-z rejected instead of shaded (the ultra GPU cost of 'first').
  *    ?bundleorder=first|late picks one (A/B).
  */
 import type * as THREE from 'three/webgpu';

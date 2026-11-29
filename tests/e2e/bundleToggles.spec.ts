@@ -43,7 +43,7 @@ test('static render bundle: live shadow / saver / preset / resolution changes ke
     s.video = { ...(s.video ?? {}), quality: 'high', power: 'quality', dynamicResolution: false };
     localStorage.setItem(k, JSON.stringify(s));
   });
-  // bundle=1: the opt-in before the bundle was on by default (so this spec fails on the hotfixed build too)
+  // bundle=1: the bundle on every preset (ultra on mains too); also the opt-in on the hotfixed build, where this fails
   await page.goto('/?debug=1&bots=3&bundle=1');
   await page.getByTestId('play-easy').click();
   await expect(page.getByTestId('loading')).toHaveCount(0, { timeout: 120_000 });
@@ -85,7 +85,7 @@ test('static render bundle: live shadow / saver / preset / resolution changes ke
   const stats = await page.evaluate(() => (window as unknown as { __faefight: { bundleStats?(): unknown } }).__faefight.bundleStats?.());
   console.log(`[bundleToggles] stats ${JSON.stringify(stats)}`);
   console.log(`[bundleToggles] base ${Math.round(base)} · ${out.map(([l, v]) => `${l} ${v}`).join(' · ')} · errors ${errors.length}\n${[...new Set(errors.map((e) => e.slice(0, 160)))].slice(0, 5).join('\n')}`);
-  expect(await bundled()).toBe(true); // still drawn from the bundle
+  expect(await bundled()).toBe(true); // still drawn from the bundle on high
   for (const [, v] of out) expect(v).toBeGreaterThan(base * 0.4);
   expect(errors).toEqual([]);
 });
