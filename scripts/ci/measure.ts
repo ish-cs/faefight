@@ -105,6 +105,18 @@ function archetypesFor(scenario: Scenario, seed: number, names: readonly string[
   return null;
 }
 
+/** Hook analysis per seat (tool branch only). Minute buckets 0..15 (15 = sudden death on). */
+type HookX = {
+  casts: number; castMin: number[]; buyMin: number[]; why: Record<string, number>; latch: number; yanks: number; miss: number; snaps: number;
+  crossTries: number; crossOk: number; crossToRival: number; crossToCenter: number; climbs: number; crossGap: number; crossDecks: number; crossSec: number; crossDist: number;
+  yankKills: number; yankDiedAny: number; yankDrownKills: number; hookDrowns: number; sealsAfterCross: number; sealsAfterCrossAny: number;
+  placed: Record<string, number>; placedMin: number[]; spend: Record<string, number>; buysOf: Record<string, number>; seals: number;
+};
+const newHX = (): HookX => ({ casts: 0, castMin: Array(16).fill(0), buyMin: Array(16).fill(0), why: {}, latch: 0, yanks: 0, miss: 0, snaps: 0,
+  crossTries: 0, crossOk: 0, crossToRival: 0, crossToCenter: 0, climbs: 0, crossGap: 0, crossDecks: 0, crossSec: 0, crossDist: 0,
+  yankKills: 0, yankDiedAny: 0, yankDrownKills: 0, hookDrowns: 0, sealsAfterCross: 0, sealsAfterCrossAny: 0,
+  placed: {}, placedMin: Array(16).fill(0), spend: {}, buysOf: {}, seals: 0 });
+const minB = (t: number) => Math.min(15, Math.floor(t / 60));
 type SeatOut = {
   difficulty: Difficulty; kills: number; deaths: number; aliveSec: number; attackSec: number;
   idleHome: number; longestHomeIdle: number; hitDists: number[]; eliminatedAt: number | null;
@@ -118,6 +130,8 @@ type SeatOut = {
   deposits?: number; banked?: number; vaultPaid?: number; restocks?: number; interest?: number; vaultLv?: number;
   /** Grappling hooks: times the carried hook uses rose while alive (a buy or a restock), and uses spent. */
   grappleBuys?: number; grappleUses?: number;
+  /** Hook analysis (tool branch only): see HookX. */
+  hx?: HookX;
   /**
    * Frozen bot: longest stretch (s) alive with a rival still in the game without moving > FROZEN_M (2D), before sudden
    * death and from it on; frozenAt: when the longest pre-sudden-death one started. Not counted: a breakout countdown,
@@ -299,6 +313,20 @@ async function runOne(scenario: Scenario, seed: number, paramsPath: string | nul
     hits: 0, headshots: 0, rifleHits: 0, elimsBy: 0, inGameSec: 0, grappleBuys: 0, grappleUses: 0,
   }));
   const lastGr = new Map<number, number>();
+  const hx: HookX[] = diffs.map(() => newHX());
+  const isl = m.def.islands, cen = m.def.center;
+  const zone = (x: number, z: number): number | 'C' | null => {
+    for (const q of isl) if (Math.hypot(x - q.center.x, z - q.center.z) <= q.radius + 1) return q.index;
+    if (cen && Math.hypot(x - cen.center.x, z - cen.center.z) <= cen.radius + 1) return 'C';
+    return null;
+  };
+  type Cast = { t: number; why: string; x: number; y: number; z: number; zone: number | 'C' | null; latched: boolean; endAt: number | null; ay?: number };
+  const cast = new Map<number, Cast>();
+  const lastCast = new Map<number, number>();
+  const yankAt = new Map<number, { by: number; t: number }>();
+  const crossOkAt = new Map<number, { t: number; rival: boolean }>();
+  const lastFunds = new Map<number, number>();
+  let lastBuyObj: unknown[] = diffs.map(() => null);
   const still = new Map<number, { x: number; z: number; t: number; note?: string }>();
   let lastAction = 0, deadAir = 0, deadAirAt = 0;
   type HealSeen = { alive: boolean; n: number; healAt: unknown; drinking: { kind: string } | null; lowSince: number | null; hurtAt: number };
@@ -378,7 +406,35 @@ async function runOne(scenario: Scenario, seed: number, paramsPath: string | nul
       lastCash.set(p.id, [p.inv.cash, p.vault.cash]);
       { const gr = (p.inv as { grapples?: number }).grapples ?? 0, pg = lastGr.get(p.id);
         if (s && pg !== undefined && p.alive) { if (gr > pg) s.grappleBuys!++; else if (gr < pg) s.grappleUses! += pg - gr; }
+        if (s && pg !== undefined && p.alive && gr > pg) hx[p.id - 1].buyMin[minB(snap.time)]++;
         lastGr.set(p.id, gr); }
+      { const i = p.id - 1, h = hx[i], f = p.inv.cash + p.vault.cash, lf = lastFunds.get(p.id);
+        const pb = (brains[i] as unknown as { pendingBuy?: { item: string; at: number } | null })?.pendingBuy ?? null;
+        if (lf !== undefined && p.alive && f < lf && pb && snap.time - pb.at <= 0.6) {
+          h.spend[pb.item] = (h.spend[pb.item] ?? 0) + (lf - f);
+          if (pb !== lastBuyObj[i]) { h.buysOf[pb.item] = (h.buysOf[pb.item] ?? 0) + 1; lastBuyObj[i] = pb; }
+        }
+        lastFunds.set(p.id, f);
+        const c = cast.get(p.id);
+        if (c && c.latched) {
+          const hk = (p as { hook?: unknown }).hook;
+          if (!p.alive) cast.delete(p.id);
+          else if (hk) c.endAt = null;
+          else {
+            c.endAt ??= snap.time;
+            const zn = zone(p.pos.x, p.pos.z);
+            if (zn !== null && zn !== c.zone && c.zone !== null) {
+              h.crossOk++;
+              const rival = zn !== 'C' && zn !== p.island;
+              if (rival) h.crossToRival++; else if (zn === 'C') h.crossToCenter++;
+              const dx = p.pos.x - c.x, dz = p.pos.z - c.z, L = Math.hypot(dx, dz);
+              let wet = 0; for (let k = 0; k <= Math.ceil(L / 0.5); k++) { const u = Math.min(1, (k * 0.5) / Math.max(L, 1e-6)); if (zone(c.x + dx * u, c.z + dz * u) === null) wet += 0.5; }
+              h.crossGap += wet; h.crossDecks += Math.ceil(wet / 4); h.crossSec += snap.time - c.t; h.crossDist += L;
+              crossOkAt.set(p.id, { t: snap.time, rival });
+              cast.delete(p.id);
+            } else if ((zn !== null && snap.time - c.endAt > 1.5) || snap.time - c.endAt > 5) cast.delete(p.id);
+          }
+        } }
     }
     if (trackMoves) for (const p of snap.players) {
       const b = brains[p.id - 1], d = p.alive && p.breakoutUntil === null ? b?.moveDir : null;
@@ -461,6 +517,47 @@ async function runOne(scenario: Scenario, seed: number, paramsPath: string | nul
     }
     for (let i = 0; i < fight.length; i++) if (fight[i] && snap.time - fight[i]!.last > FIGHT_GAP) endFight(i, false);
     for (const e of snap.events) {
+      if (e.type === 'grapple') {
+        const by = e.data.by as number, i = by - 1, h = hx[i], ph = e.data.phase as string, pl = snap.players[i];
+        if (!h || !pl) continue;
+        if (ph === 'fire') {
+          h.casts++; h.castMin[minB(e.t)]++; lastCast.set(by, e.t);
+          const note = (brains[i] as unknown as { hookNote?: { t: number; text: string } | null })?.hookNote;
+          const tx = note && Math.abs(note.t - e.t) < 0.25 ? note.text : '';
+          const why = tx.startsWith('Hooking over') ? 'cross' : tx.startsWith('Nearly dead') ? 'escape'
+            : tx.startsWith('Yanking') ? (tx.includes('water') ? 'yankWater' : tx.includes('high ground') ? 'yankHigh' : 'yankRange') : tx ? 'note:' + tx.slice(0, 18) : 'other';
+          h.why[why] = (h.why[why] ?? 0) + 1;
+          if (why === 'cross' || why === 'escape') h.crossTries++;
+          cast.set(by, { t: e.t, why, x: pl.pos.x, y: pl.pos.y, z: pl.pos.z, zone: zone(pl.pos.x, pl.pos.z), latched: false, endAt: null });
+        } else if (ph === 'latch') {
+          h.latch++;
+          const c = cast.get(by), hk = (pl as { hook?: { y: number } }).hook;
+          if (c) { c.latched = true; if (hk && hk.y - c.y >= 1.5) { h.climbs++; c.ay = hk.y; } }
+        } else if (ph === 'yank') {
+          h.yanks++; cast.delete(by);
+          yankAt.set(e.data.target as number, { by, t: e.t });
+        } else if (ph === 'miss') { h.miss++; cast.delete(by); }
+        else if (ph === 'snap') h.snaps++;
+        continue;
+      }
+      if (e.type === 'kill') {
+        const v = e.data.victim as number, k = e.data.killer as number | null, y = yankAt.get(v);
+        if (y && e.t - y.t <= 5) { hx[y.by - 1].yankDiedAny++; if (k === y.by) hx[y.by - 1].yankKills++; }
+        if (e.data.via === 'grapple' && k != null) hx[k - 1].yankDrownKills++;
+        const lc = lastCast.get(v);
+        if (e.data.inWater && lc !== undefined && e.t - lc <= 6 && !(y && e.t - y.t <= 5)) hx[v - 1].hookDrowns++;
+        yankAt.delete(v); cast.delete(v);
+      } else if (e.type === 'sealed') {
+        const by = e.data.by as number | null | undefined;
+        if (by != null && by !== e.data.owner && hx[by - 1]) {
+          hx[by - 1].seals++;
+          const c = crossOkAt.get(by);
+          if (c && e.t - c.t <= 60) { hx[by - 1].sealsAfterCrossAny++; if (c.rival) hx[by - 1].sealsAfterCross++; crossOkAt.delete(by); }
+        }
+      } else if (e.type === 'placed') {
+        const by = e.data.by as number, kind = e.data.kind as string;
+        if (hx[by - 1]) { hx[by - 1].placed[kind] = (hx[by - 1].placed[kind] ?? 0) + 1; hx[by - 1].placedMin[minB(e.t)]++; }
+      }
       if (e.type === 'placed') {
         const by = e.data.by as number, kind = e.data.kind as string;
         pieceOwner.set(e.data.piece as number, by);
@@ -517,7 +614,7 @@ async function runOne(scenario: Scenario, seed: number, paramsPath: string | nul
     }
   }
   for (let i = 0; i < fight.length; i++) endFight(i, false);
-  seats.forEach((s, i) => { s.build = bo[i]; });
+  seats.forEach((s, i) => { s.build = bo[i]; s.hx = hx[i]; });
   const msPerTick = (performance.now() - w0 - searchMs) / Math.max(1, ticks);
   if (sOut) sOut.wallSec = searchMs / 1000;
   if (trackMoves) seats.forEach((s, k) => {
@@ -608,6 +705,8 @@ export type ScenarioSummary = {
   vault: { deposits: number; banked: number; vaultPaid: number; restocks: number; interest: number; upgrades: number };
   /** Grapple buys and uses per game, by tier (all seats of that tier together). */
   grapple?: Record<string, { buys: number; uses: number }> & { all: { buys: number; uses: number } };
+  /** Hook analysis per game by tier (tool branch only). */
+  hookx?: Record<string, Record<string, unknown>>;
   shipCheck: { pass: boolean | null; checks: Check[] };
   /**
    * Stalls (absent on old shard files): the longest frozen bot (s) before sudden death, where (seed, seat, start), and
@@ -764,6 +863,20 @@ export function summarize(scenario: Scenario, games: GameOut[]): ScenarioSummary
         o[t] = { buys: xs.reduce((a, x) => a + (x.grappleBuys ?? 0), 0) / g, uses: xs.reduce((a, x) => a + (x.grappleUses ?? 0), 0) / g };
       }
       return o as never;
+    })(),
+    hookx: (() => {
+      const g = Math.max(1, games.length), o: Record<string, Record<string, unknown>> = {};
+      for (const t of ['all', 'pro', 'hard', 'medium', 'easy']) {
+        const xs = seats.filter((x) => x.hx && (t === 'all' || x.difficulty === t)).map((x) => x.hx!);
+        const acc: Record<string, unknown> = {};
+        for (const h of xs) for (const [k, v] of Object.entries(h)) {
+          if (typeof v === 'number') acc[k] = ((acc[k] as number) ?? 0) + v / g;
+          else if (Array.isArray(v)) { const a = (acc[k] as number[]) ?? Array(v.length).fill(0); v.forEach((n, j) => { a[j] += n / g; }); acc[k] = a; }
+          else { const r = (acc[k] as Record<string, number>) ?? {}; for (const [kk, n] of Object.entries(v)) r[kk] = (r[kk] ?? 0) + n / g; acc[k] = r; }
+        }
+        o[t] = acc;
+      }
+      return o;
     })(),
     shipCheck: { pass: null, checks: [] },
     perGame: (['lateKills', 'elims', 'credited', 'spoils'] as const).reduce((o, k) => ({ ...o, [k]: games.reduce((a, g) => a + (g[k] ?? 0), 0) / Math.max(1, games.length) }),
