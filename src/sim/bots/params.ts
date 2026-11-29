@@ -294,6 +294,8 @@ export type TeamParams = {
  *   hold high ground (yankHigh m above me), or my gun wants them closer (past yankFalloff × its falloff start).
  * - yankRate: yank tries per second while one would pay (seeded rng: not every chance).
  * - keepForTravel: uses held back for crossing while my target island is out of walking reach.
+ * - finishDecks: decks in hand that finish the bridge I'm on, this many or fewer to go: lay them rather than hook past
+ *   (a bridge stays; a hook ride carries the decks into the fight). Longer gaps: the hook, with only the decks it needs.
  * - releaseDist: on my own rope, let go this close to the anchor when the fling lands me on solid ground at its level
  *   (keeps the speed instead of the arrival stop; 0 = always ride it in). No stick input on a rope: strafe would nudge
  *   the pull sideways.
@@ -306,6 +308,7 @@ export type HookParams = {
   escapeHp: number; escapeNear: number; escapeMin: number;
   yankMin: number; yankMax: number; yankHigh: number; yankFalloff: number; yankRate: number;
   keepForTravel: number;
+  finishDecks: number;
   releaseDist: number;
 };
 
@@ -653,7 +656,7 @@ export const HOOK: HookParams = {
   crossMax: 25.5, crossInset: 2.5,
   escapeHp: 45, escapeNear: 20, escapeMin: 12,
   yankMin: 8, yankMax: 30, yankHigh: 2.5, yankFalloff: 1.2, yankRate: 0.6,
-  keepForTravel: 1, releaseDist: 4,
+  keepForTravel: 1, finishDecks: 5, releaseDist: 4,
 };
 
 export const TRAP_TUNING: TrapTuning = { carry: D(0, 1, 2, 3), rich: 350, setScore: 0.45, avoidPad: 0.35, shootRange: 9 };

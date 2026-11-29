@@ -1045,7 +1045,10 @@ export class Bot {
     if (it?.why === 'escape' && st && Math.hypot(it.to.x - st.x, it.to.z - st.z) > this.stormSafeR(st)) it = null;
     // Crossing: not with someone close (a rope ride is a free target), but someone far off across the water doesn't
     // stop a push.
-    if (!it && (!e || c.enemyDist > H.escapeNear) && want !== null && this.nav.nodes[want] && this.canReturn(c, want)) it = crossTo(c.view, H, this.nav.nodes[want]);
+    // Not past a bridge my decks in hand finish (finishBridge): replay 4146f0, a PRO carrying the 4 decks its 4-deck gap
+    // needed hooked over to the centre in 8 lives, died there with them, and never finished the stub.
+    const finish = want !== null && want === c.bridgeTo && this.strandedSince === null && this.finishBridge(me, c.bridgeFrom, c.bridgeTo);
+    if (!it && !finish && (!e || c.enemyDist > H.escapeNear) && want !== null && this.nav.nodes[want] && this.canReturn(c, want)) it = crossTo(c.view, H, this.nav.nodes[want]);
     if (it) this.hookIntent = { ...it, until: now + HOOK_HOLD_SEC };
     return it;
   }
@@ -1059,6 +1062,26 @@ export class Bot {
     if (to === home || this.nav.hop(to, home) !== null) return true;
     if ((c.me.inv.grapples ?? 0) - 1 >= Math.max(1, Math.round(this.P.hook.keepForTravel))) return true;
     return (c.me.inv.pieces.scaffold ?? 0) >= this.scaffoldsTo(to, home);
+  }
+
+  /**
+   * Decks in hand finish the bridge from → to, and it's short (hook.finishDecks or fewer to go, not up a ledge): lay
+   * them rather than hook past (a bridge stays for every later trip; a hook ride carries the decks into the fight).
+   */
+  private finishBridge(me: PlayerState, from: number, to: number): boolean {
+    const a = this.nav.nodes[from], b = this.nav.nodes[to];
+    if (!a || !b || b.groundY - a.groundY > 1.5) return false;
+    const left = this.scaffoldsTo(from, to);
+    return left > 0 && left <= this.P.hook.finishDecks && (me.inv.pieces.scaffold ?? 0) >= left;
+  }
+
+  /** Decks to lay toward c.bridgeTo before a hook reaches it (0: one reaches from here, or from my bridge tip). */
+  private preDecks(c: Ctx): number {
+    const H = this.P.hook;
+    if (c.bridgeTo === null) return 0;
+    if (this.hookLaunch(c.view, c.me, this.nav.nodeAt(c.me.pos), c.home.index, c.bridgeTo, true) !== null) return 0;
+    const reach = Math.min(H.crossMax, (c.view.hookRange ?? GRAPPLE.range) - 0.5) - 1 - H.crossInset;
+    return Math.max(0, this.scaffoldsNeeded(c) - Math.floor(reach / SCAFFOLD_STEP));
   }
 
   /**
@@ -1626,8 +1649,6 @@ export class Bot {
     const hunt = seenNode >= 0 && seenNode !== node && !from.some((n) => n === seenNode || this.nav.hop(n, seenNode) !== null) ? seenNode : null;
     // Hunting: bridge toward where they stand, routed like any other bridge (via a teammate or the center when shorter).
     let bridgeTo: number | null = hunt ?? (rivalIsl && !reach ? rivalIsl.index : null);
-    const hookFrom = hunt !== null ? this.hookLaunch(view, me, node, home.index, hunt)
-      : rivalIsl && !reach ? this.hookLaunch(view, me, node, home.index, rivalIsl.index) : null;
     // Teams: bridge to the teammate whose island is on the way (they lay the rest); already linked to them, wait
     // for their bridge instead of laying a second, longer one of my own.
     const stage = bridgeTo !== null && rival ? this.stageIsland(view, rival) : null;
@@ -1644,6 +1665,10 @@ export class Bot {
     // Nothing to bridge when it would start where it ends (e.g. hunting someone seen on my own island while I'm off
     // it with no ground under me: ffa8-mixed seed 5 crashed in nav.lane).
     if (bridgeTo === bridgeFrom) bridgeTo = null;
+    // Decks in hand that finish a short bridge to where I'd hook: lay them (hookPlan holds the crossing too).
+    const hookTo = hunt ?? (rivalIsl && !reach ? rivalIsl.index : null);
+    const hookFrom = hookTo === null || (hookTo === bridgeTo && this.finishBridge(me, bridgeFrom, bridgeTo)) ? null
+      : this.hookLaunch(view, me, node, home.index, hookTo);
     return { view, me, home, on, src, rival, rivalIsl, enemy, enemyDist, reach, hookFrom, hunt, homeReach, openDoors, bridgeTo, bridgeFrom, centerReach, danger };
   }
 
@@ -1717,6 +1742,18 @@ export class Bot {
       sniperAmmo: this.P.sniper.restock[this.difficulty] >= 0.5,
     };
     n.grapple = this.hookWant(c, total, n);
+    // Crossing by hook (one in hand, or the 'cross' buy) over a long gap: stock only the decks that get me in reach
+    // when the way back doesn't need them (a walkable way home from there, or a spare hook use). Stocking the whole
+    // bridge as well bought decks that rode the hook into the fight (replay 4146f0: 34 decks bought, 2 laid).
+    const hooks = (c.me.inv.grapples ?? 0) + (n.grapple === 'cross' && !c.me.inv.grapples ? 1 : 0);
+    if (c.bridgeTo !== null && hooks > 0 && this.scaffoldsNeeded(c) > this.P.hook.finishDecks) {
+      const to = c.bridgeTo, home = c.home.index;
+      const back = to === home || this.nav.hop(to, home) !== null || hooks - 1 >= Math.max(1, Math.round(this.P.hook.keepForTravel));
+      // (Not when a hook reaches from my shore, pre 0: stocking none, nothing takes me out to the launch spot; a
+      // 4-player harbor PRO with 2 hooks and $1500 then stayed home 2+ min instead of crossing.)
+      const pre = back ? this.preDecks(c) : 0;
+      if (pre > 0) n.scaffolds = Math.min(n.scaffolds, pre);
+    }
     return n;
   }
 
@@ -1753,9 +1790,7 @@ export class Bot {
       const from = this.nav.nodes[c.bridgeFrom], to = this.nav.nodes[c.bridgeTo];
       const ledge = !!from && !!to && to.groundY - from.groundY > 1.5;
       if (!c.homeReach || this.strandedSince !== null || ledge || (skilled && c.hunt !== null)) {
-        const reach = Math.min(H.crossMax, (c.view.hookRange ?? GRAPPLE.range) - 0.5) - 1 - H.crossInset;
-        const pre = this.hookLaunch(c.view, me, this.nav.nodeAt(me.pos), c.home.index, c.bridgeTo, true) !== null ? 0
-          : Math.max(0, missing - Math.floor(reach / SCAFFOLD_STEP));
+        const pre = Math.max(0, this.preDecks(c) - (inv.pieces.scaffold ?? 0));
         if (cash >= GRAPPLE.price + pre * PIECES.scaffold.price) return 'cross';
       }
       if (spare >= GRAPPLE.price) return 'cross';
