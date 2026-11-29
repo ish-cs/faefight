@@ -21,7 +21,7 @@ critters (birds, fish, insects), water ripples under bridges, fire, smoke, debri
 | 3 | Landing dip (eye sinks and springs back on hard landings) | Weight; pairs with the existing land thud | [x] done |
 | 4 | Landing dust (surface-tinted) + water-entry spray | Bodies touch the world; shared dust pool | [x] done |
 | 5 | Wind bed by exposure (louder/gustier high up and on the open quay edge) | Location-varying ambience | [x] done |
-| 6 | Cloth in wind (flags / windsock / tarps vertex sway) | World life; needs a vertex-shader pass on the flag meshes | [ ] later (touches world materials) |
+| 6 | Cloth in wind (flags / windsock / tarps vertex sway) | World life; needs a vertex-shader pass on the flag meshes | [x] done (flags + windsock; tarps stay draped) |
 | 7 | Distant-shot tail by environment (longer tail between containers) | Small gain over the existing echo | [ ] later |
 | 8 | ADS breathing (slow scope drift with a held-breath key) | Gameplay-adjacent: changes aim; needs a design call | [ ] needs user call |
 
@@ -50,9 +50,17 @@ scaled by Screen shake (0 = off). Dust/spray counts halve in the power saver. De
 | Item | Files | CPU | GPU |
 |------|-------|-----|-----|
 | Wind bed by exposure | audio/acoustics.ts (new: ear probe + `windExposure`), events.ts (`Env.wind`, cached probe), engine.ts (wind graph: gusts → exposure low-pass → level, faint high whistle), voices.ts (curves) | probe 22–28 µs with 99–123 static walls + 300 pieces, run every 6th snapshot or after 0.75 m (≈5 Hz; power saver: every 12th / 1.5 m) → < 5 µs/frame average, < 0.03 ms worst frame | 0 |
+| Flags + windsock in the shared wind | world/wind.ts (new: one heading, strength 1 → 3 in the storm), world/cloth.ts (new: one cloth material, vertex-shader ripple/droop/wag, procedural patterns), islands.ts (3 flagpoles + a windsock per backdrop quay, both maps), render.ts (1 line), engine.ts (wind bed uses the same strength) | one uniform ease per frame (< 1 µs) | interleaved ABBA, ultra 1600×900, camera parked on a quay's flags: off 10.26 ms / on 9.67 ms GPU → Δ −0.59 ms (noise); 2.6k vertices, 1 draw, no shadow casting |
 
 Wind exposure: 8 horizontal rays at ear height against built-in cover, bunker walls and built pieces (scaffold
 floors and ramps are open). A wall within 6 m on a side shelters that side; height above the ground or sea below
 (2 → 12 m) and the shoreline nearby open it up. Open ground (≈0.5) keeps the old bed exactly; a bunker (0) is the
 old ×0.35 and dull (600 Hz); high and open (1) is +4 dB, bright (4.8 kHz) with a faint whistle. Changes ease in
 over ~0.6 s, so walking behind a container fades the wind rather than switching it.
+
+Cloth: geometry is merged into the static dressing already flying downwind (the heading is fixed per match), so
+the shader only adds a travelling ripple (flags), a slack droop when the wind eases and a small wag (windsock),
+with slow gusts out of phase from pole to pole. Strength eases from the breeze to a gale over ~3 s when the
+sudden-death storm starts; the wind bed rises with it. Power saver: the fast flutter drops to a slow sway (the
+draw itself is already below noise). Flag designs are original plain tints (no real-world flags). Grass keeps its
+own literal of the same heading (grass.ts not touched).
