@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { buy, collect, emptyInventory, mergeInventory, tickGenerator, vaultTransfer } from '../../src/sim/economy';
 import { newPlayer } from '../../src/sim/player';
 import { v3 } from '../../src/sim/vec';
+import { WEAPONS } from '../../src/sim/constants';
 
 const player = (cash = 0) => {
   const p = newPlayer(1, 'p', false, 0, v3());
@@ -67,7 +68,7 @@ describe('shop', () => {
     const p = player(500);
     buy(p, { buy: 'rifle' });
     expect(buy(p, { buy: 'rifle' }).ok).toBe(false);
-    expect(p.inv.cash).toBe(200);
+    expect(p.inv.cash).toBe(500 - WEAPONS.rifle.price);
   });
 });
 
