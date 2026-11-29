@@ -143,6 +143,7 @@ const BRIDGE_DECK_SEC = 1.0;
 const JUDGE = {
   threatBase: 0.35, threatDanger: 0.35, elimCost: 1.5, respawnCost: 0.3, plugSec: 1.2, clearSec: 1.5, detour: 1.25,
   raceSlack: 2.5, homeSec: 22, homeBase: 0.6, plugStake: 0.45, farFoeM: 20,
+  coverHitSec: 3, coverFadeSec: 10, coverFarM: 45,
   recoverLine: 0.6, recoverBase: 1.45, recoverPerHp: 1.0, recoverM: 30,
 };
 const LOOT_RANGE = 35;
@@ -1737,7 +1738,8 @@ export class Bot {
   private pDie(c: Ctx, extra = 0): number {
     const left = Math.max(0, Math.min(1, (c.me.hp + c.me.shield) / PLAYER.hp));
     const threat = JUDGE.threatBase + (c.danger ? JUDGE.threatDanger : 0) + extra;
-    return Math.max(0, Math.min(1, Math.pow(1 - left, 1.5) * threat));
+    const miss = 1 - left;
+    return Math.max(0, Math.min(1, miss * Math.sqrt(miss) * threat));
   }
 
   /** What a death costs me now: my game when my bunker is sealed (an elimination), else the respawn and what I carry. */
@@ -2519,7 +2521,14 @@ export class Bot {
         if (!cv || (c.enemy && c.enemyDist < 5)) return 0;
         // Winning the trade (they're much lower): push the kill instead of hiding.
         if (c.enemy && c.enemy.hp + c.enemy.shield < me.hp + me.shield - this.P.buildTuning.pushLead) return 0;
-        return this.P.buildTuning.coverScore + 0.1 * t.builder;
+        const crude = this.P.buildTuning.coverScore + 0.1 * t.builder;
+        // Judgement (replay 4146f0: 17 s in cover at 100 hp, unhit for 13 s, while a rival walked over and sealed my
+        // bunker): cover is worth what the fire on me is. It fades from JUDGE.coverHitSec after the last hit to nothing
+        // JUDGE.coverFadeSec later, and a threat only seen far off is worth less.
+        const sinceHit = view.now - this.mem.lastHurtAt;
+        const fresh = Math.max(0, Math.min(1, 1 - (sinceHit - JUDGE.coverHitSec) / JUDGE.coverFadeSec));
+        const far = dist2D(me.pos, cv.threat) > JUDGE.coverFarM ? 0.6 : 1;
+        return this.judged(crude, crude * fresh * far);
       }
       case 'fortify': {
         if (view.suddenDeath || c.on !== home.index || c.danger || !gun || this.intruder(c)) return 0;
