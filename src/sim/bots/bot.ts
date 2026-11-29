@@ -1030,13 +1030,35 @@ export class Bot {
       why = 'rocket: holding fire across the water, so it stays in hand';
     }
     const loaded = (w: WeaponKind) => w === 'fists' || (me.inv.weapons[w]?.mag ?? 0) > 0;
+    // Reload judgement (r41d37b: the 60 m hold brought fights closer and bots got hit mid rocket reload, then dropped it
+    // for the rifle). How far off is whoever just hit me (unknown: assume close)?
+    const by = this.mem.lastHurtBy, hitNow = now - this.mem.lastHurtAt < W.hurtSec;
+    const byPos = by === null ? null : c.view.enemies.find((e) => e.id === by)?.pos ?? this.mem.seen.get(by)?.pos ?? null;
+    const hitFromM = byPos ? dist2D(byPos, me.pos) : 0;
+    const d = this.difficulty;
+    // Don't start a long rocket reload in the open with an armed enemy in sight within weapon.reloadSafeM: draw the
+    // loaded gun now and reload in a lull (out of sight, or holding fire past drive.crossMax: frozen). (Also holding off
+    // after a hit from closer than plinkM was tried: more rocket round trips, botWeaponCommit rocket 2.07 > 2.04.)
+    let exposedReload = false;
+    if (me.equipped === 'rocket' && rocket && rocket.mag === 0 && rocket.spare > 0 && me.reloadUntil === 0 && !frozen) {
+      exposedReload = !!enemy && enemy.equipped !== 'fists' && c.enemyDist < W.reloadSafeM[d];
+      const gun = exposedReload && enemy ? bestGun(me.inv, c.enemyDist, 8, this.sniperM(me)) : 'fists';
+      if (gun !== 'fists' && gun !== 'rocket' && loaded(gun)) { want = gun; why = `${gun}: no rocket reload in the open, @${enemy!.id} at ${Math.round(c.enemyDist)} m`; }
+      else exposedReload = false;
+    }
+    // Mid-reload, a hit from plinkM or more away (nobody within threatM, still healthy) doesn't make me drop the reload
+    // for a gun that's poor at that range: finish it. Easy drops it at any hit.
+    const plinked = me.equipped === 'rocket' && me.reloadUntil > 0 && hitNow && !(enemy && c.enemyDist < W.threatM) &&
+      hitFromM >= W.plinkM[d] && me.hp + me.shield >= W.plinkHp;
+    if (plinked) why = `rocket: finishing the reload, hit from ${Math.round(hitFromM)} m`;
     let slot: WeaponKind | null = null;
-    if (!grapple && want !== me.equipped) {
+    if (exposedReload && !grapple) slot = want;
+    else if (!grapple && want !== me.equipped) {
       const out = !!ammo && ammo.mag + ammo.spare <= 0;
       // Empty in a fight: draw a loaded gun (dropping a rocket reload only for a real threat).
-      const draw = !loaded(me.equipped) && loaded(want) && (me.equipped === 'rocket' ? threat : !!enemy);
+      const draw = !loaded(me.equipped) && loaded(want) && (me.equipped === 'rocket' ? threat && !plinked : !!enemy);
       if (out || draw) slot = want;
-      else if (me.reloadUntil > 0) why = `${me.equipped}: finishing the reload`;
+      else if (me.reloadUntil > 0) { if (!plinked) why = `${me.equipped}: finishing the reload`; }
       // A loaded rocket I drew for a shot stays drawn a while (it gets fired, at the pier or at them), unless they're on me.
       else if (now - this.swappedAt < (me.equipped === 'rocket' && !threat ? W.rocketHoldSec : W.holdSec)) why = `${me.equipped}: just drew it`;
       else slot = want;

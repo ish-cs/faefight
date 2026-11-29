@@ -136,3 +136,36 @@ describe('heals keep pace with the money', () => {
     expect(healStock(4500, 'medium', HEAL)).toBe(HEAL.stockMax);
   });
 });
+
+describe('rocket reload judgement (botWeaponCommit: the 60 m hold brought fights closer, hits cancelled reloads)', () => {
+  const ctx = (dist: number, reloading: boolean) => {
+    const me = newPlayer(1, 'b', true, 0, at(0, 0), 3000);
+    me.inv.weapons.rifle = { mag: 25, spare: 100 };
+    me.inv.weapons.rocket = { mag: 0, spare: 2 };
+    me.equipped = 'rocket';
+    me.reloadUntil = reloading ? 102 : 0;
+    const foe = { ...newPlayer(2, 'f', true, 1, at(dist, 0), 3000), equipped: 'rifle' };
+    return { me, enemy: foe, enemyDist: dist, view: { now: 100, docks: [], enemies: [foe] } } as never;
+  };
+  const armed = (d: Difficulty, hitBy: number | null) => {
+    const b = bot(d); b.lastEquipped = 'rocket'; b.swappedAt = 99; // drew it for the shot just fired
+    if (hitBy !== null) { b.mem.lastHurtBy = hitBy; b.mem.lastHurtAt = 99.8; }
+    return b;
+  };
+  test('no reload started with an armed enemy in sight within reloadSafeM: the loaded rifle comes out', () => {
+    const M = DEFAULT_BOT_PARAMS.weapon.reloadSafeM.pro;
+    expect(armed('pro', null).weaponSlot(ctx(M - 5, false), {}, 'rifle', false, false, false)).toBe('rifle');
+    // Out past it (or for Easy, which only minds someone right on it) the reload goes ahead: rocket stays in hand.
+    expect(armed('pro', null).weaponSlot(ctx(M + 5, false), {}, 'rifle', false, false, false)).toBeNull();
+    expect(armed('easy', null).weaponSlot(ctx(M - 5, false), {}, 'rifle', false, false, false)).toBeNull();
+  });
+  test('mid-reload, a hit from far off is finished through by Hard/PRO; Easy drops it for the rifle', () => {
+    const far = DEFAULT_BOT_PARAMS.weapon.plinkM.hard + 5;
+    const b = armed('hard', 2);
+    expect(b.weaponSlot(ctx(far, true), {}, 'rifle', false, false, false)).toBeNull();
+    expect(b.weaponIntent.why).toMatch(/finishing the reload, hit from/);
+    expect(armed('easy', 2).weaponSlot(ctx(far, true), {}, 'rifle', false, false, false)).toBe('rifle');
+    // A hit from close still means the loaded gun, whatever the tier.
+    expect(armed('pro', 2).weaponSlot(ctx(10, true), {}, 'rifle', false, false, false)).toBe('rifle');
+  });
+});
