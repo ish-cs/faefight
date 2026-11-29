@@ -63,46 +63,72 @@ describe('gaze controller (gaze.ts)', () => {
   });
 });
 
-describe('bot gaze in a match', () => {
-  test('bots mostly look where they walk when not fighting, and still track who they shoot at', async () => {
-    const diffs: Difficulty[] = ['pro', 'hard', 'medium', 'easy'];
-    const out = new Map<number, PlayerInput>();
-    const bots = new Map<number, Bot>();
-    const m = await Match.create({ players: diffs.map((d) => ({ name: '', isBot: true, difficulty: d })), seed: 4 }, {
-      makeBot: (id, d, rng) => { const b = new Bot(id, d, rng); bots.set(id, b); return { think: (v) => { const i = b.think(v); out.set(id, i); return i; } }; },
-    });
-    // Ticks where the brain is on a 'fight' goal (an enemy in sight it chose to fight), and how many with eyes on the nearest enemy.
-    let fightTicks = 0, fightOnFoe = 0;
-    const tracks = new Map<number, GazeSample[]>(diffs.map((_, i) => [i + 1, []]));
-    let snap = m.tick(new Map());
-    for (let i = 0; i < 150 / DT && snap.winner === null; i++) {
-      out.clear();
-      snap = m.tick(new Map());
-      const hit = new Map<number, number>();
-      for (const e of snap.events) if (e.type === 'hit' && typeof e.data.by === 'number') hit.set(e.data.target as number, e.data.by);
-      for (const p of snap.players) {
-        const inp = out.get(p.id);
-        const foes = snap.players.filter((q) => q.id !== p.id && q.alive);
-        if (p.alive && inp && bots.get(p.id)?.currentGoal === 'fight' && foes.length) {
-          const near = foes.reduce((a, q) => (Math.hypot(q.pos.x - p.pos.x, q.pos.z - p.pos.z) < Math.hypot(a.pos.x - p.pos.x, a.pos.z - p.pos.z) ? q : a));
+/** One 4-bot game (150 s): every bot's gaze track, plus 'fight' ticks and how many had the eyes on the enemy fought. */
+async function gazeGame(seed: number) {
+  const diffs: Difficulty[] = ['pro', 'hard', 'medium', 'easy'];
+  const out = new Map<number, PlayerInput>();
+  const bots = new Map<number, Bot>();
+  const m = await Match.create({ players: diffs.map((d) => ({ name: '', isBot: true, difficulty: d })), seed }, {
+    makeBot: (id, d, rng) => { const b = new Bot(id, d, rng); bots.set(id, b); return { think: (v) => { const i = b.think(v); out.set(id, i); return i; } }; },
+  });
+  // Ticks where the brain is on a 'fight' goal against a live enemy, and how many with the eyes (< 20°) on that enemy
+  // (Bot.fightFoe: the one the fight goal is on, not merely the nearest).
+  let fightTicks = 0, fightOnFoe = 0;
+  const tracks = new Map<number, GazeSample[]>(diffs.map((_, i) => [i + 1, []]));
+  let snap = m.tick(new Map());
+  for (let i = 0; i < 150 / DT && snap.winner === null; i++) {
+    out.clear();
+    snap = m.tick(new Map());
+    const hit = new Map<number, number>();
+    for (const e of snap.events) if (e.type === 'hit' && typeof e.data.by === 'number') hit.set(e.data.target as number, e.data.by);
+    for (const p of snap.players) {
+      const inp = out.get(p.id);
+      const b = bots.get(p.id);
+      if (p.alive && inp && b?.currentGoal === 'fight') {
+        const foeId = (b as unknown as { fightFoe: { id: number } | null }).fightFoe?.id;
+        const foe = snap.players.find((q) => q.id === foeId && q.id !== p.id && q.alive);
+        if (foe) {
           fightTicks++;
-          if (Math.abs(wrapAngle(yawOf({ x: near.pos.x - p.pos.x, z: near.pos.z - p.pos.z }) - p.yaw)) < 20 * DEG) fightOnFoe++;
+          if (Math.abs(wrapAngle(yawOf({ x: foe.pos.x - p.pos.x, z: foe.pos.z - p.pos.z }) - p.yaw)) < 20 * DEG) fightOnFoe++;
         }
-        tracks.get(p.id)!.push({
-          alive: p.alive && !!inp, yaw: p.yaw, fire: !!inp?.fire, hitBy: hit.get(p.id) ?? null,
-          moveRel: inp && Math.hypot(inp.moveX, inp.moveZ) > 0.1 ? Math.atan2(inp.moveX, inp.moveZ) : null,
-          foes: snap.players.filter((q) => q.id !== p.id && q.alive).map((q) => ({ id: q.id, yaw: yawOf({ x: q.pos.x - p.pos.x, z: q.pos.z - p.pos.z }), dist: Math.hypot(q.pos.x - p.pos.x, q.pos.z - p.pos.z) })),
-        });
       }
+      tracks.get(p.id)!.push({
+        alive: p.alive && !!inp, yaw: p.yaw, fire: !!inp?.fire, hitBy: hit.get(p.id) ?? null,
+        moveRel: inp && Math.hypot(inp.moveX, inp.moveZ) > 0.1 ? Math.atan2(inp.moveX, inp.moveZ) : null,
+        foes: snap.players.filter((q) => q.id !== p.id && q.alive).map((q) => ({ id: q.id, yaw: yawOf({ x: q.pos.x - p.pos.x, z: q.pos.z - p.pos.z }), dist: Math.hypot(q.pos.x - p.pos.x, q.pos.z - p.pos.z) })),
+      });
     }
-    m.dispose();
-    const s = gazeStats([...tracks.values()], DT);
+  }
+  m.dispose();
+  return { tracks: [...tracks.values()], fightTicks, fightOnFoe };
+}
+
+describe('bot gaze in a match', () => {
+  // Seeds 1-12, not seed 4 alone: how much fighting one game has, and whether its fights are 1v1, is a seed lottery
+  // (seed 4: 1040 fight ticks on main cbccb655, 271 on the grapple-$200 branch; the old 'nearest enemy' share ranged
+  // 0.39-0.94 per seed on main). Per seed, main 0.62-0.94 (mean 0.85), grapple-$200 0.52-1.0 (mean 0.83).
+  test('bots mostly look where they walk when not fighting, and still track who they shoot at (seeds 1-12)', async () => {
+    const SEEDS = Array.from({ length: 12 }, (_, i) => i + 1);
+    const all: GazeSample[][] = [];
+    const shares: number[] = [];
+    let fightTicks = 0;
+    for (const seed of SEEDS) {
+      const g = await gazeGame(seed);
+      all.push(...g.tracks);
+      fightTicks += g.fightTicks;
+      if (g.fightTicks > 0) shares.push(g.fightOnFoe / g.fightTicks);
+    }
+    const s = gazeStats(all, DT);
+    const share = shares.reduce((a, b) => a + b, 0) / shares.length;
+    console.log(`gaze seeds 1-12: alignedCalm ${s.alignedCalm.toFixed(3)}, onFoeEngaged ${s.onFoeEngaged.toFixed(3)}, fight ticks ${fightTicks}, eyes on the fought enemy ${share.toFixed(3)} (mean of ${shares.length} games)`);
     // Before gaze.ts bots walked with the view on an enemy most of the time (calm walk ∥ view ≈ 30%; people ≈ 57%).
     expect(s.alignedCalm).toBeGreaterThan(0.5);
     // When they do fight, the eyes are on the enemy.
     expect(s.onFoeEngaged).toBeGreaterThan(0.7);
-    // Deciding to fight turns the eyes onto the enemy at once (gaze never delays or softens an engagement).
-    expect(fightTicks).toBeGreaterThan(10 / DT);
-    expect(fightOnFoe / fightTicks).toBeGreaterThan(0.8);
-  }, 120_000);
+    // Deciding to fight turns the eyes onto the enemy at once (gaze never delays or softens an engagement): enough
+    // fighting to judge (10 s a game), most games with some, and the eyes on the one fought > 80% of it.
+    expect(fightTicks).toBeGreaterThan(SEEDS.length * 10 / DT);
+    expect(shares.length).toBeGreaterThanOrEqual(10);
+    expect(share).toBeGreaterThan(0.8);
+  }, 600_000);
 });
