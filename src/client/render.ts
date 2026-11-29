@@ -5,7 +5,7 @@ import * as THREE from 'three/webgpu';
 import { GENERATOR_MAX_LEVEL, LIFECYCLE, PLAYER, WEAPONS } from '../sim/constants';
 import { PROP_HALF } from '../sim/physics';
 import type { IslandLayout, MapDef } from '../sim/map';
-import type { MatchEvent, PieceKind, PieceState, Snapshot, TrapRequest, Vec3, WeaponKind } from '../sim/types';
+import type { MatchEvent, PieceKind, PieceState, Snapshot, TrapRequest, TurretRequest, Vec3, WeaponKind } from '../sim/types';
 import { buildMuzzleFlash, buildWeapon } from './characters/weapons';
 import { CharacterSystem, type Motion } from './characters/avatar';
 import { NpcSystem } from './characters/npcs';
@@ -24,6 +24,8 @@ import { StormFx } from './world/storm';
 import { IslandBeacons } from './world/beacons';
 import { settings } from './settings/store';
 import { TrapLayer } from './world/traps';
+import { TurretLayer } from './world/turrets';
+import { turretSource } from './world/turretLook';
 import { ThrowArc } from './world/throwArc';
 import { SmokeFx, smokeDepth } from './world/smokeFx';
 import { ScopeGlints } from './world/scopeGlint';
@@ -116,6 +118,8 @@ export class Renderer {
   private potionSellers = new PotionSellers(this.scene);
   /** Spike traps (world/traps.ts) and their placement ghost. */
   readonly traps = new TrapLayer();
+  /** Sentry turrets (world/turrets.ts), their placement ghost and range ring. */
+  readonly turrets = new TurretLayer();
   /** Throw preview while a grenade / smoke / flash is charged (world/throwArc.ts). */
   readonly throwArc = new ThrowArc();
   /** Smoke grenade clouds (one instanced sprite). */
@@ -216,6 +220,14 @@ export class Renderer {
     r.scene.add(r.gunFx.root);
     r.scene.add(r.glints.root);
     r.scene.add(r.traps.root);
+    r.scene.add(r.turrets.root);
+    r.turrets.onShotFx = (tip, to, mine) => r.gunFx.turretShot(tip, to, mine);
+    r.characters.hitSource = (e) => turretSource((r.replay?.snap ?? r.curr)?.turrets, e.data.turret);
+    r.turrets.isFriend = (owner) => {
+      if (owner === r.humanId) return true;
+      const ps = r.curr?.players, team = ps?.find((p) => p.id === r.humanId)?.team;
+      return team !== undefined && ps?.find((p) => p.id === owner)?.team === team;
+    };
     r.scene.add(r.throwArc.root);
     r.scene.add(r.smoke.sprite);
     r.dayNight = new DayNight(r.world.sky);
@@ -349,6 +361,7 @@ export class Renderer {
         this.world.syncPieces(r.snap.pieces, r.snap.fires);
         this.gunFx.syncProjectiles(r.snap.projectiles ?? []);
         this.traps.sync(r.snap.traps);
+        this.turrets.sync(r.snap.turrets, r.snap.time);
         this.snapArrived = performance.now();
       }
       this.replay = r;
@@ -358,7 +371,7 @@ export class Renderer {
     this.replay = null;
     this.replaySnap = null;
     const c = this.curr;
-    if (c) { this.world.syncPieces(this.predicted.length ? c.pieces.concat(this.predicted) : c.pieces, c.fires); this.gunFx.syncProjectiles(c.projectiles ?? []); this.traps.sync(c.traps); }
+    if (c) { this.world.syncPieces(this.predicted.length ? c.pieces.concat(this.predicted) : c.pieces, c.fires); this.gunFx.syncProjectiles(c.projectiles ?? []); this.traps.sync(c.traps); this.turrets.sync(c.turrets, c.time); }
   }
 
   get replaying() { return this.replay !== null; }
@@ -395,7 +408,11 @@ export class Renderer {
 
   /** Effects of past events during a replay (tracers, muzzle flashes, hit sparks, explosions). */
   replayEvents(events: readonly MatchEvent[]) {
-    for (const e of events) if (e.type === 'shot' || e.type === 'hit' || e.type === 'explosion' || e.type === 'smoke' || e.type === 'flash') this.onEvent(e);
+    for (const e of events) {
+      if (e.type === 'shot' || e.type === 'hit' || e.type === 'explosion' || e.type === 'smoke' || e.type === 'flash') this.onEvent(e);
+      // A turret's tracer at once (the killcam plays events at its own pace, not on the live render clock).
+      else if (e.type === 'turret' && e.data.what === 'shot') this.turrets.playShot(e, this.humanId);
+    }
   }
 
   /** Feed a snapshot's discrete state (pieces, loot, events). Returns its events for the HUD. */
@@ -413,6 +430,7 @@ export class Renderer {
     this.world.syncProps(snap.props);
     this.world.syncHazards(snap.hz);
     this.traps.sync(snap.traps);
+    this.turrets.sync(snap.turrets, snap.time);
     this.world.syncDocks(snap.docks, snap.dockHurt);
     this.world.syncBroken(snap.broken ?? [], snap.docks ?? [], snap.hz);
     this.syncLoot(snap);
@@ -463,6 +481,8 @@ export class Renderer {
       this.world.hazardEvent(e);
     } else if (e.type === 'trap') {
       this.traps.onEvent(e, this.world.pieceFx.particles);
+    } else if (e.type === 'turret') {
+      this.turrets.onEvent(e, this.world.pieceFx.particles);
     } else if (e.type === 'dockBroken') {
       this.world.dockEvent(e, this.waterY);
     } else if (e.type === 'explosion') {
@@ -642,6 +662,11 @@ export class Renderer {
     this.traps.setGhost(req?.pos ?? null, req?.rotY ?? 0, req?.wall ?? false, ok);
   }
 
+  /** Sentry turret placement ghost + range ring at `pos` (null hides them). */
+  setTurretGhost(req: TurretRequest | null, ok = false) {
+    this.turrets.setGhost(req?.pos ?? null, req?.rotY ?? 0, ok);
+  }
+
   /** Brief flash/pop on the ghost when a piece is placed from it. */
   pulseGhost() {
     this.ghostPulse = 1;
@@ -734,6 +759,7 @@ export class Renderer {
     this.storm.frame(dt, this.camera, this.world.sky.quality, simT);
     this.beacons.frame(dt, settings.get().gameplay.islandBeacons);
     this.traps.frame(simT);
+    this.turrets.frame(simT, this.world.pieceFx.particles, this.humanId);
     this.smoke.frame(snap?.smokes, this.smokeNow, this.camera.position);
     this.smokeFog = smokeDepth(snap?.smokes, this.camera.position, this.smokeNow);
     this.barriers?.frame(simT, this.world.pieceFx.particles);
