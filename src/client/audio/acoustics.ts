@@ -75,6 +75,12 @@ function slab(px: number, pz: number, dx: number, dz: number, hx: number, hz: nu
   return t0 <= t1 ? t0 : Infinity;
 }
 
+/** Unit heading of probe direction i (of n). */
+export function probeDir(i: number, n = PROBE_DIRS): { x: number; z: number } {
+  const a = (i / n) * Math.PI * 2;
+  return { x: Math.cos(a), z: Math.sin(a) };
+}
+
 /** A wall closer than this (m) on a heading shelters the ear from wind on that side (fully when touching it). */
 export const SHELTER_R = 6;
 
@@ -97,4 +103,30 @@ export function windExposure(dists: ArrayLike<number>, height: number, shoreDist
 export function groundBelow(p: Vec3, islands: readonly { center: Vec3; radius: number; groundY: number }[], waterY: number): number {
   for (const isl of islands) if (Math.hypot(p.x - isl.center.x, p.z - isl.center.z) <= isl.radius) return isl.groundY;
   return waterY;
+}
+
+/** Probe range (m) for reflections; shelter only looks at the first SHELTER_R of it. */
+export const REFLECT_RANGE = 30;
+/** Early-reflection taps (slap-back off nearby walls); the power saver keeps only the nearest. */
+export const MAX_TAPS = 3;
+const SPEED_OF_SOUND = 343;
+
+export type Tap = { dir: number; d: number; delay: number; gain: number };
+
+/**
+ * Early reflections off the walls around the ear: the nearest `max` hits (≥ 2 m: a closer wall would only colour the
+ * direct sound, a comb filter) on distinct headings, each a delayed (2d / 343 s), quieter copy from that wall. Plus how enclosed the spot
+ * is (0 = open → 1 = walls on every side within 20 m), which lengthens and thickens the tail.
+ */
+export function reflections(dists: ArrayLike<number>, max = MAX_TAPS): { taps: Tap[]; enclosure: number } {
+  const taps: Tap[] = [];
+  let enclosed = 0;
+  for (let i = 0; i < dists.length; i++) {
+    const d = dists[i];
+    if (d <= 20) enclosed++;
+    if (!(d >= 2 && d <= REFLECT_RANGE)) continue;
+    taps.push({ dir: i, d, delay: (2 * d) / SPEED_OF_SOUND, gain: 0.34 / (1 + d / 8) });
+  }
+  taps.sort((a, b) => a.d - b.d);
+  return { taps: taps.slice(0, max), enclosure: enclosed / Math.max(1, dists.length) };
 }

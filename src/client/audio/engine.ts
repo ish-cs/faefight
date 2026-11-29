@@ -16,8 +16,9 @@ import { type Cue, type Env, occlusion, type SoundId, SoundDirector } from './ev
 import { type Mood, MUSIC_TRIM, MusicDirector, MusicPlayer } from './music';
 import { casingClink, clank, critterCall, fireLoop, gull, heartbeat, type Kit, playRecipe, rocketLoop } from './sfx';
 import { registerAudio, type SfxOpts } from './api';
+import { MAX_TAPS, probeDir } from './acoustics';
 import {
-  audibility, DEFAULT_LIMITS, dist, distanceCutoff, echoSend, heartbeatInterval, MAX_DISTANCE, muffleCutoff,
+  audibility, DEFAULT_LIMITS, dist, distanceCutoff, distanceGain, echoSend, heartbeatInterval, MAX_DISTANCE, muffleCutoff,
   REF_DISTANCE, ROLLOFF, VoiceLimiter, voicePriority, waveLevel, windCutoff, windLevel, windWhistle, withinHearing,
 } from './voices';
 import { isAction } from '../keymap';
@@ -32,7 +33,7 @@ const SOUND_DELAY_FROM = 40;
 const OCCLUDED = [{ hz: 1100, gain: 0.6 }, { hz: 600, gain: 0.4 }] as const;
 
 type Bus = 'sfx' | 'amb';
-type Chain = { input: GainNode; air: BiquadFilterNode; panner: PannerNode; echo: GainNode; bus: Bus };
+type Chain = { input: GainNode; air: BiquadFilterNode; panner: PannerNode; echo: GainNode; refl: GainNode; bus: Bus };
 type CameraLike = { matrixWorld: { elements: ArrayLike<number> } };
 
 
@@ -41,6 +42,10 @@ export type AudioStats = { state: string; played: number; dropped: number; activ
 /** Game-bus level while the commentator speaks (about -4.4 dB): a slight dip, not a mute. */
 /** Flashbang bangs past this distance (m) play 2D (engine.ts play). */
 const FLASH_NEAR = 30;
+/** Cues that throw early reflections and a tail off the surroundings. */
+const REFLECTS = new Set(['shot', 'explosion']);
+/** Echo-tail send for near shots in the open (raised by enclosure, see room()). */
+const TAIL_OPEN = 0.1;
 export const VOICE_DUCK = 0.6;
 
 export class AudioSystem {
@@ -71,6 +76,16 @@ export class AudioSystem {
   private daylight = 1;
   private reverbSend!: GainNode;
   private echoIn!: GainNode;
+  /** Distant echo's delay + feedback: retuned by how enclosed the listener is (room()). */
+  private echoDelay!: DelayNode;
+  private echoFb!: GainNode;
+  /** Early reflections: shots and blasts → MAX_TAPS delayed, filtered copies placed on the walls around the ear. */
+  private reflIn!: GainNode;
+  private taps: { delay: DelayNode; gain: GainNode; panner: PannerNode }[] = [];
+  /** Own (2D) shots' send into the echo tail, and its level for the current spot. */
+  private ownTail!: GainNode;
+  private tail = TAIL_OPEN;
+  private roomVersion = -1;
   private ambient: { bus: GainNode; lp: BiquadFilterNode; waves: GainNode; wind: GainNode; wlp: BiquadFilterNode; whistle: GainNode; rain: GainNode } | null = null;
   private pools: Record<Bus, Chain[]> = { sfx: [], amb: [] };
   private voices = new Map<number, GainNode>();
@@ -131,6 +146,7 @@ export class AudioSystem {
       const k = this.voiceDuck;
       this.sfxBus.gain.setTargetAtTime(this.effects * k, t, 0.02);
       this.echoIn.gain.setTargetAtTime(this.effects, t, 0.02);
+      this.reflIn.gain.setTargetAtTime(this.effects, t, 0.02);
       this.uiBus.gain.setTargetAtTime(this.uiVol, t, 0.02);
       this.ambBus.gain.setTargetAtTime(this.ambience * k, t, 0.05);
       this.musicBus.gain.setTargetAtTime(this.musicLevel() * k, t, 0.05);
@@ -260,6 +276,25 @@ export class AudioSystem {
     fb.gain.value = 0.32;
     this.echoIn.connect(delay).connect(elp).connect(this.world);
     elp.connect(fb).connect(delay);
+    this.echoDelay = delay; this.echoFb = fb;
+    this.ownTail = ctx.createGain();
+    this.ownTail.gain.value = 0;
+    this.ownTail.connect(this.echoIn);
+
+    // Early reflections (slap-back off the containers / walls / bunkers around you): a few delay taps, each dulled
+    // (walls soak up the top end) and panned from that wall. Retuned a few times a second from the ear probe.
+    this.reflIn = ctx.createGain();
+    this.reflIn.gain.value = this.effects;
+    for (let i = 0; i < MAX_TAPS; i++) {
+      const tap = ctx.createDelay(0.3);
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass'; lp.frequency.value = 2600;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      const panner = new PannerNode(ctx, { panningModel: 'equalpower', distanceModel: 'linear', rolloffFactor: 0 });
+      this.reflIn.connect(tap).connect(lp).connect(gain).connect(panner).connect(this.world);
+      this.taps.push({ delay: tap, gain, panner });
+    }
   }
 
   private startAmbient(ctx: AudioContext) {
@@ -554,7 +589,28 @@ export class AudioSystem {
       l.setOrientation(-e[8], -e[9], -e[10], e[4], e[5], e[6]);
     }
     if (this.started) this.environment(ctx, this.director.env);
+    if (this.director.room.version !== this.roomVersion) this.room(ctx);
     this.music?.tick();
+  }
+
+  /** Retune the early-reflection taps and the echo tail for where the ear is now (after each ear probe). */
+  private room(ctx: AudioContext) {
+    const r = this.director.room, now = ctx.currentTime;
+    this.roomVersion = r.version;
+    for (let i = 0; i < this.taps.length; i++) {
+      const tap = this.taps[i], t = r.taps[i];
+      tap.gain.gain.setTargetAtTime(t ? t.gain : 0, now, 0.12);
+      if (!t) continue;
+      tap.delay.delayTime.setTargetAtTime(t.delay, now, 0.08);
+      const dir = probeDir(t.dir);
+      tap.panner.positionX.value = r.ear.x + dir.x * t.d; tap.panner.positionY.value = r.ear.y; tap.panner.positionZ.value = r.ear.z + dir.z * t.d;
+    }
+    // open ground: a long, sparse rolling tail (far shores, hills); boxed in by containers: short, dense flutter
+    const e = r.enclosure;
+    this.echoDelay.delayTime.setTargetAtTime(0.34 - 0.2 * e, now, 0.8);
+    this.echoFb.gain.setTargetAtTime(0.3 + 0.14 * e, now, 0.8);
+    this.tail = TAIL_OPEN + 0.12 * e;
+    this.ownTail.gain.setTargetAtTime(this.tail, now, 0.3);
   }
 
   private environment(ctx: AudioContext, env: Env) {
@@ -630,12 +686,18 @@ export class AudioSystem {
       input = ch.input;
       input.gain.value = cue.gain * (occ ? OCCLUDED[occ - 1].gain : 1);
       if (occ) ch.air.frequency.value = Math.min(ch.air.frequency.value, OCCLUDED[occ - 1].hz);
+      if (REFLECTS.has(cue.sound)) {
+        // pre-panner send, so apply the distance falloff here; plus a touch of the tail even up close
+        ch.refl.gain.value = distanceGain(d);
+        ch.echo.gain.value = Math.max(ch.echo.gain.value, this.tail);
+      }
       len = playRecipe(this.kit, input, t, cue, d) + 0.1 + delay;
       setTimeout(() => this.releaseChain(ch), (len + 0.3) * 1000);
     } else {
       input = ctx.createGain();
       input.gain.value = cue.gain;
       input.connect(UI_SOUNDS.has(cue.sound) ? this.uiBus : this.sfxBus);
+      if (REFLECTS.has(cue.sound)) { input.connect(this.reflIn); input.connect(this.ownTail); }
       len = playRecipe(this.kit, input, t, cue, d) + 0.1 + delay;
       setTimeout(() => input.disconnect(), (len + 0.3) * 1000);
     }
@@ -666,10 +728,13 @@ export class AudioSystem {
       const echo = ctx.createGain();
       input.connect(air).connect(panner).connect(bus === 'amb' ? this.ambBus : this.sfxBus);
       panner.connect(echo).connect(this.echoIn);
-      ch = { input, air, panner, echo, bus };
+      const refl = ctx.createGain();
+      air.connect(refl).connect(this.reflIn);
+      ch = { input, air, panner, echo, refl, bus };
     }
     ch.air.frequency.value = distanceCutoff(d);
     ch.echo.gain.value = echoSend(d);
+    ch.refl.gain.value = 0;
     ch.panner.positionX.value = pos.x; ch.panner.positionY.value = pos.y; ch.panner.positionZ.value = pos.z;
     return ch;
   }
@@ -677,7 +742,7 @@ export class AudioSystem {
   private releaseChain(ch: Chain) {
     const pool = this.pools[ch.bus];
     if (pool.length < 32) { ch.input.gain.cancelScheduledValues(0); ch.input.gain.value = 1; pool.push(ch); }
-    else { ch.input.disconnect(); ch.panner.disconnect(); }
+    else { ch.input.disconnect(); ch.panner.disconnect(); ch.refl.disconnect(); }
   }
 
   private stopVoice(id: number) {

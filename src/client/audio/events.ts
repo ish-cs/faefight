@@ -3,7 +3,7 @@
 import { insideBunker } from '../../sim/bots/nav';
 import { MAP, PIECES, PLAYER, WEAPONS } from '../../sim/constants';
 import type { Box, DockDef, IslandLayout } from '../../sim/map';
-import { groundBelow, pieceWall, probe, PROBE_DIRS, SHELTER_R, staticWalls, type Wall, windExposure } from './acoustics';
+import { groundBelow, MAX_TAPS, pieceWall, probe, PROBE_DIRS, REFLECT_RANGE, reflections, staticWalls, type Tap, type Wall, windExposure } from './acoustics';
 import { overDock } from '../../sim/docks';
 import type { PieceKind, PieceState, PlayerState, Snapshot, Vec3, WeaponKind } from '../../sim/types';
 import { beatsBetween } from '../../sim/gunplay';
@@ -217,6 +217,8 @@ export class SoundDirector {
   /** Cached ear probe: re-run every PROBE_EVERY snapshots (doubled in the power saver) or after moving PROBE_MOVE. */
   private probeAt = { x: Infinity, y: Infinity, z: Infinity, n: 0 };
   private readonly dists = new Float32Array(PROBE_DIRS);
+  /** Early reflections around the ear (acoustics.ts reflections), re-made with each probe (`version` bumps). */
+  room: { ear: Vec3; taps: Tap[]; enclosure: number; version: number } = { ear: { x: 0, y: 0, z: 0 }, taps: [], enclosure: 0, version: 0 };
   /** Power saver: probe half as often. */
   saver = false;
 
@@ -432,7 +434,7 @@ export class SoundDirector {
     return out;
   }
 
-  /** Wind exposure at the ear, from a cached horizontal probe (a few dozen slab tests, a few times a second). */
+  /** Wind exposure and early reflections at the ear, from a cached horizontal probe (a few dozen slab tests, a few times a second). */
   private exposure(feet: Vec3, s: Snapshot) {
     const ear = { x: feet.x, y: feet.y + PLAYER.eyeHeight, z: feet.z };
     const q = this.probeAt, moved = Math.hypot(ear.x - q.x, ear.y - q.y, ear.z - q.z);
@@ -441,8 +443,11 @@ export class SoundDirector {
     q.x = ear.x; q.y = ear.y; q.z = ear.z; q.n = 0;
     const pw: Wall[] = [];
     for (const pc of s.pieces) { const w = pieceWall(pc); if (w) pw.push(w); }
-    probe(ear, [this.walls, pw], SHELTER_R, this.dists);
+    probe(ear, [this.walls, pw], REFLECT_RANGE, this.dists);
     this.env.wind = windExposure(this.dists, ear.y - groundBelow(ear, this.ground, s.waterY), this.env.shoreDist, this.env.inBunker);
+    // inside a bunker the room reverb already speaks for the walls
+    const r = this.env.inBunker ? { taps: [], enclosure: 0 } : reflections(this.dists, this.saver ? 1 : MAX_TAPS);
+    this.room = { ear, taps: r.taps, enclosure: r.enclosure, version: this.room.version + 1 };
   }
 
   /** Cash up → coin jingle (or loot rustle when a bag at your feet vanished); cash down not into the vault → purchase ding. */

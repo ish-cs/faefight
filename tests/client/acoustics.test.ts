@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { groundBelow, pieceWall, probe, PROBE_DIRS, staticWalls, windExposure, type Wall } from '../../src/client/audio/acoustics';
+import { groundBelow, MAX_TAPS, pieceWall, probe, PROBE_DIRS, reflections, staticWalls, windExposure, type Wall } from '../../src/client/audio/acoustics';
 import { windCutoff, windLevel, windWhistle } from '../../src/client/audio/voices';
 import { SoundDirector } from '../../src/client/audio/events';
 import { buildMapDef } from '../../src/sim/map';
@@ -96,5 +96,35 @@ describe('SoundDirector ear probe', () => {
     expect(d.env.wind).toBe(openE);
     for (let i = 2; i < 8; i++) d.update(snap(i * 0.033, me(pos), walls));
     expect(d.env.wind).toBeLessThan(openE * 0.6);
+    expect(d.room.version).toBe(2); // probed twice: first snapshot + the cadence
+    expect(d.room.enclosure).toBe(1); // boxed in on all sides (the walls are too close for separate taps)
+    expect(d.room.taps).toEqual([]);
+  });
+});
+
+describe('early reflections', () => {
+  it('open ground: no taps, no enclosure', () => {
+    const r = reflections(new Float32Array(PROBE_DIRS).fill(Infinity));
+    expect(r.taps).toEqual([]);
+    expect(r.enclosure).toBe(0);
+  });
+
+  it('an alley between containers: nearest walls first, delay = 2d/343, quieter further off, capped', () => {
+    const d = new Float32Array(PROBE_DIRS).fill(Infinity);
+    d[2] = 3; d[6] = 4; d[1] = 5; d[3] = 12; d[0] = 1; // the 1 m one is too close to be heard apart
+    const r = reflections(d);
+    expect(r.taps.map((t) => t.dir)).toEqual([2, 6, 1]);
+    expect(r.taps.length).toBe(MAX_TAPS);
+    expect(r.taps[0].delay).toBeCloseTo(6 / 343, 6);
+    expect(r.taps[0].gain).toBeGreaterThan(r.taps[2].gain);
+    expect(r.enclosure).toBeCloseTo(5 / 8);
+    expect(reflections(d, 1).taps.length).toBe(1); // power saver
+  });
+
+  it('the director retunes the room after a probe; none inside a bunker', () => {
+    const def = buildMapDef(2, 'harbor', 7);
+    const dd = new SoundDirector();
+    dd.setMap(def.islands, 0, def.docks ?? [], def.statics, def.center);
+    expect(dd.room.version).toBe(0);
   });
 });
