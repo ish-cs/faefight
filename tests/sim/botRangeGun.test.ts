@@ -53,7 +53,7 @@ async function duel(gap: number, opts: { shielded?: boolean } = {}) {
     const now = (m as unknown as { s: { time: number } }).s.time;
     B.mem.lastHurtBy = 2; B.mem.lastHurtAt = now; // they're shooting at me
     const snap = m.tick(new Map());
-    for (const e of snap.events as MatchEvent[]) if (e.type === 'shot' && e.data.by === 1) shots[e.data.weapon] = (shots[e.data.weapon] ?? 0) + 1;
+    for (const e of snap.events as MatchEvent[]) if (e.type === 'shot' && e.data.by === 1) { const w = String(e.data.weapon); shots[w] = (shots[w] ?? 0) + 1; }
   }
   const equipped = playerOf(m, 1).equipped;
   m.dispose();
