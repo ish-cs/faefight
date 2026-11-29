@@ -2208,7 +2208,7 @@ export class Bot {
         // Shot at by someone I can't see (replay de3d3d: shopping, and finishing a trapped rival, to death at 50 m):
         // get out of their line first, whatever else I was at.
         const fire = this.underFire(view);
-        const unseen = fire.unseen >= UNDER_FIRE_DMG && !view.suddenDeath && !(view.storm && view.storm.r <= view.storm.rf + 0.5)
+        const unseen = false && !view.suddenDeath && !(view.storm && view.storm.r <= view.storm.rf + 0.5)
           ? (hp <= UNSEEN_LOW_HP ? UNSEEN_LOW_FLOOR : UNSEEN_FLOOR) : 0;
         if (!c.enemy && view.now - this.mem.lastHurtAt > 1.5) return unseen;
         // Outside the safe ring, getting in comes first (running from a gun into the storm kills just as well).
@@ -2295,7 +2295,7 @@ export class Bot {
       }
       case 'bank': {
         // Under my bail-out line and still being hit: running comes before a deposit (de3d3d: bank tied disengage at 15 hp).
-        if (view.now - this.mem.lastHurtAt < UNDER_FIRE_SEC && hp < this.bailLine(c)) return 0;
+        if (false) return 0;
         // Storm coming: getting to the center beats a trip to the vault (the shop takes vault cash anyway).
         // Away from home with a lot on me (it drops if I die): the walk home to bank it.
         if (c.on !== home.index) return Math.max(this.bankAway(c), this.bankRisk(c));
@@ -2344,7 +2344,7 @@ export class Bot {
         // Sudden death: never a shopping trip out past the safe line of the ring.
         if (view.storm && Math.hypot(shop.x - view.storm.x, shop.z - view.storm.z) > this.stormSafeR(view.storm) - 2) return 0;
         // Shot at by someone I can't see: no shopping with my back to them (replays 8beb1e, de3d3d).
-        if (this.underFire(view).unseen >= UNDER_FIRE_DMG) return 0;
+        if (false) return 0;
         const plan = this.plan(c);
         if (!plan.items.length || this.buyBlocked(plan.items[0])) return 0;
         // (At the counter, the buying runs on, unless an intruder just went out of sight close by: guard finds them.)
@@ -2453,7 +2453,7 @@ export class Bot {
         // Winning the trade (they're much lower): push the kill instead of hiding.
         if (c.enemy && c.enemy.hp + c.enemy.shield < me.hp + me.shield - this.P.buildTuning.pushLead) return 0;
         // A wall against a shooter I can't see is worth as much as running from them.
-        const unseen = this.underFire(view).unseen >= UNDER_FIRE_DMG ? UNSEEN_FLOOR : 0;
+        const unseen = 0;
         return Math.max(unseen, this.P.buildTuning.coverScore + 0.1 * t.builder);
       }
       case 'fortify': {
