@@ -140,10 +140,10 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   if (eq && eq.mag + eq.spare < WEAPONS[p.equipped].mag && cash >= ammoPrice(p.equipped)) return 'ammo';
   if (dryGun(p, needs) && cash >= ammoPrice('sniper')) return 'ammo';
   const upgrade: ShopItem | null = inv.weapons.rifle ? null : style.longGun ? 'rifle' : inv.weapons.smg || style.noSmg ? null : 'smg';
-  // A patient buyer puts its gun upgrade first, but while still short of it the essentials that get it out fighting
-  // with the gun in hand (decks, first heal, seal kit) still come; only the extras wait for the upgrade (it used to
-  // stand at its generator 45-60 s saving up).
-  const saving = !!style.upgradeFirst && !!upgrade && cash < WEAPONS[upgrade as 'smg' | 'rifle'].price;
+  // A patient buyer puts its gun upgrade first. Saving for the rifle, the essentials that get it out fighting with the
+  // gun in hand (decks, first heal, seal kit) still come; only the extras wait (it stood at its generator 45-60 s
+  // saving up for the $350 rifle). The short save for the SMG is unchanged.
+  const saving = !!style.upgradeFirst && upgrade === 'rifle' && cash < WEAPONS.rifle.price;
   if (style.upgradeFirst && upgrade && !saving) return upgrade;
   // Building pieces only when there's a hotbar slot for them (a full hotbar makes the shop refuse a new kind).
   // Short of heals with none slotted (and the cash for one): the last free slot is kept for a medkit.
