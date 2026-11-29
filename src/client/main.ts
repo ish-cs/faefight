@@ -1,7 +1,7 @@
 import { displayRefresh, FrameQueue, frameBudgetMs } from './refresh';
 import './style.css';
 import type { Intersection, Object3D } from 'three/webgpu';
-import { bundleStats } from './bundleSubmit';
+import { bundleOptions, bundleStats } from './bundleSubmit';
 import type { HostMsg, Slot, ViewExtras } from '../net/protocol';
 import { SnapshotDecoder, type NetSnapshot } from '../net/snapshotCodec';
 import { WireDecoder } from '../net/wire';
@@ -2009,6 +2009,8 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
       perfProbe: () => probe.stats(),
       /** static render bundle (bundleSubmit.ts): recordings, stale re-records, skipped stale submits */
       bundleStats: () => ({ ...bundleStats }),
+      /** live placement of the static bundle (A/B): 'late' after the opaque list, 'first' before it */
+      bundleOrder: (o?: 'first' | 'late') => { if (o) bundleOptions.order = o; return bundleOptions.order; },
       /** Power mode state (power.ts): mode, battery, saver on/off and why. */
       power: () => power.info(),
       resetFrames: () => { frameMs.length = 0; frameT.length = 0; workMs.length = 0; renderer.gpuMs.length = 0; gpuDoneT.length = 0; },

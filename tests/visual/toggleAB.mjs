@@ -3,6 +3,8 @@
 // (cpuAvg), ?perf submit ms, frame ms (vsync off) and GPU-done fps. 8-player vs-bot match, 1600×900.
 //   GAME_URL=… node tests/visual/toggleAB.mjs --toggle=bundle [--preset=high] [--throttle=4] [--rounds=4] [--dpr=1]
 // Toggles: bundle = render bundles (BundleGroup) off = drawn as plain groups (projected + culled per object).
+//          order = bundle placement: on = 'late' (after the opaque list), off = 'first' (before it).
+// --query=bundle=1: extra URL params (bundle=1 keeps the bundle on for ultra on mains).
 import { chromium } from '@playwright/test';
 
 const arg = (k, d) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -25,7 +27,7 @@ page.setDefaultTimeout(240_000);
 await page.addInitScript((q) => {
   localStorage.setItem('faefight.settings.v1', JSON.stringify({ v: 2, onboarding: { howToSeen: true }, video: { quality: q, dynamicResolution: false, power: 'quality' } }));
 }, preset);
-await page.goto(`${url}/?debug=1&bots=7&perf`);
+await page.goto(`${url}/?debug=1&bots=7&perf${arg('query', '') ? `&${arg('query', '')}` : ''}`);
 await page.getByTestId('play-easy').click();
 await page.waitForFunction(() => window.__faefight?.snapshot?.() && !window.__faefightLoading?.visible(), null, { timeout: 180_000 });
 await page.waitForTimeout(3000);
@@ -46,6 +48,7 @@ const yawToward = (from, to) => { const a = toWorld(...from), b = toWorld(...to)
 
 const set = (on) => page.evaluate(([t, on]) => {
   const sc = window.__faefight.renderer.scene;
+  if (t === 'order') window.__faefight.bundleOrder(on ? 'late' : 'first');
   if (t === 'bundle') sc.traverse((o) => { if (o.type === 'BundleGroup') { o.isBundleGroup = on; if (on) o.needsUpdate = true; } });
 }, [toggle, on]);
 
