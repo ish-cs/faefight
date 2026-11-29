@@ -217,7 +217,7 @@ export class StormFx {
       L.sun.intensity += f * 16;
       L.u.skyGain.value = (L.u.skyGain.value as number) + f * 0.9;
       (L.u.hazeColor.value as THREE.Color).lerp(this.tmpC.set(0xc8d0ff), Math.min(1, f * 0.6));
-      this.scene.environmentIntensity += f * 0.9;
+      L.u.envI.value = (L.u.envI.value as number) + f * 0.9; // the ambient level (lighting.ts envI)
       this.gpu.toneMappingExposure += f * 0.2;
     }
   }

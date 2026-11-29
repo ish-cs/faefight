@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { attribute, float, length, max, min, smoothstep, uniform, vec2, vec3 } from 'three/tsl';
+import { attribute, float, length, max, min, renderGroup, smoothstep, uniform, vec2, vec3 } from 'three/tsl';
 import { bunkerWallBoxes, type MapDef } from '../../sim/map';
 import { CENTER_PROP_HALF, centerPropYaw, PROP_HALF } from '../../sim/physics';
 
@@ -12,7 +12,7 @@ import { CENTER_PROP_HALF, centerPropYaw, PROP_HALF } from '../../sim/physics';
 export type Footprint = { x: number; y: number; z: number; hx: number; hz: number; rotY: number; margin: number };
 
 /** Strength of the footprint darkening (debug-tweakable). */
-export const groundAOStrength = uniform(0.42);
+export const groundAOStrength = uniform(0.42).setGroup(renderGroup);
 
 /** Ground footprints for a map (pure: unit-tested). Only boxes resting on the ground (bottom within 15 cm). */
 export function groundFootprints(def: MapDef): Footprint[] {

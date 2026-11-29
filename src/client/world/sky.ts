@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { cameraPosition, cos, dot, float, floor, fract, hash, length, max, min, mix, normalize, positionWorld, pow, sin, smoothstep, step, time, uniform, vec3, vec4 } from 'three/tsl';
+import { cameraPosition, cos, dot, float, floor, fract, hash, length, max, min, mix, normalize, positionWorld, pow, renderGroup, sin, smoothstep, step, time, uniform, vec3, vec4 } from 'three/tsl';
 import type { SkyMesh } from 'three/addons/objects/SkyMesh.js';
 import { MAP } from '../../sim/constants';
 import type { IslandLayout } from '../../sim/map';
@@ -93,7 +93,7 @@ export class SkyLighting {
   /** haze uniforms (debug) */
   readonly haze: { color: Lighting['u']['hazeColor']; sunColor: Lighting['u']['hazeSunColor']; density: Lighting['u']['hazeDensity']; heightFalloff: Lighting['u']['hazeHeightFalloff'] };
   /** bunker interiors (x, groundY, z, yaw) - up to 8; parked far away until setMap */
-  private interiors = Array.from({ length: 8 }, () => uniform(new THREE.Vector4(1e6, 0, 1e6, 0)));
+  private interiors = Array.from({ length: 8 }, () => uniform(new THREE.Vector4(1e6, 0, 1e6, 0)).setGroup(renderGroup));
   private interiorAO = this.buildInteriorAO();
   quality: Quality;
   /** Settings / Video resolution scale: multiplies the preset's pixel ratio (result clamped to 0.5-2). */
