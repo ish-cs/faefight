@@ -24,16 +24,7 @@
 .tagpill.spectator { background: rgba(255, 198, 46, 0.15); color: var(--c-yellow); }
 
 /* ---- main menu: dusk over the harbor (sun glow, chart grid, crane silhouette) ---- */
-.menu {
-  background:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 420 300' fill='none' stroke='%23ff6a1f' stroke-opacity='.3' stroke-width='3'%3E%3Cpath d='M60 300V70h26v230M60 70l26-26 26 26M86 44v-20M30 70h330M30 70l56-46 274 46M100 70l40 40M140 70l40 40M180 70l40 40M220 70l40 40M260 70l40 40M300 70v50M300 120h-10v30h20v-30z'/%3E%3Cpath d='M60 120h26M60 170h26M60 220h26M60 270h26M60 120l26 50M86 170l-26 50M60 220l26 50'/%3E%3C/svg%3E") right 2vw bottom 30vh / min(26vw, 420px) auto no-repeat,
-    repeating-linear-gradient(0deg, rgba(150, 210, 228, 0.045) 0 1px, transparent 1px 72px),
-    repeating-linear-gradient(90deg, rgba(150, 210, 228, 0.045) 0 1px, transparent 1px 72px),
-    radial-gradient(22vmax 3vmax at 84% 71%, rgba(255, 150, 70, 0.45), transparent 70%),
-    radial-gradient(60vmax 30vmax at 84% 70%, rgba(255, 120, 40, 0.45), transparent 62%),
-    radial-gradient(50vmax 30vmax at 12% 8%, rgba(31, 201, 182, 0.2), transparent 70%),
-    linear-gradient(180deg, #08202e 0%, #10394c 42%, #4b3328 62%, #b4542a 69.8%, #0d3646 70%, #0a2a38 78%, #04121b 100%);
-}
+/* .menu backdrop (painted harbor on a fading ::before layer): menus.css */
 .menu::after { content: ""; position: absolute; inset: 0; background: var(--noise); pointer-events: none; }
 .menu > * { position: relative; z-index: 1; }
 .menu > .chrome-banner { position: fixed; }

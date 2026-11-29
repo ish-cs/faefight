@@ -37,8 +37,9 @@ import { InputController } from './input';
 import { ScopeSway } from './scopeSway';
 import { ACTIONS, activeKeymap, bindingLabel, isAction, type Action } from './keymap';
 import { loadingScreen as loadingOverlay } from './loading';
-import { LobbyUi, MapPicker } from './lobbyUi';
-import { GameSettingsPanel } from './gameSettingsUi';
+import { LobbyUi, MapPicker, renderMapThumb } from './lobbyUi';
+import { installMenuNav } from './ui/menuNav';
+import { GameSettingsPanel, formatSetting } from './gameSettingsUi';
 import { sanitizeSettings } from '../net/sanitize';
 import type { GameSettings } from '../sim/settings';
 import type { FromWorker, ToWorker } from './protocol';
@@ -84,6 +85,7 @@ import { probe, S } from './perfHud';
 import { PowerState, watchBattery } from './power';
 import './ui/theme.css';
 import './ui/skin.css';
+import './ui/menus.css';
 
 const app = document.getElementById('app')!;
 const DEBUG = new URLSearchParams(location.search).get('debug') === '1';
@@ -577,27 +579,82 @@ function storedName() {
   return (localStorage.getItem(NAME_KEY) ?? '').slice(0, NAME_MAX);
 }
 
+/** A titled block of the main menu: kicker ("01 · Solo"), title, then its controls. */
+function menuPanel(cls: string, kicker: string, title: string): HTMLElement {
+  const p = document.createElement('section');
+  p.className = `home-panel ${cls}`;
+  const head = document.createElement('div');
+  head.className = 'home-panel-head';
+  const k = document.createElement('span');
+  k.className = 'home-kicker';
+  k.textContent = kicker;
+  const t = document.createElement('h2');
+  t.className = 'home-title';
+  t.textContent = title;
+  head.append(k, t);
+  p.append(head);
+  return p;
+}
+
+/** One-line hint per difficulty, under its name on the play tiles. */
+const DIFF_SUB: Record<Difficulty, string> = { easy: 'Learn the ropes', medium: 'A fair fight', hard: 'They build fast', pro: 'No mercy' };
+
 function showMenu() {
   setLeaveGuard(null);
+  installMenuNav();
   const menu = document.createElement('div');
-  menu.className = 'menu';
+  menu.className = 'menu home';
   const card = document.createElement('div');
-  card.className = 'menu-card glass';
-  card.innerHTML = `<h1>FAEFight</h1><div class="tag">Islands. Bunkers. Seal them in.</div><div class="label">Play vs Bot</div>`;
+  card.className = 'menu-card glass home-card';
+  // Header: wordmark + tagline left, How to play / Settings / Replays right.
+  const head = document.createElement('header');
+  head.className = 'home-head';
+  head.innerHTML = '<div class="home-brand"><h1>FAEFight</h1><div class="tag">Islands. Bunkers. Seal them in.</div></div>';
   const play = document.createElement('div');
   play.className = 'play';
+  play.setAttribute('role', 'group');
+  play.setAttribute('aria-label', 'Play vs bots: pick a difficulty to start');
   const status = document.createElement('div');
   status.className = 'loading';
   status.dataset.testid = 'menu-status';
-  const lockMenu = () => card.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button, input').forEach((x) => (x.disabled = true));
-  const unlockMenu = () => card.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button, input').forEach((x) => (x.disabled = false));
+  status.setAttribute('role', 'status');
+  status.setAttribute('aria-live', 'polite');
+  /** Status strip: busy = spinner (loading / joining), error = red, info = plain. */
+  const say = (text: string, tone: 'busy' | 'error' | 'info' = 'info') => { status.textContent = text; status.dataset.tone = tone; };
+  const lockMenu = (busy?: HTMLElement) => {
+    card.querySelectorAll<HTMLButtonElement | HTMLInputElement | HTMLSelectElement>('button, input, select').forEach((x) => (x.disabled = true));
+    card.classList.add('busy');
+    if (busy) busy.classList.add('is-busy');
+  };
+  const unlockMenu = () => {
+    card.querySelectorAll<HTMLButtonElement | HTMLInputElement | HTMLSelectElement>('button, input, select').forEach((x) => (x.disabled = false));
+    card.classList.remove('busy');
+    card.querySelectorAll('.is-busy').forEach((x) => x.classList.remove('is-busy'));
+  };
   const bots = botCountControl();
-  const mapSel = new MapPicker(storedMapChoice(), 'menu-map', (c) => localStorage.setItem(MAP_KEY, c));
+  const thumb = document.createElement('div');
+  thumb.className = 'map-thumb';
+  thumb.dataset.testid = 'menu-map-thumb';
+  const mapSel = new MapPicker(storedMapChoice(), 'menu-map', (c) => { localStorage.setItem(MAP_KEY, c); renderMapThumb(thumb, c); });
+  renderMapThumb(thumb, mapSel.value);
   const mapRow = document.createElement('div');
   mapRow.className = 'map-row';
-  mapRow.append('Map', mapSel.root);
+  const mapLabel = document.createElement('span');
+  mapLabel.className = 'row-label';
+  mapLabel.textContent = 'Map';
+  mapRow.append(mapLabel, mapSel.root);
   // Game settings for vs-bot matches (same panel and remembered values as the host's lobby). Hidden behind a toggle.
-  const soloSettings = new GameSettingsPanel(loadPrefs().settings, (st) => savePrefs({ settings: st }), 'menu-settings');
+  // One-line summary beside the toggle, so the current rules are visible while the panel is closed.
+  const gsSummary = document.createElement('span');
+  gsSummary.className = 'gs-summary';
+  gsSummary.dataset.testid = 'menu-settings-summary';
+  const summarize = (st: GameSettings) => {
+    gsSummary.textContent = (['teamMode', 'startCash', 'suddenDeathSec', 'genMult'] as const)
+      .map((k) => (k === 'startCash' ? `${formatSetting(k, st[k])} start` : k === 'suddenDeathSec' ? `sudden death ${formatSetting(k, st[k])}` : k === 'genMult' ? `${formatSetting(k, st[k])} generators` : formatSetting(k, st[k])))
+      .join(' · ');
+  };
+  const soloSettings = new GameSettingsPanel(loadPrefs().settings, (st) => { savePrefs({ settings: st }); summarize(st); }, 'menu-settings');
+  summarize(soloSettings.value);
   soloSettings.root.hidden = true;
   const settingsToggle = document.createElement('button');
   settingsToggle.type = 'button';
@@ -605,23 +662,32 @@ function showMenu() {
   settingsToggle.textContent = 'Game settings';
   settingsToggle.dataset.testid = 'menu-settings-toggle';
   settingsToggle.setAttribute('aria-pressed', 'false');
+  settingsToggle.setAttribute('aria-expanded', 'false');
   settingsToggle.onclick = () => {
     soloSettings.root.hidden = !soloSettings.root.hidden;
     settingsToggle.classList.toggle('selected', !soloSettings.root.hidden);
     settingsToggle.setAttribute('aria-pressed', String(!soloSettings.root.hidden));
+    settingsToggle.setAttribute('aria-expanded', String(!soloSettings.root.hidden));
   };
   for (const d of ['easy', 'medium', 'hard', 'pro'] as Difficulty[]) {
     const b = document.createElement('button');
-    b.className = `btn${d === 'medium' ? ' primary' : ''}`;
-    b.textContent = d === 'pro' ? 'PRO' : d[0].toUpperCase() + d.slice(1);
+    b.className = `btn diff diff-${d}${d === 'medium' ? ' primary' : ''}`;
     b.dataset.testid = `play-${d}`;
+    const nm = document.createElement('span');
+    nm.className = 'diff-name';
+    nm.textContent = d === 'pro' ? 'PRO' : d[0].toUpperCase() + d.slice(1);
+    const sub = document.createElement('span');
+    sub.className = 'diff-sub';
+    sub.textContent = DIFF_SUB[d];
+    b.append(nm, sub);
     b.onclick = () => {
-      lockMenu();
+      lockMenu(b);
       const choice = mapSel.value as MapChoice;
-      status.textContent = choice === 'random' ? 'Loading…' : `Loading ${MAP_NAMES[choice]}…`;
+      say(choice === 'random' ? 'Loading…' : `Loading ${MAP_NAMES[choice]}…`, 'busy');
       playSolo(d, choice, menu, bots.count(), soloSettings.value).catch((err) => {
         console.error('[main] failed to start', err);
-        status.textContent = `Failed to start: ${err?.message ?? err}`;
+        say(`Failed to start: ${err?.message ?? err}`, 'error');
+        unlockMenu();
       });
     };
     play.append(b);
@@ -632,14 +698,16 @@ function showMenu() {
   online.className = 'online';
   const label = document.createElement('div');
   label.className = 'label';
-  label.textContent = 'Play with friends';
+  label.textContent = 'Your name';
   const nameIn = document.createElement('input');
   nameIn.className = 'text-in';
   nameIn.placeholder = 'Your name';
   nameIn.maxLength = NAME_MAX;
   nameIn.value = storedName();
   nameIn.dataset.testid = 'name-input';
-  nameIn.oninput = () => localStorage.setItem(NAME_KEY, nameIn.value.trim());
+  nameIn.setAttribute('aria-label', 'Your name');
+  nameIn.spellcheck = false;
+  nameIn.oninput = () => { localStorage.setItem(NAME_KEY, nameIn.value.trim()); nameIn.removeAttribute('aria-invalid'); };
   const hostBtn = document.createElement('button');
   hostBtn.className = 'btn';
   hostBtn.textContent = 'Host game';
@@ -649,6 +717,10 @@ function showMenu() {
   codeIn.placeholder = 'CODE';
   codeIn.maxLength = 8;
   codeIn.dataset.testid = 'code-input';
+  codeIn.setAttribute('aria-label', 'Invite code');
+  codeIn.autocomplete = 'off';
+  codeIn.spellcheck = false;
+  codeIn.oninput = () => codeIn.removeAttribute('aria-invalid');
   const joinBtn = document.createElement('button');
   joinBtn.className = 'btn';
   joinBtn.textContent = 'Join game';
@@ -656,35 +728,39 @@ function showMenu() {
   const rowA = document.createElement('div');
   rowA.className = 'online-row';
   rowA.append(nameIn, hostBtn);
+  const or = document.createElement('div');
+  or.className = 'online-or';
+  or.textContent = 'or join with a code';
   const rowB = document.createElement('div');
   rowB.className = 'online-row';
   rowB.append(codeIn, joinBtn);
-  online.append(label, rowA, rowB);
+  online.append(label, rowA, or, rowB);
 
   const name = () => nameIn.value.trim().slice(0, NAME_MAX);
   const needName = () => {
     if (name()) return false;
-    status.textContent = 'Enter a name first.';
+    say('Enter a name first.', 'error');
+    nameIn.setAttribute('aria-invalid', 'true');
     nameIn.focus();
     return true;
   };
 
   hostBtn.onclick = () => {
     if (needName()) return;
-    lockMenu();
-    status.textContent = 'Opening a room…';
+    lockMenu(hostBtn);
+    say('Opening a room…', 'busy');
     hostLobby(name(), menu).catch((err) => {
       console.error('[host] failed to open room', err);
-      status.textContent = `Could not host: ${err?.message ?? err}`;
+      say(`Could not host: ${err?.message ?? err}`, 'error');
       unlockMenu();
     });
   };
   const doJoin = () => {
     if (needName()) return;
     const code = normalizeCode(codeIn.value);
-    if (!code) { status.textContent = 'Invite codes are 6 letters/digits, e.g. K7Q2MX.'; codeIn.focus(); return; }
-    lockMenu();
-    status.textContent = `Joining ${code}…`;
+    if (!code) { say('Invite codes are 6 letters/digits, e.g. K7Q2MX.', 'error'); codeIn.setAttribute('aria-invalid', 'true'); codeIn.focus(); return; }
+    lockMenu(joinBtn);
+    say(`Joining ${code}…`, 'busy');
     joinLobby(code, name(), menu, rejoin?.code === code ? rejoin.token : undefined).catch((err) => {
       console.warn('[join] failed', err);
       showJoinError(menu, err instanceof JoinError ? err.message : `Could not join: ${err?.message ?? err}`);
@@ -692,6 +768,7 @@ function showMenu() {
   };
   joinBtn.onclick = doJoin;
   codeIn.onkeydown = (e) => { if (e.key === 'Enter') doJoin(); };
+  nameIn.onkeydown = (e) => { if (e.key === 'Enter') (codeIn.value.trim() ? doJoin() : hostBtn.click()); };
 
   const keys = document.createElement('div');
   keys.className = 'keys';
@@ -706,10 +783,11 @@ function showMenu() {
   menuBtns.className = 'menu-btns';
   const replaysBtn = document.createElement('button');
   replaysBtn.className = 'btn menu-settings';
-  replaysBtn.textContent = 'Replays';
+  replaysBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="1.5"/><path d="M10 9.5v5l4.5-2.5z" fill="currentColor"/></svg><span>Replays</span>';
   replaysBtn.dataset.testid = 'open-replays';
   replaysBtn.onclick = () => { menu.remove(); openReplays(); };
   menuBtns.append(howBtn, settingsButton(), replaysBtn);
+  head.append(menuBtns);
   rememberDifficulty(play);
   // Practice range: offline sandbox (targets, dummies, free shop and building). Not a difficulty, so not in `play`.
   const practiceRow = document.createElement('div');
@@ -719,11 +797,11 @@ function showMenu() {
   practiceBtn.textContent = 'Practice';
   practiceBtn.dataset.testid = 'play-practice-range';
   practiceBtn.onclick = () => {
-    lockMenu();
-    status.textContent = 'Loading the practice range…';
+    lockMenu(practiceBtn);
+    say('Loading the practice range…', 'busy');
     playPractice(menu).catch((err) => {
       console.error('[main] failed to start practice', err);
-      status.textContent = `Failed to start: ${err?.message ?? err}`;
+      say(`Failed to start: ${err?.message ?? err}`, 'error');
       unlockMenu();
     });
   };
@@ -741,28 +819,54 @@ function showMenu() {
   watchCount.className = 'text-in watch-sel';
   watchCount.dataset.testid = 'watch-count';
   watchCount.title = 'Bots in the match';
+  watchCount.setAttribute('aria-label', 'Bots in the match');
   for (let n = 2; n <= WATCH_MAX; n++) watchCount.append(new Option(`${n} bots`, String(n), n === WATCH_DEFAULT.count, n === WATCH_DEFAULT.count));
   const watchDiff = document.createElement('select');
   watchDiff.className = 'text-in watch-sel';
   watchDiff.dataset.testid = 'watch-difficulty';
   watchDiff.title = 'Bot difficulty';
+  watchDiff.setAttribute('aria-label', 'Bot difficulty');
   for (const d of ['easy', 'medium', 'hard', 'pro'] as Difficulty[]) watchDiff.append(new Option(d === 'pro' ? 'PRO' : d[0].toUpperCase() + d.slice(1), d, d === WATCH_DEFAULT.difficulty, d === WATCH_DEFAULT.difficulty));
   watchBtn.onclick = () => {
-    lockMenu();
-    status.textContent = 'Loading a bot match…';
+    lockMenu(watchBtn);
+    say('Loading a bot match…', 'busy');
     watchBots(watchDiff.value as Difficulty, Number(watchCount.value), mapSel.value as MapChoice, menu).catch((err) => {
       console.error('[main] failed to start watch bots', err);
-      status.textContent = `Failed to start: ${err?.message ?? err}`;
+      say(`Failed to start: ${err?.message ?? err}`, 'error');
       unlockMenu();
     });
   };
   watchRow.append(watchBtn, watchCount, watchDiff);
-  card.append(mapRow, play, bots.root, practiceRow, watchRow, settingsToggle, soloSettings.root, online, status, menuBtns, keys);
+
+  // Layout: Solo (map, bots, difficulty tiles = start, game settings) | Online (name, host, join) over Modes (practice, watch).
+  const solo = menuPanel('home-solo', 'Solo', 'Vs bots');
+  const playHint = document.createElement('div');
+  playHint.className = 'label play-label';
+  playHint.textContent = 'Pick a difficulty to start';
+  const soloMap = document.createElement('div');
+  soloMap.className = 'home-map';
+  soloMap.append(thumb, mapRow);
+  const gsRow = document.createElement('div');
+  gsRow.className = 'gs-row-menu';
+  gsRow.append(settingsToggle, gsSummary);
+  solo.append(soloMap, bots.root, playHint, play, gsRow, soloSettings.root);
+  const friends = menuPanel('home-online', 'Online', 'Play with friends');
+  friends.append(online);
+  const modes = menuPanel('home-modes', 'Modes', 'More ways to play');
+  modes.append(practiceRow, watchRow);
+  const side = document.createElement('div');
+  side.className = 'home-side';
+  side.append(friends, modes);
+  const body = document.createElement('div');
+  body.className = 'home-body';
+  body.append(solo, side);
+  card.append(head, body, status, keys);
   menu.append(card);
   app.append(menu);
   if (!currentIsChromium()) menu.append(chromeBanner());
   // ?join=CODE link / reconnect offer: fill the form (after it's in the page, so focus works).
   const rejoin = prepareJoin({ online, nameIn, codeIn, joinBtn, status });
+  if (status.textContent) status.dataset.tone = 'busy';
 }
 
 /** First-ever launch: How to play opens by itself (once the loading screen is gone), then never again. */
@@ -923,7 +1027,7 @@ async function hostLobby(name: string, menu: HTMLElement) {
       console.error('[host] failed to start', err);
       screen.remove();
       app.append(ui!.root);
-      ui!.error(`Failed to start: ${err?.message ?? err}`);
+      ui!.error(`Failed to start: ${err?.message ?? err}`, 'Match failed to start');
     });
   };
   const role: EndRole = {
@@ -1012,10 +1116,10 @@ async function joinLobby(firstCode: string, name: string, menu: HTMLElement, rej
       phase = 'over';
       screen.remove();
       app.append(ui.root);
-      ui.error(`Failed to start: ${err?.message ?? err}`);
+      ui.error(`Failed to start: ${err?.message ?? err}`, 'Match failed to start');
     });
   };
-  link.onClose(() => { if (phase === 'lobby') ui.error('The host closed the lobby.'); });
+  link.onClose(() => { if (phase === 'lobby') ui.error('The host closed the lobby.', 'Lobby closed'); });
   const onHostMsg = (raw: unknown) => {
     const m = raw as HostMsg;
     // Connection quality + reconnect bookkeeping, in any phase.
@@ -1032,7 +1136,7 @@ async function joinLobby(firstCode: string, name: string, menu: HTMLElement, rej
     }
     if (m.t === 'lobby') { slots = m.slots; you = m.you; ui.render(m.slots, m.you, m.map, sanitizeSettings(m.settings)); }
     else if (m.t === 'chat') ui.addChat(m.from, m.text);
-    else if (m.t === 'ended') { phase = 'over'; ui.error(m.reason === 'host-left' ? 'The host closed the lobby.' : `Removed from lobby (${m.reason}).`); }
+    else if (m.t === 'ended') { phase = 'over'; ui.error(m.reason === 'host-left' ? 'The host closed the lobby.' : `Removed from lobby (${m.reason}).`, m.reason === 'host-left' ? 'Lobby closed' : 'Removed from lobby'); }
     else if (m.t === 'start') { ui.loading(m.map.name); launch(m, ui.root); }
   };
   link.onMessage(onHostMsg);
