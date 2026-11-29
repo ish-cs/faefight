@@ -76,7 +76,9 @@ async function run(rate) {
       }
     }
   }, { quality, power, battery });
-  await page.goto(`${url}/?debug=1&bots=7&perf${params ? `&${params}` : ''}`);
+  // ?rw=1: CDP can't throttle workers, so the render worker stretches its own frame work by the same factor (rwslow)
+  const rwArm = /(^|&)rw=1(&|$)/.test(params);
+  await page.goto(`${url}/?debug=1&bots=7&perf${params ? `&${params}` : ''}${rwArm && rate > 1 ? `&rwslow=${rate}` : ''}`);
   await page.getByTestId('play-easy').click();
   await page.waitForFunction(() => window.__faefight?.snapshot?.() && !window.__faefightLoading?.visible(), null, { timeout: 180_000 });
   await page.waitForTimeout(2500);
@@ -92,6 +94,9 @@ async function run(rate) {
 
   const cdp = await page.context().newCDPSession(page);
   if (rate > 1) await cdp.send('Emulation.setCPUThrottlingRate', { rate });
+  // The page throttle doesn't reach workers: throttle the ?rw=1 render worker too, or a worker on a full-speed core
+  // looks better than any battery would (it stays as fast as 1× while the page slows down).
+  const workerThrottle = rate > 1 ? await throttleWorkers(cdp, rate) : []; // expected to fail (kept as evidence)
   // scripted camera: a steady yaw sweep (~34°/s) and a little pitch wobble, invulnerable
   await page.evaluate(() => {
     const f = window.__faefight; let k = 0;
@@ -186,9 +191,28 @@ async function run(rate) {
     rate, n: dts.length, fps: +(1000 / (dts.reduce((a, b) => a + b, 0) / (dts.length || 1))).toFixed(1), gpuFps: +gfps.toFixed(1),
     p50: +q(dts, 0.5).toFixed(1), p95: +q(dts, 0.95).toFixed(1), p99: +q(dts, 0.99).toFixed(1), max: +Math.max(0, ...dts).toFixed(1),
     s33: +(dts.filter((x) => x > 33.4).length / mins).toFixed(1), s50: +(dts.filter((x) => x > 50).length / mins).toFixed(1),
-    rw: rwRow, longTasks, latency: latSt,
+    rw: rwRow, workerThrottle, longTasks, latency: latSt,
     pipes: bp.pipes.length, uploads: bp.uploads.length, uploadMs: +bp.uploads.reduce((a, u) => a + u[1], 0).toFixed(1), upStacks, probe: probeStats, power: powerState, heapTop, spikes, errors: errors.slice(0, 5),
   };
+}
+
+/** Emulation.setCPUThrottlingRate on every dedicated worker of the page (non-flat child sessions). Returns per-worker replies. */
+async function throttleWorkers(cdp, rate) {
+  const out = [];
+  const pend = new Map();
+  cdp.on('Target.receivedMessageFromTarget', (e) => { const m = JSON.parse(e.message); pend.get(`${e.sessionId}:${m.id}`)?.(m); });
+  const attached = [];
+  cdp.on('Target.attachedToTarget', (e) => attached.push(e));
+  await cdp.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: false });
+  await new Promise((r) => setTimeout(r, 500));
+  for (const a of attached) {
+    if (a.targetInfo.type !== 'worker') continue;
+    const reply = new Promise((r) => { pend.set(`${a.sessionId}:7`, r); setTimeout(() => r({ timeout: true }), 3000); });
+    await cdp.send('Target.sendMessageToTarget', { sessionId: a.sessionId, message: JSON.stringify({ id: 7, method: 'Emulation.setCPUThrottlingRate', params: { rate } }) });
+    const m = await reply;
+    out.push({ url: a.targetInfo.url.split('/').pop(), ok: !m.error && !m.timeout, err: m.error?.message ?? (m.timeout ? 'timeout' : undefined) });
+  }
+  return out;
 }
 
 /** Attribute every drawn frame > 33 ms to what the main thread did inside it. */

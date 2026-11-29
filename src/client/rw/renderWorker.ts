@@ -59,10 +59,23 @@ function apply(f: RwFrame, rr: Renderer) {
   rr.debugView = f.debug ? { pos: c.position.clone().fromArray(f.debug[0]), look: c.position.clone().fromArray(f.debug[1]) } : null;
 }
 
+/**
+ * Draw on arrival, not on the worker's rAF: a frame state posted just after the worker's rAF fired waited a whole
+ * vsync (an extra frame of latency, and the page's frame rate capped the drawn one twice over). setTimeout(0) runs
+ * after the messages already queued, so the newest state wins. The OffscreenCanvas presents when the task ends.
+ */
+const SLOW = Number(new URLSearchParams(location.search).get('rwslow') ?? 1) || 1;
+let scheduled = false;
+/** frames submitted but not GPU-done; like the page's FrameQueue, more than this only adds look latency */
+let inflight = 0;
+const MAX_INFLIGHT = 2;
+function schedule(delay = 0) { if (!scheduled) { scheduled = true; setTimeout(tick, delay); } }
 function tick() {
-  requestAnimationFrame(tick);
+  scheduled = false;
   const rr = r, f = latest;
-  if (!rr || !f || paused || pending > 0) return;
+  if (!rr || !f) return;
+  if (paused || pending > 0) { schedule(8); return; } // map still building / compile running: retry
+  if (inflight >= MAX_INFLIGHT) return; // GPU-bound: the GPU-done callback reschedules (bounded queue latency)
   latest = null;
   const t0 = performance.now();
   if (probe.on) probe.begin();
@@ -71,11 +84,15 @@ function tick() {
   probe.skip();
   rr.render(f.yaw);
   rr.captureInfo();
+  // ?rwslow=N (battery proxy only): CDP CPU throttling can't reach workers ("only supported for pages"), so the harness
+  // stretches this thread's frame work N× by spinning, like the page's throttle does to the main thread
+  if (SLOW > 1) { const until = performance.now() + (performance.now() - t0) * (SLOW - 1); while (performance.now() < until) { /* spin */ } }
   const cpuMs = performance.now() - t0;
   if (probe.on) probe.end(rr.info());
   const submitE = epoch();
   const dev = (rr.gpu.backend as { device?: { queue: { onSubmittedWorkDone(): Promise<void> } } }).device;
-  const ack = (ok: boolean) => post({ t: 'ack', id: f.id, lookT: f.lookT, mainE: f.mainE, submitE, doneE: ok ? epoch() : submitE, cpuMs, info: rr.info() });
+  inflight++;
+  const ack = (ok: boolean) => { inflight--; if (latest) schedule(); post({ t: 'ack', id: f.id, lookT: f.lookT, mainE: f.mainE, submitE, doneE: ok ? epoch() : submitE, cpuMs, info: rr.info() }); };
   if (dev) dev.queue.onSubmittedWorkDone().then(() => ack(true), () => ack(false)); else ack(false);
   if (warm.left > 0 && --warm.left === 0) { warm.before = null; const d = warm.done; warm.done = null; d?.(); }
 }
@@ -87,7 +104,7 @@ const loop = {
 
 function handle(m: RwIn) {
   if (m.t === 'call') call(m.path, m.m, m.a);
-  else if (m.t === 'frame') latest = m.f;
+  else if (m.t === 'frame') { latest = m.f; schedule(); }
   else if (m.t === 'size') {
     (self as unknown as Record<string, number>).innerWidth = m.w; (self as unknown as Record<string, number>).innerHeight = m.h;
     (self as unknown as Record<string, number>).devicePixelRatio = m.dpr;
@@ -114,7 +131,7 @@ self.onmessage = async (e: MessageEvent) => {
     const q = early; early = [];
     for (const x of q) handle(x);
     post({ t: 'ready', backend: r.backend });
-    requestAnimationFrame(tick);
+    schedule();
   } catch (err) {
     console.error('[rw] worker renderer failed', err);
     post({ t: 'error', fatal: true, msg: String((err as Error)?.stack ?? err).slice(0, 400) });
