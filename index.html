@@ -96,12 +96,12 @@
         background: rgba(4, 11, 17, 0.6); border: 1px solid rgba(150, 210, 228, 0.15); border-left: 3px solid #ff6a1f; transition: opacity 0.4s; }
       .ld-tip b { display: block; margin-bottom: 6px; font-family: "Big Shoulders Display", "Arial Narrow", sans-serif; font-weight: 700; font-size: 12px; letter-spacing: 0.24em; color: #ff6a1f; }
       .ld.boot .ld-tip, .ld.boot .ld-steps { display: none; }
-      /* Reveal into the menu (loading.ts hide({ into })): the sky and the bar fade, the wordmark glides into the h1 and
-         fades last, over the real one. */
+      /* Reveal into the menu (loading.ts hide({ into })): the sky and the bar fade while the wordmark glides onto the
+         menu's h1 (hidden meanwhile); on landing the real one takes over. */
       .ld.glide.hidden { opacity: 1; }
       .ld.glide.hidden .ld-sky { opacity: 0; }
       .ld.glide.hidden .ld-tag, .ld.glide.hidden .ld-panel { opacity: 0; transition: opacity 0.25s ease; }
-      .ld.glide.hidden .ld-mark { transition: transform 0.62s cubic-bezier(0.25, 0.8, 0.25, 1), opacity 0.25s ease 0.5s; opacity: 0; text-shadow: none; }
+      .ld.glide.hidden .ld-mark { transition: transform 0.62s cubic-bezier(0.3, 0.75, 0.2, 1); }
       /* All loading-screen text is generated content (screen readers get aria-valuetext), so it never
          shadows real UI text for text queries while the screen is still fading out. */
       .ld [data-text]::before { content: attr(data-text); }
