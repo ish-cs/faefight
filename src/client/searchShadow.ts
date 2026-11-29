@@ -38,7 +38,7 @@ export class ShadowSearch {
     }
     const c = this.cur;
     let fin = false;
-    while (!fin && performance.now() - t0 < SHADOW_SEARCH.budgetMs) fin = c.s.step(4);
+    while (!fin && performance.now() - t0 < SHADOW_SEARCH.budgetMs) fin = c.s.step(1);
     c.ms += performance.now() - t0;
     if (!fin) return;
     const r = c.s.result(SHADOW_SEARCH.commitSec);
