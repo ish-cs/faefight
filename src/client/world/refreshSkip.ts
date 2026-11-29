@@ -92,9 +92,13 @@ export function installRefreshSkip(gpu: THREE.WebGPURenderer) {
   const seen = new Set<BindGroup>();
   let seenRender = -1;
   const full = (s: State) => { s.warm = WARM; refreshSkipStats.full++; return FULL; };
+  // e2e stale check (liveGraphicsStale.spec.ts): a page that defines window.__refreshSkipTrack (a Set) before load gets
+  // every marked render object in it, and __refreshSkip.bump to force the full refresh it compares against
+  const track = (globalThis as { __refreshSkipTrack?: Set<RO> }).__refreshSkipTrack ?? null;
   nodes.needsRefresh = (ro: RO) => {
     const t = orig(ro);
     if (t !== FULL || ro.object.userData[FLAG] !== true) return t;
+    if (track) track.add(ro);
     // before anything is checked: the before-render nodes (shadow maps: a resize there destroys the texture this
     // object samples) must have run, as three's own refresh would run them before drawing. Once per render (NodeFrame).
     nodes.updateBefore(ro);
@@ -139,6 +143,6 @@ export function installRefreshSkip(gpu: THREE.WebGPURenderer) {
     refreshSkipStats.none++;
     return NONE;
   };
-  (globalThis as { __refreshSkip?: unknown }).__refreshSkip = refreshSkipStats; // census / debug
+  (globalThis as { __refreshSkip?: unknown }).__refreshSkip = { stats: refreshSkipStats, bump: bumpStaticUniforms }; // census / debug / e2e
   console.info('[refreshSkip] on');
 }

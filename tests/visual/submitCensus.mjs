@@ -159,7 +159,7 @@ for (const s of SPOTS) {
     const C = window.__census;
     const reset = () => { C.frames = 0; C.pass = {}; C.wb = 0; C.wbKB = 0; C.wt = 0; C.wtKB = 0; C.umw = 0; C.draws = 0; C.by = {}; C.sub = {}; C.bind = {}; C.uni = {}; };
     reset();
-    const RS = window.__refreshSkip; if (RS) { RS.full = RS.shared = RS.none = 0; RS.why = {}; }
+    const RS = window.__refreshSkip?.stats; if (RS) { RS.full = RS.shared = RS.none = 0; RS.why = {}; }
     const t0 = performance.now();
     while (C.frames < n) await new Promise((r) => setTimeout(r, 50));
     const f = C.frames, wall = performance.now() - t0;
