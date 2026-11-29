@@ -195,6 +195,8 @@ const NADE_RICH: Record<Difficulty, number> = { easy: Infinity, medium: 900, har
 const TORCH_RANGE = [9, 45] as const, TORCH_GAP = 8, TORCH_RICH = 900;
 /** After a torch shot, the launcher stays in hand this long past TORCH_GAP while I'm still in range of the base. */
 const TORCH_KEEP_SEC = 6;
+/** A pier shot's line-up before the rocket leaves (dockShot judges where they'll be when it lands). */
+const DOCK_AIM_SEC = 0.4;
 /** Rebuy money for after a death: pistol + a box of ammo. */
 const INSURANCE = WEAPONS.pistol.price + 25;
 /**
@@ -377,6 +379,10 @@ export class Bot {
   private utilTimes: number[] = [];
   utilNote: { t: number; text: string } | null = null;
   private lastTorchAt = -Infinity;
+  /** Last tick a rocket stayed in hand for an enemy across the water (weaponSlot; weapon.acrossKeepSec). */
+  private acrossHoldAt = -Infinity;
+  /** Per enemy: position samples 0.5 s apart while in sight with piers about (dockShot's drift judgement). */
+  private foeDrift = new Map<number, { t: number; at: Vec3; prevT: number; prev: Vec3 }>();
   private lastTorchSpot: Vec3 | null = null;
   /** Healing (heal.ts): hp + shield last tick, damage in the current burst and when it began, last time hurt. */
   private lastEff = 0;
@@ -997,11 +1003,15 @@ export class Bot {
       // (two switches each; a bot holding its spot in cover by a rival's wooden base did that every ~10 s).
       want = 'rocket';
       why = 'rocket: next torch shot';
-    } else if (want !== 'rocket' && me.equipped === 'rocket' && across && !threat && rocket && rocket.mag + rocket.spare > 0) {
+    } else if (want !== 'rocket' && me.equipped === 'rocket' && !threat && rocket && rocket.mag + rocket.spare > 0 &&
+        (across || !enemy && now - this.acrossHoldAt < W.acrossKeepSec[this.difficulty])) {
       // The one in sight is across the water past drive.crossFire: I hold fire at them anyway, so a gun swap would only
       // cancel the rocket's reload (r711: Hard rifle -> rocket for a pier shot -> rifle it never fired, and again).
+      // Out of sight a moment (behind cover, over a rise): still held for weapon.acrossKeepSec, as they come back
+      // across the same water; only a real threat (weapon.threatM / hurt) or a fight in range takes a gun out.
       want = 'rocket';
       why = 'rocket: holding fire across the water, so it stays in hand';
+      if (across) this.acrossHoldAt = now;
     }
     const loaded = (w: WeaponKind) => w === 'fists' || (me.inv.weapons[w]?.mag ?? 0) > 0;
     let slot: WeaponKind | null = null;
@@ -1678,8 +1688,8 @@ export class Bot {
   }
 
   /**
-   * A rival's wooden base worth a rocket (3+ flammable pieces of one owner within 5 m, none burning yet) in
-   * rocket range; returns where to aim, or null. Medium+ only, one rocket per TORCH_GAP.
+   * A rival's wooden base worth a rocket (weapon.torchMin+ flammable pieces of one owner within 5 m, none burning yet)
+   * in rocket range; returns where to aim, or null. Medium+ only, one rocket per TORCH_GAP.
    */
   private torchTarget(c: Ctx): Vec3 | null {
     if (this.difficulty === 'easy') return null;
@@ -1690,7 +1700,7 @@ export class Bot {
       if (p.owner === me.id || p.owner <= 0 || p.burning || !isFlammable(p.kind)) continue;
       const d = dist2D(p.pos, me.pos);
       if (d < TORCH_RANGE[0] || d > TORCH_RANGE[1] || d >= bestD) continue;
-      if (this.woodNear(c.view.pieces, p) < 3) continue;
+      if (this.woodNear(c.view.pieces, p) < this.P.weapon.torchMin[this.difficulty]) continue;
       best = p; bestD = d;
     }
     return best && v3(best.pos.x, best.pos.y + Math.min(1, PIECES[best.kind].h / 2), best.pos.z);
@@ -1706,7 +1716,7 @@ export class Bot {
     const total = c.me.inv.cash + c.me.vault.cash;
     const skilled = this.difficulty === 'hard' || this.difficulty === 'pro';
     const wooden = this.difficulty !== 'easy' && total >= TORCH_RICH &&
-      c.view.pieces.some((p) => p.owner !== c.me.id && p.owner > 0 && isFlammable(p.kind) && this.woodNear(c.view.pieces, p) >= 3);
+      c.view.pieces.some((p) => p.owner !== c.me.id && p.owner > 0 && isFlammable(p.kind) && this.woodNear(c.view.pieces, p) >= this.P.weapon.torchMin[this.difficulty]);
     const sniperNext = this.sniperTaste(c) && (this.P.strength.rifleAt[this.difficulty] >= 1e6 || hasAmmo(c.me.inv, 'rifle'));
     const n: Needs = {
       rocket: wooden,
@@ -3472,6 +3482,10 @@ export class Bot {
     const rocket = me.inv.weapons.rocket, rockets = !!rocket && rocket.mag > 0;
     const nades = me.inv.grenades > 0 && view.now - this.lastNadeAt >= NADE_GAP;
     if (!rockets && !nades) { this.dockPlan = null; return null; }
+    // Where they were 0.5-1 s ago (judging their drift for a pier shot): two samples, shifted every 0.5 s.
+    const tr = this.foeDrift.get(e.id);
+    if (!tr || view.now - tr.t > 1.5) this.foeDrift.set(e.id, { t: view.now, at: { ...e.pos }, prevT: view.now, prev: { ...e.pos } });
+    else if (view.now - tr.t >= 0.5) { tr.prevT = tr.t; tr.prev = tr.at; tr.t = view.now; tr.at = { ...e.pos }; }
     const top = (d: DockDef) => d.center.y + d.half.y;
     // The deck just in front of their feet (a rocket at the feet would burst on their legs first, a bit higher).
     const feet = (d: DockDef, p: Vec3) => {
@@ -3512,6 +3526,16 @@ export class Bot {
     const chance = D.dockShot[this.difficulty] + (pick.d.island === c.home.index ? D.dockDefend : 0);
     if (!weapon || this.rng() >= chance) return null;
     if (weapon === 'rocket' && view.clearShot && !view.clearShot(pick.at) && pick.why !== 'cover') return null;
+    // Still on the pier, inside the blast, when the rocket lands (line-up + flight; weapon.dockLead of their move
+    // judged): a runner crossing the pier is off it by then, and the draw is two switches for a hole in an empty pier.
+    // Their move = drift over the last 0.5-1 s (a strafe back and forth stays put; velocity alone would call it gone).
+    if (weapon === 'rocket' && pick.why !== 'cover') {
+      const tr = this.foeDrift.get(e.id), dt = tr ? view.now - tr.prevT : 0;
+      const vx = tr && dt > 0.25 ? (e.pos.x - tr.prev.x) / dt : 0, vz = tr && dt > 0.25 ? (e.pos.z - tr.prev.z) / dt : 0;
+      const t = (DOCK_AIM_SEC + range / ROCKET.speed) * this.P.weapon.dockLead[this.difficulty];
+      const then = v3(e.pos.x + vx * t, e.pos.y, e.pos.z + vz * t);
+      if (dist2D(then, pick.at) > ROCKET.radius || !docks.some((x) => onDeck(x, then, 0.3))) return null;
+    }
     this.dockPlan = { id: pick.d.id, enemy: e.id, at: pick.at, weapon, why: pick.why, until: view.now + 2.5 };
     return this.dockPlan;
   }

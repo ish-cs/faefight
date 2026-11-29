@@ -425,8 +425,18 @@ export type HealParams = {
  * - threatM: an enemy in sight this close (or hitting me within hurtSec) is a real threat: the only reason to drop a
  *   rocket reload for a loaded gun, and no time to pick up an empty launcher.
  * - shotgunHyst: holding the shotgun, keep it until the target is this far past the shotgun range (no flip-flop at 8 m).
+ * - torchMin: a rival's wooden base is worth a rocket draw (and a rocket buy) with this many flammable pieces of one
+ *   owner within 5 m, none burning: fewer is a long-range plink not worth the launcher round trip (two switches).
+ * - dockLead: a pier shot only if the enemy is still on that section when the rocket lands: this share of the
+ *   predicted move (their velocity over the draw + flight time) is judged (1 = the whole of it; less, the cruder read
+ *   of a weaker player, who takes more shots they then step off).
+ * - acrossKeepSec: a rocket held for the one across the water (drive.crossFire) stays in hand this long after they drop
+ *   out of sight (unless a real threat appears): they usually come back into view across the same water.
  */
-export type WeaponParams = { holdSec: number; rocketHoldSec: number; threatM: number; hurtSec: number; shotgunHyst: number };
+export type WeaponParams = {
+  holdSec: number; rocketHoldSec: number; threatM: number; hurtSec: number; shotgunHyst: number;
+  torchMin: Record<Difficulty, number>; dockLead: Record<Difficulty, number>; acrossKeepSec: Record<Difficulty, number>;
+};
 
 /**
  * The vault (sim/vault.ts), used like a strong player: shops pay from it anywhere, so cash is banked rather than
@@ -703,7 +713,10 @@ export const HEAL: HealParams = {
   keep: { pistol: 0.25, trap: 0.3, ramp: 0.35, speedPotion: 0.15, grapple: 0.8, sandbags: 0.4, grenade: 0.6 },
 };
 
-export const WEAPON: WeaponParams = { holdSec: 0.6, rocketHoldSec: 2.5, threatM: 12, hurtSec: 1, shotgunHyst: 2 };
+export const WEAPON: WeaponParams = {
+  holdSec: 0.6, rocketHoldSec: 2.5, threatM: 12, hurtSec: 1, shotgunHyst: 2,
+  torchMin: D(4, 4, 4, 4), dockLead: D(0.4, 0.6, 0.8, 1), acrossKeepSec: D(2, 3, 4, 5),
+};
 
 export const VAULT: VaultParams = {
   medkits: D(0, 1, 2, 2), scaffolds: D(0, 0, 0, 0), keep: D(0, 0, 40, 40), buy: D(0, 0, 1, 1), carry: D(400, 400, 25, 25), bankMin: 80,
@@ -872,7 +885,7 @@ const RANGE_RULES: [string, [number, number]][] = [
   ['heal.burstHp', [0, 50]], ['heal.pressHp', [0, 80]], ['heal.openDist', [15, 70]], ['heal.fightShield.*', [-1, 60]], ['heal.reloadWeight.*', [0, 1]],
   ['heal.reloadSlack', [-0.5, 1]], ['heal.coverFirst.*', [0, 1]], ['heal.hideSec', [0.5, 6]], ['heal.reHealSec', [0, 20]], ['heal.pressLead', [0, 80]], ['heal.punishHp', [0, 100]], ['heal.hideM', [1, 10]], ['heal.detourM', [0, 40]], ['heal.restock.*', [0, 1]],
   ['heal.slotValue', [0, 1]], ['heal.keep.*', [0, 1]],
-  ['weapon.holdSec', [0, 2]], ['weapon.rocketHoldSec', [0.5, 5]], ['weapon.threatM', [4, 30]], ['weapon.hurtSec', [0, 3]], ['weapon.shotgunHyst', [0, 5]],
+  ['weapon.holdSec', [0, 2]], ['weapon.rocketHoldSec', [0.5, 5]], ['weapon.threatM', [4, 30]], ['weapon.hurtSec', [0, 3]], ['weapon.shotgunHyst', [0, 5]], ['weapon.torchMin.*', [2, 8]], ['weapon.dockLead.*', [0, 1.5]], ['weapon.acrossKeepSec.*', [0, 10]],
   ['vault.medkits.*', [0, 4]], ['vault.scaffolds.*', [0, 15]], ['vault.keep.*', [0, 150]], ['vault.buy.*', [0, 1]],
   ['vault.carry.*', [0, 400]], ['vault.bankMin', [30, 300]], ['vault.upgradeAt.*', [100, 2000]], ['vault.upgradeScore', [0.1, 1]], ['vault.upgradeNear', [0, 1]], ['vault.healSlot', [0, 1]],
   ['discipline.homeFirst.*', [0, 1]], ['discipline.debtCap', [0, 0.8]], ['discipline.debtDefend', [0.5, 1.5]], ['discipline.debtSec.*', [10, 120]], ['discipline.chargeShop.*', [0, 1.5]],

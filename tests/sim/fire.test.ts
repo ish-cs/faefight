@@ -199,7 +199,8 @@ describe('fire helpers', () => {
 });
 
 describe('bots and fire', () => {
-  test('a medium bot with a rocket sets a rival wooden base on fire', async () => {
+  /** Medium bot by player 2's wooden fort (`sides` m across, 14 m off on the bot's island): tick it rocket-shot, or -1. */
+  async function fort(sides: number[]) {
     const m = await Match.create({ players: [{ name: 'Bot (medium)', isBot: true, difficulty: 'medium' }, { name: 'b', isBot: false }], seed: 3 });
     const isl = m.map[0];
     const yaw = isl.bunker.facingYaw, f = forward(yaw), r = right(yaw);
@@ -207,18 +208,29 @@ describe('bots and fire', () => {
     m.debugTeleport(2, m.map[1].spawn);
     m.debugTeleport(1, at(-6, 0));
     m.debugGive(1, { weapons: { rocket: { mag: 1, spare: 2 } } });
-    // Player 2's wooden fort 14 m away on the bot's island.
-    const fort = [-2, 0, 2].map((side) => m.debugPlacePiece('wood', at(8, side), yaw, 2));
+    const ids = sides.map((side) => m.debugPlacePiece('wood', at(8, side), yaw, 2));
     let shotAt = -1;
     for (let t = 0; t < 8 * 30 && shotAt < 0; t++) {
       const s = m.tick(idle());
       if (s.events.some((e) => e.type === 'shot' && e.data.by === 1 && e.data.weapon === 'rocket')) shotAt = t;
     }
+    return { m, ids, shotAt };
+  }
+
+  test('a medium bot with a rocket sets a rival wooden base on fire', async () => {
+    // Four wooden pieces (weapon.torchMin): worth the rocket.
+    const { m, ids, shotAt } = await fort([-2, -0.7, 0.7, 2]);
     expect(shotAt).toBeGreaterThanOrEqual(0);
     run(m, 2);
     const s = m.tick(idle());
-    const hurt = fort.filter((id) => { const p = s.pieces.find((q) => q.id === id); return !p || p.burning; });
+    const hurt = ids.filter((id) => { const p = s.pieces.find((q) => q.id === id); return !p || p.burning; });
     expect(hurt.length).toBeGreaterThan(0);
+  });
+
+  test('a three-piece wooden fort is not worth the launcher round trip (weapon.torchMin): no rocket', async () => {
+    const { m, shotAt } = await fort([-2, 0, 2]);
+    m.dispose();
+    expect(shotAt).toBe(-1);
   });
 
   test('an easy bot never torches', async () => {
