@@ -53,6 +53,8 @@ export class FrameQueue {
   private times: number[] = [];
   private done: number[] = [];
   private lastGo = -Infinity;
+  /** after a pacing hold: ms until the next frame is due (0 = wait for the GPU) */
+  retryMs = 0;
   private gen = 0;
   constructor(private maxAgeMs = 40, private maxFrames = 6, private hardAgeMs = maxAgeMs * 2.5) {}
   get inFlight() { return this.times.length; }
@@ -64,6 +66,7 @@ export class FrameQueue {
   /** Whether to skip this rAF; a false answer counts as the start of a frame (pacing). */
   busy(now: number): boolean {
     if (this.times.length && now - this.times[0] > 250) { this.times.length = 0; this.done.length = 0; this.gen++; }
+    this.retryMs = 0;
     const hold = this.hold(now);
     if (!hold) this.lastGo = now;
     return hold;
@@ -75,7 +78,9 @@ export class FrameQueue {
     if (age <= this.maxAgeMs) return false;
     const iv = this.gpuIntervalMs;
     if (age > this.hardAgeMs || !iv) return true;
-    return now - this.lastGo < iv;
+    const wait = iv - (now - this.lastGo);
+    if (wait > 0) this.retryMs = wait;
+    return wait > 0;
   }
   /** Call after submitting a frame; call the returned function (with the time) when the GPU has finished it. */
   submitted(now: number): (doneAt?: number) => void {

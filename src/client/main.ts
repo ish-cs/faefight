@@ -2247,6 +2247,7 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
   let fpsFrames = 0, fpsSince = last;
   let lastDrawn = 0;
   // ?gpuqueue=ms: GPU queue latency cap (0 = unbounded, A/B only)
+  const PACE_TIMER = !new URLSearchParams(location.search).has('pacerafonly');
   const gpuQueue = new FrameQueue(Number(new URLSearchParams(location.search).get('gpuqueue') ?? 40) || Infinity, Infinity);
   const gpuDoneT: number[] = [];
   // ?pacelog: census ring (rAF entries, submits, GPU-done callbacks)
@@ -2260,7 +2261,8 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
     // GPU queue too deep: wait (look→GPU-done latency stays ≈ 40 ms however GPU-bound; refresh.ts FrameQueue)
     const held = gpuQueue.busy(now);
     if (paceLog) paceLog.raf.push(now, held ? 1 : 0, gpuQueue.inFlight);
-    if (held) { requestAnimationFrame(frame); return; }
+    // a pacing hold re-enters on a timer when the frame is due: a skipped rAF can cost a whole BeginFrame (~16 ms) under input
+    if (held) { if (PACE_TIMER && gpuQueue.retryMs > 0) setTimeout(frame, gpuQueue.retryMs); else requestAnimationFrame(frame); return; }
     lastDrawn = now;
     probe.begin();
     const dt = Math.min(0.1, (now - last) / 1000);
