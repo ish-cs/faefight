@@ -1680,7 +1680,10 @@ export class Bot {
     // Sealed out (my next death ends my game) with no walk home: the bridge goes home, from where I stand
     // (replay 8beb1e: it kept bridging for the sealer's island and farming the centre until sniped).
     const sealedOut = !view.suddenDeath && view.sealed[home.index] && !homeReach;
-    if (sealedOut && stand.length && stand[0] !== home.index) bridgeTo = home.index;
+    // Only with the decks for it in hand (my own bridge's gap counts, see homeGap): a long trip home to unseal
+    // undid seals and dragged ffa8-mixed endgames (decided 45/120 vs 54; 57 without this).
+    if (sealedOut && stand.length && stand[0] !== home.index &&
+        (me.inv.pieces.scaffold ?? 0) >= Math.min(this.scaffoldsTo(stand[0], home.index), this.scaffoldsTo(home.index, stand[0]))) bridgeTo = home.index;
     const homeHook = sealedOut ? this.hookLaunch(view, me, node, home.index, home.index) : null;
     const bridgeFrom = !homeReach && stand.length && stand[0] !== bridgeTo ? stand[0] : home.index;
     // Nothing to bridge when it would start where it ends (e.g. hunting someone seen on my own island while I'm off
