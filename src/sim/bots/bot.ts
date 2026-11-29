@@ -1688,7 +1688,8 @@ export class Bot {
     // undid seals and dragged ffa8-mixed endgames (decided 45/120 vs 54; 57 without this).
     if (sealedOut && stand.length && stand[0] !== home.index &&
         (me.inv.pieces.scaffold ?? 0) >= Math.min(this.scaffoldsTo(stand[0], home.index), this.scaffoldsTo(home.index, stand[0]))) bridgeTo = home.index;
-    const homeHook = sealedOut ? this.hookLaunch(view, me, node, home.index, home.index) : null;
+    // (No hook-home trip: with the bridge home it cost ffa8-mixed decided games; see the bridge gate above.)
+    const homeHook: Vec3 | null = null;
     const bridgeFrom = !homeReach && stand.length && stand[0] !== bridgeTo ? stand[0] : home.index;
     // Nothing to bridge when it would start where it ends (e.g. hunting someone seen on my own island while I'm off
     // it with no ground under me: ffa8-mixed seed 5 crashed in nav.lane).
