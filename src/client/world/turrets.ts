@@ -92,6 +92,7 @@ const _y = new THREE.Vector3(0, 1, 0), _z = new THREE.Vector3(0, 0, 1);
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
 const WHITE = new THREE.Color(1, 1, 1), SCORCHED = new THREE.Color(0.5, 0.46, 0.4);
 const LENS_BOOST = 2.6;
+const RING_H = 0.5;
 
 export class TurretLayer {
   readonly root = new THREE.Group();
@@ -112,7 +113,7 @@ export class TurretLayer {
   private ghost: THREE.Group;
   private ring: THREE.Mesh;
   private ghostMat = new THREE.MeshBasicNodeMaterial({ color: 0x3ddc84, transparent: true, opacity: 0.45, depthWrite: false });
-  private ringMat = new THREE.MeshBasicNodeMaterial({ color: 0x3ddc84, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide });
+  private ringMat = new THREE.MeshBasicNodeMaterial({ color: 0x3ddc84, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide });
   /** Who counts as friendly (lens colour, tracer tint): set by the renderer. */
   isFriend: (owner: number) => boolean = () => false;
   /** Plays a shot's tracer, sparks and muzzle light (gunFx). */
@@ -150,7 +151,8 @@ export class TurretLayer {
       m.renderOrder = 10;
       this.ghost.add(m);
     }
-    this.ring = new THREE.Mesh(new THREE.RingGeometry(TURRET.range - 0.12, TURRET.range + 0.12, 128).rotateX(-Math.PI / 2), this.ringMat);
+    // Range ring: a low open band standing at the range (a flat ring that far out is a sliver at eye height).
+    this.ring = new THREE.Mesh(new THREE.CylinderGeometry(TURRET.range, TURRET.range, RING_H, 128, 1, true).translate(0, RING_H / 2, 0), this.ringMat);
     this.ring.renderOrder = 10;
     this.ring.frustumCulled = false;
     this.ghost.visible = this.ring.visible = false;
@@ -287,7 +289,7 @@ export class TurretLayer {
     this.ghostOk = ok;
     this.ghost.position.set(pos.x, pos.y + 0.01, pos.z);
     this.ghost.rotation.set(0, rotY, 0);
-    this.ring.position.set(pos.x, pos.y + 0.06, pos.z);
+    this.ring.position.set(pos.x, pos.y - 0.1, pos.z);
     const c = ok ? 0x3ddc84 : 0xff4d4d;
     this.ghostMat.color.setHex(c).multiplyScalar(2.2);
     this.ringMat.color.setHex(c).multiplyScalar(1.6);
