@@ -34,6 +34,8 @@ type Progress = (frac: number, label: string) => void;
 type Mods = Awaited<ReturnType<typeof loadGameModules>>;
 
 let active: TitleBackdrop | null = null;
+/** Set by releaseTitle: no backdrop starts after that (e.g. a quiet moment arriving once a match is loading). */
+let over = false;
 class Released extends Error {}
 /** When the backdrop went live on the last visit (ms after navigation start): boot() holds the splash for it if quick. */
 const READY_KEY = 'faefight.titleReadyMs';
@@ -73,14 +75,36 @@ export async function titleSkipReason(): Promise<string | null> {
  */
 export async function startTitle(onProgress: Progress, onFrame?: (camera: Camera) => void): Promise<boolean> {
   if (active) return active.ready;
+  if (over) return false; // a match has started since: the title is done for this page
   const skip = await titleSkipReason();
   if (skip) { console.info(`[title] backdrop skipped: ${skip}`); return false; }
+  // released, or started by another caller, while we checked
+  if (over) return false;
+  const again = active as TitleBackdrop | null;
+  if (again) return again.ready;
   active = new TitleBackdrop(onProgress, onFrame);
   return active.ready;
 }
 
+/**
+ * Resolves once nobody has clicked, typed or scrolled for `ms`. The backdrop's build has a few long main-thread steps
+ * (world build, texture upload, first frames: 0.3-1.3 s each on a laptop), so boot starts it in a quiet moment rather
+ * than under someone's first clicks.
+ */
+export function quietFor(ms: number): Promise<void> {
+  return new Promise((res) => {
+    let timer = 0;
+    const evs = ['pointerdown', 'keydown', 'wheel'] as const;
+    const done = () => { for (const e of evs) window.removeEventListener(e, poke, true); res(); };
+    const poke = () => { clearTimeout(timer); timer = window.setTimeout(done, ms); };
+    for (const e of evs) window.addEventListener(e, poke, true);
+    poke();
+  });
+}
+
 /** Stop and free the backdrop (before a match loads). Safe to call any time, any number of times. */
 export function releaseTitle(why = 'a match is loading') {
+  over = true;
   if (active) console.info(`[title] releasing: ${why}`);
   active?.release();
   active = null;
