@@ -8,7 +8,7 @@
  * labeller, so the tree means the same thing in both places (approximation: the replay side sees every enemy, the
  * live side only the ones in sight).
  */
-import type { IslandLayout } from '../map';
+import { yardSpot, type IslandLayout } from '../map';
 import type { Difficulty, WeaponKind } from '../types';
 import type { Personality, Traits } from './personality';
 import type { BotView } from './view';
@@ -72,7 +72,10 @@ export function features(i: FeatureInput): number[] {
   let open = ENEMY_CAP, deadOpen = ENEMY_CAP, vault = ENEMY_CAP;
   for (const isl of i.map) {
     const dd = Math.min(ENEMY_CAP, Math.hypot(isl.bunker.center.x - i.pos.x, isl.bunker.center.z - i.pos.z));
-    if (isl.index === i.island) { vault = Math.min(ENEMY_CAP, Math.hypot(isl.vault.x - i.pos.x, isl.vault.z - i.pos.z)); continue; }
+    // 'vaultDist' is measured to the yard spot, where the vault stood in every replay the model was fit on (it moved
+    // inside the bunker 2026-11-29): to the new vault, a proxy at its generator read ~20 m instead of ~6 m and sat
+    // there for minutes (1v1 Hard beat it 99% vs 69%). Same spot for old and new replay headers, so labels stay consistent.
+    if (isl.index === i.island) { const y = yardSpot(isl); vault = Math.min(ENEMY_CAP, Math.hypot(y.x - i.pos.x, y.z - i.pos.z)); continue; }
     if (!i.rivalIslands.includes(isl.index) || i.sealed[isl.index]) continue;
     open = Math.min(open, dd);
     if (i.deadRivalIslands.includes(isl.index)) deadOpen = Math.min(deadOpen, dd);

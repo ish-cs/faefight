@@ -16,7 +16,7 @@ import { writeReplay } from '../../scripts/replays/selfplay';
 import { Bot } from '../../src/sim/bots/bot';
 import { features, gunClass, goalBiasFor, MACROS, predict, whereOf, type TreeNode, type UserProxyModel } from '../../src/sim/bots/userProxy';
 import { PRESETS } from '../../src/sim/bots/personality';
-import { buildMap } from '../../src/sim/map';
+import { buildMap, yardSpot } from '../../src/sim/map';
 import { Match } from '../../src/sim/match';
 import { decodeReplay } from '../../src/sim/replay/codec';
 import type { LogEvent, Replay, SecondSummary } from '../../src/sim/replay/format';
@@ -40,7 +40,7 @@ describe('UserProxy model', () => {
     expect(whereOf(map, 0, mid)).toBe(2); // centroid of the islands = the centre
     const x = features({ hp: 80, shield: 20, cash: 300, guns: ['rifle'], pos: map[0].center, island: 0, enemies: [{ x: map[0].center.x + 30, z: map[0].center.z }],
       map, sealed: [0, 1], rivalIslands: [1], deadRivalIslands: [1], now: 120, hurtRecently: true });
-    const vd = Math.round(Math.hypot(map[0].vault.x - map[0].center.x, map[0].vault.z - map[0].center.z));
+    const yd = yardSpot(map[0]), vd = Math.round(Math.hypot(yd.x - map[0].center.x, yd.z - map[0].center.z)); // the yard spot (userProxy.ts)
     expect(x).toEqual([100, 300, 3, 30, 0, 0, 1, 1, 2, 1, 120, 120, vd]); // rival 1 sealed: no open bunker
     const y = features({ hp: 80, shield: 20, cash: 300, guns: ['rifle'], pos: map[0].center, island: 0, enemies: [],
       map, sealed: [0, 0], rivalIslands: [1], deadRivalIslands: [1], now: 120, hurtRecently: false });
