@@ -1,7 +1,7 @@
 import { buyAt, collect, isHomeOnly, mergeInventory, emptyInventory, grantStartPistol, startMedkit, tickGenerator, tickHealing, vaultTransfer } from './economy';
 import { damagePiece, snapPlacement, validatePlacement, type Placement } from './building';
 import { applyPlayerDamage, placeCharge, projectiles, throwGrenade, throwUtility, tickExplosives, tickReload, tryFire, tryReload, eyePos, type CombatCtx, type Explosive } from './combat';
-import { BUILD, DT, ECONOMY, TICK_HZ, VAULT_INTEREST_SEC, GRAPPLE, LIFECYCLE, MAP, PIECES, PLAYER, SHIELD_MAX, SEAL, STORM } from './constants';
+import { BUILD, DT, ECONOMY, TICK_HZ, VAULT_INTEREST_SEC, GRAPPLE, LIFECYCLE, MAP, PIECES, PLAYER, POTIONS, SHIELD_MAX, SEAL, STORM, WEAPONS } from './constants';
 import { equippedFor, isGunItem, swapSlots, syncFromInventory, takeOut, validSlot } from './hotbar';
 import { payInterest, sanitizeLoadout, upgradeVault, vaultMove, vaultSpec } from './vault';
 import { dropBarriers } from './barriers';
@@ -620,6 +620,13 @@ export class Match implements MatchApi {
 
   debugGive(playerId: number, inv: Partial<Inventory>): void {
     const p = this.mustPlayer(playerId);
+    // Reject unknown kinds here: merged in, they would only blow up later (e.g. the death-drop loot pile rendering
+    // PIECES[kind] on every snapshot), far from the bad call.
+    const bad = (what: string, keys: object | undefined, known: object) => {
+      const k = Object.keys(keys ?? {}).find((x) => !(x in known));
+      if (k !== undefined) throw new Error(`debugGive: unknown ${what} kind '${k}' (known: ${Object.keys(known).join(', ')})`);
+    };
+    bad('piece', inv.pieces, PIECES); bad('potion', inv.potions, POTIONS); bad('weapon', inv.weapons, WEAPONS);
     mergeInventory(p.inv, { ...emptyInventory(), ...inv });
     const overflow = syncFromInventory(p.hotbar, p.inv);
     if (overflow.length) console.warn(`debugGive: hotbar full, ${overflow.join(', ')} carried without a slot`);
