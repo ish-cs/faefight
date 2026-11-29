@@ -111,11 +111,14 @@ type HookX = {
   crossTries: number; crossOk: number; crossToRival: number; crossToCenter: number; climbs: number; crossGap: number; crossDecks: number; crossSec: number; crossDist: number;
   yankKills: number; yankDiedAny: number; yankDrownKills: number; hookDrowns: number; sealsAfterCross: number; sealsAfterCrossAny: number;
   placed: Record<string, number>; placedMin: number[]; ends: Record<string, number>; spend: Record<string, number>; buysOf: Record<string, number>; seals: number;
+  /** Ramps: placed on a rival island / center / own; climbed (feet >= ground+1.2 within 10 s); seals within 60 s of a ramp on that island. */
+  rampRival: number; rampCenter: number; rampOwn: number; rampClimbs: number; rampSeals: number; rampMin: number[];
 };
 const newHX = (): HookX => ({ casts: 0, castMin: Array(16).fill(0), buyMin: Array(16).fill(0), why: {}, latch: 0, yanks: 0, miss: 0, snaps: 0,
   crossTries: 0, crossOk: 0, crossToRival: 0, crossToCenter: 0, climbs: 0, crossGap: 0, crossDecks: 0, crossSec: 0, crossDist: 0,
   yankKills: 0, yankDiedAny: 0, yankDrownKills: 0, hookDrowns: 0, sealsAfterCross: 0, sealsAfterCrossAny: 0,
-  placed: {}, placedMin: Array(16).fill(0), ends: {}, spend: {}, buysOf: {}, seals: 0 });
+  placed: {}, placedMin: Array(16).fill(0), ends: {}, spend: {}, buysOf: {}, seals: 0,
+  rampRival: 0, rampCenter: 0, rampOwn: 0, rampClimbs: 0, rampSeals: 0, rampMin: Array(16).fill(0) });
 const minB = (t: number) => Math.min(15, Math.floor(t / 60));
 type SeatOut = {
   difficulty: Difficulty; kills: number; deaths: number; aliveSec: number; attackSec: number;
@@ -327,6 +330,7 @@ async function runOne(scenario: Scenario, seed: number, paramsPath: string | nul
   const crossOkAt = new Map<number, { t: number; rival: boolean }>();
   const lastFunds = new Map<number, number>();
   const lastZone = new Map<number, number | 'C'>();
+  const rampAt = new Map<number, { t: number; zone: number | 'C' | null; climbed: boolean }[]>();
   const endW = (h: HookX, k: string) => { h.ends[k] = (h.ends[k] ?? 0) + 1; };
   let lastBuyObj: unknown[] = diffs.map(() => null);
   const still = new Map<number, { x: number; z: number; t: number; note?: string }>();
@@ -418,6 +422,7 @@ async function runOne(scenario: Scenario, seed: number, paramsPath: string | nul
         }
         lastFunds.set(p.id, f);
         { const z0 = p.alive ? zone(p.pos.x, p.pos.z) : null; if (z0 !== null) lastZone.set(p.id, z0); }
+        for (const ra of rampAt.get(p.id) ?? []) if (!ra.climbed && p.alive && snap.time - ra.t <= 10 && p.pos.y >= isl[0].groundY + 1.2 && zone(p.pos.x, p.pos.z) !== null) { ra.climbed = true; hx[p.id - 1].rampClimbs++; }
         const c = cast.get(p.id);
         if (c && c.latched) {
           const hk = (p as { hook?: unknown }).hook;
@@ -560,10 +565,17 @@ async function runOne(scenario: Scenario, seed: number, paramsPath: string | nul
           hx[by - 1].seals++;
           const c = crossOkAt.get(by);
           if (c && e.t - c.t <= 60) { hx[by - 1].sealsAfterCrossAny++; if (c.rival) hx[by - 1].sealsAfterCross++; crossOkAt.delete(by); }
+          if ((rampAt.get(by) ?? []).some((ra) => ra.zone === e.data.island && e.t - ra.t <= 60)) hx[by - 1].rampSeals++;
         }
       } else if (e.type === 'placed') {
         const by = e.data.by as number, kind = e.data.kind as string;
         if (hx[by - 1]) { hx[by - 1].placed[kind] = (hx[by - 1].placed[kind] ?? 0) + 1; hx[by - 1].placedMin[minB(e.t)]++; }
+        if (hx[by - 1] && kind === 'ramp') {
+          const pc = snap.pieces.find((q) => q.id === e.data.piece), z = pc ? zone(pc.pos.x, pc.pos.z) : null, h = hx[by - 1];
+          if (z === 'C') h.rampCenter++; else if (z === snap.players.find((q) => q.id === by)?.island) h.rampOwn++; else if (z !== null) h.rampRival++;
+          h.rampMin[minB(e.t)]++;
+          const l = rampAt.get(by) ?? []; l.push({ t: e.t, zone: z, climbed: false }); rampAt.set(by, l.filter((r) => e.t - r.t <= 60));
+        }
       }
       if (e.type === 'placed') {
         const by = e.data.by as number, kind = e.data.kind as string;
