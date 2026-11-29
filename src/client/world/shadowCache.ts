@@ -14,6 +14,8 @@ export const SHADOW_CACHE = {
   turnRad: 0.06,
   minAge: 2,
   maxAge: 24,
+  /** the near cascades after cascade 0 render every `nearEvery` frames */
+  nearEvery: 2,
 };
 
 export type CascadeCacheState = { age: number[]; dirty: boolean[] };
@@ -44,5 +46,5 @@ export function cascadeToRefresh(s: CascadeCacheState, near: number, moved: bool
  * draws and triangles. Like the far cascades, its lookup matrix only moves when it renders.
  */
 export function nearCascadeDue(i: number, frame: number): boolean {
-  return i === 0 || frame % 2 === 0;
+  return i === 0 || frame % SHADOW_CACHE.nearEvery === 0;
 }
