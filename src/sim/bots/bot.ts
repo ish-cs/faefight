@@ -1683,7 +1683,7 @@ export class Bot {
     })) bridgeTo = null;
     // Sealed out (my next death ends my game) with no walk home: the bridge goes home, from where I stand
     // (replay 8beb1e: it kept bridging for the sealer's island and farming the centre until sniped).
-    const sealedOut = !view.suddenDeath && view.sealed[home.index] && !homeReach;
+    const sealedOut = false && !view.suddenDeath && view.sealed[home.index] && !homeReach;
     // Only with the decks for it in hand (my own bridge's gap counts, see homeGap): a long trip home to unseal
     // undid seals and dragged ffa8-mixed endgames (decided 45/120 vs 54; 57 without this).
     if (sealedOut && stand.length && stand[0] !== home.index &&
