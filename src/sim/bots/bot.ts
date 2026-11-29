@@ -36,7 +36,7 @@ import type { AllyStatus, BotView, OtherStatus } from './view';
 import { capped, planUtility, utilAngles, utilReact, type UtilSituation } from './utilityPlan';
 import { chestOf, slitLines } from './slit';
 import { Gaze } from './gaze';
-import { policyPick, policyReady } from './policy';
+import { POLICY_SHADOW, policyPick, policyReady } from './policy';
 import { decide, eventsKey, goalBias, isStrategicIntent, stillValid, type CommandFacts, type StrategicIntent } from './intent';
 import { BrainProbe, debugBrain, noteSwitch, type BrainDigest, type GoalSwitch, type ScoreRow } from './introspect';
 
@@ -516,7 +516,10 @@ export class Bot {
   }
 
   /** Start / stop recording decisions for a spectator (read-only: never changes what the bot does). */
-  watch(on: boolean) { this.probe = on ? this.probe ?? new BrainProbe(this) : null; }
+  watch(on: boolean) {
+    this.probe = on ? this.probe ?? new BrainProbe(this) : null;
+    if (!on) this.polShadow = null; // shadow picks run only while watched (policy.ts POLICY_SHADOW): don't show a stale one
+  }
   /** What it's thinking, for the brain inspector (starts recording if it wasn't). */
   debugBrain(): BrainDigest { this.watch(true); return debugBrain(this); }
 
@@ -1867,7 +1870,8 @@ export class Bot {
     const hurt = this.mem.lastHurtAt > this.cmdAt && now - this.cmdAt >= 1;
     const redo = !(this.intent && now < this.intent.until && key === this.cmdKey && !hurt);
     // Learned policy (P4): live, it picks its own plan every policySec (or once the plan goes stale) and that plan
-    // drives; shadow (default), it only picks alongside the rule commander, from the same facts, for the brain panel.
+    // drives; shadow (default), it only picks alongside the rule commander, from the same facts, for the brain panel —
+    // only while watched (or POLICY_SHADOW.all): unwatched shadow inference was ~5–7 % of sim time for nothing.
     const polLive = policyReady() && this.P.cognition.policy[this.difficulty] >= 0.5;
     if (this.polIntent && (!polLive || !stillValid(this.polIntent, now, view.others))) this.polIntent = null;
     const polDue = polLive && !this.polIntent;
@@ -1880,7 +1884,7 @@ export class Bot {
       this.intent = decide(facts, commit);
     }
     if (polDue) this.polIntent = policyPick(facts, commit, this.P.cognition.policySec[this.difficulty])?.intent ?? null;
-    else if (redo && !polLive && policyReady()) this.polShadow = policyPick(facts, commit, this.P.cognition.policySec[this.difficulty])?.intent ?? null;
+    else if (redo && !polLive && policyReady() && (this.probe || POLICY_SHADOW.all)) this.polShadow = policyPick(facts, commit, this.P.cognition.policySec[this.difficulty])?.intent ?? null;
   }
 
   private commandFacts(c: Ctx): CommandFacts {

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { decide, type CommandFacts, type RivalBrief } from '../../src/sim/bots/intent';
 import { decodeForest } from '../../src/sim/bots/models/forest';
 import { MACRO_POLICY } from '../../src/sim/bots/models/macroPolicy';
-import { POLICY_FEATURES, policyCandidates, policyFeatures, policyPick } from '../../src/sim/bots/policy';
+import { POLICY_FEATURES, policyCandidates, policyFeatures, policyPick, policyReady } from '../../src/sim/bots/policy';
 
 const rival = (id: number, o: Partial<RivalBrief> = {}): RivalBrief => ({
   id, island: id, alive: true, eliminated: false, respawnIn: null, sealed: false, trapped: false, reach: true, openDoors: 3,
@@ -84,4 +84,42 @@ describe('built-in model parity', () => {
     const p = JSON.parse(readFileSync('tests/fixtures/cognition-policy/parity.json', 'utf8')) as { X: number[][]; y: number[] };
     for (let i = 0; i < p.X.length; i++) expect(Math.abs(policyScore(MACRO_POLICY, p.X[i]) - p.y[i])).toBeLessThan(1e-12);
   });
+});
+
+describe('shadow policy cost gate (P4)', () => {
+  /** 4 bots, 40 s: every bot's shadow pick and a digest of all players each tick. */
+  async function run(opts: { watch: number[]; all: boolean }) {
+    const { Bot } = await import('../../src/sim/bots/bot');
+    const { Match } = await import('../../src/sim/match');
+    const { POLICY_SHADOW } = await import('../../src/sim/bots/policy');
+    const bots = new Map<number, InstanceType<typeof Bot>>();
+    POLICY_SHADOW.all = opts.all;
+    try {
+      const m = await Match.create({ players: (['easy', 'medium', 'hard', 'pro'] as const).map((d) => ({ name: '', isBot: true, difficulty: d })), seed: 7 },
+        { makeBot: (id, d, rng) => { const b = new Bot(id, d, rng); bots.set(id, b); return b; } });
+      for (const id of opts.watch) bots.get(id)!.watch(true);
+      const picked = new Set<number>();
+      let digest = '';
+      for (let i = 0; i < 40 * 30; i++) {
+        const snap = m.tick(new Map());
+        for (const [id, b] of bots) if (b.policyShadow) picked.add(id);
+        if (i % 30 === 0) digest += snap.players.map((p) => `${p.id}:${p.pos.x.toFixed(4)},${p.pos.z.toFixed(4)},${p.hp},${p.alive}`).join(' ') + '\n';
+        if (snap.winner !== null) break;
+      }
+      m.dispose();
+      return { picked, digest };
+    } finally { POLICY_SHADOW.all = false; }
+  }
+
+  it('unwatched bots skip shadow inference; watched ones (or POLICY_SHADOW.all) run it; play is identical', async () => {
+    if (!policyReady()) return;
+    const none = await run({ watch: [], all: false });
+    const one = await run({ watch: [3], all: false });
+    const all = await run({ watch: [], all: true });
+    expect([...none.picked]).toEqual([]);
+    expect([...one.picked]).toEqual([3]);
+    expect([...all.picked].sort()).toEqual([1, 2, 3, 4]);
+    expect(one.digest).toBe(none.digest);
+    expect(all.digest).toBe(none.digest);
+  }, 120_000);
 });

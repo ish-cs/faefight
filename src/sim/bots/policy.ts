@@ -148,3 +148,10 @@ export function policyPick(f: CommandFacts, commitSec: number, holdSec: number, 
 
 /** Is a fitted model built in (else the policy is off on every tier, whatever cognition.policy says)? */
 export function policyReady(): boolean { return !!MACRO_POLICY && MACRO_POLICY.roots.length > 0; }
+
+/**
+ * Shadow inference (policy off for the tier: picked, never followed) costs ~5–7 % of sim time per tick, so it runs only
+ * for bots someone watches (brain panel → Bot.watch) unless a debug/measure tool sets `all` (every bot, every re-decide).
+ * Display only: the pick is pure (policyPick), so on or off leaves every bot decision bit-identical.
+ */
+export const POLICY_SHADOW = { all: false };
