@@ -72,6 +72,8 @@ const EASY_MISBUY = 0.1;
 const BUY_RETRIES = 2;
 const BUY_BACKOFF_SEC = 20;
 const ARRIVE = 0.6;
+/** Where a sealer stands to plug this door (doSeal). */
+const sealStand = (d: Doorway): Vec3 => add(d.center, scale(forward(d.yaw), 2.5));
 const USE_RANGE = ECONOMY.interactRadius - 0.2;
 /** Walking at a loot bag this long without getting 0.5 m closer: banned from nearestLoot for LOOT_BAN_SEC (a freeze counts from 45 s). */
 const LOOT_STALL_SEC = 15, LOOT_BAN_SEC = 60;
@@ -358,6 +360,9 @@ export class Bot {
   /** The enemy turret I'm dealing with (since when), and ones I gave up on (id -> until). */
   private turretFight: { id: number; since: number } | null = null;
   private turretSkip = new Map<number, number>();
+  /** Spots out of an enemy turret's line (hiddenSpots), per turret; the one I'm sneaking up by (reached: on to it). */
+  private hideCache = new Map<number, Vec3[]>();
+  private turretSneak: { id: number; at: Vec3; reached: boolean } | null = null;
   /** This tick's turret counter: the range my gun is picked for, a rocket for it, a grenade at it. */
   private turretShot: { d: number; rocket: boolean; nade: Vec3 | null } | null = null;
   /** Bridges: furthest deck reached per lane, islands I'm bridging to on the mirror lane (main one got cut), wall spacing. */
@@ -668,7 +673,7 @@ export class Bot {
     }
     // An enemy sentry turret covering where I am or am going: deal with it as my tier knows how (turretCounter).
     this.turretShot = null;
-    const sentry = act.shootAt || act.build || act.trap || act.turret || act.shop || act.vault || act.placeCharge ? null : this.turretCounter(ctx, act);
+    const sentry = this.retreat || act.shootAt || act.build || act.trap || act.turret || act.shop || act.vault || act.placeCharge ? null : this.turretCounter(ctx, act);
     if (sentry) { act = sentry; this.moveSrc = 'turret'; }
     // (set by turretCounter: TS can't see that through the call)
     const tshot = this.turretShot as { d: number; rocket: boolean; nade: Vec3 | null } | null;
@@ -3052,8 +3057,13 @@ export class Bot {
     const isl = c.rivalIsl;
     if (!isl || !c.openDoors.length) return IDLE;
     if (!c.reach && c.hookFrom) return this.toHookLaunch(c);
-    const standOf = (d: Doorway) => add(d.center, scale(forward(d.yaw), 2.5));
-    const door = c.openDoors.reduce((a, d) => (dist2D(standOf(d), c.me.pos) < dist2D(standOf(a), c.me.pos) ? d : a));
+    const standOf = sealStand;
+    // Doors an enemy turret has a line on wait till last (Medium+: the uncovered ones first), else the nearest.
+    const covered = this.P.turret.counter[this.difficulty] >= 1 ? new Set((c.view.turrets ?? [])
+      .filter((t) => !friendly(t.owner, c.me, this.allyTeam(c.view, t.owner)))
+      .flatMap((t) => this.turretCovers(c, t, isl))) : null;
+    const cost = (d: Doorway) => dist2D(standOf(d), c.me.pos) + (covered?.has(d) ? 1000 : 0);
+    const door = c.openDoors.reduce((a, d) => (cost(d) < cost(a) ? d : a));
     const plug = plugFor(c.me.inv, c.view.pieces, door);
     if (!plug) { this.nextScoreAt = c.view.now; return IDLE; }
     const walk = this.goTo(standOf(door), ARRIVE);
@@ -4199,16 +4209,47 @@ export class Bot {
     return out;
   }
 
-  /** A clear line (cover boxes and my bunker's walls) from a turret's muzzle at `spot` to `to`, in its range. */
-  private turretSees(c: Ctx, spot: Vec3, to: Vec3): boolean {
+  /** A clear line (cover boxes and the bunker's walls of `isl`, mine by default) from a turret's muzzle at `spot` to `to`, in its range. */
+  private turretSees(c: Ctx, spot: Vec3, to: Vec3, isl: IslandLayout = c.home, pad = 2): boolean {
     const m = v3(spot.x, spot.y + TURRET.muzzleY, spot.z);
     const D = Math.hypot(to.x - m.x, to.y - m.y, to.z - m.z);
-    if (D > TURRET.range - 2) return false;
-    const g = this.nav.grid(c.home.index);
+    if (D > TURRET.range - pad) return false;
+    const g = this.nav.grid(isl.index);
     if (g && !g.clear(m, to)) return false;
     const n = Math.ceil(D / 0.5);
-    for (let i = 1; i < n; i++) if (insideBunker(c.home.bunker, add(m, scale(sub(to, m), i / n)))) return false;
+    for (let i = 1; i < n; i++) if (insideBunker(isl.bunker, add(m, scale(sub(to, m), i / n)))) return false;
     return true;
+  }
+
+  /** The island my goal is going for (sealing, attacking, raiding, camping it): its turrets guard it. */
+  private targetIsland(c: Ctx): IslandLayout | null {
+    return c.rivalIsl && (TARGETED.has(this.goal) || this.goal === 'raid' || this.sieging(c)) ? c.rivalIsl : null;
+  }
+
+  /** Which of the target island's open doors an enemy turret has a line on (where a sealer stands, chest high). */
+  private turretCovers(c: Ctx, t: TurretNet, isl: IslandLayout): Doorway[] {
+    if (islandAt(c.view.map, t.pos) !== isl.index) return [];
+    return c.openDoors.filter((d) => {
+      const s = sealStand(d);
+      return this.turretSees(c, t.pos, v3(s.x, isl.groundY + CHEST, s.z), isl, 0);
+    });
+  }
+
+  /** Spots 5-14 m from an enemy turret, on its island's floor, it has no line on (cached per turret: neither moves). */
+  private hiddenSpots(c: Ctx, t: TurretNet): Vec3[] {
+    const hit = this.hideCache.get(t.id);
+    if (hit) return hit;
+    const isl = c.view.map[islandAt(c.view.map, t.pos) ?? -1];
+    const out: Vec3[] = [];
+    if (isl) for (const r of [5, 9, 13]) for (let k = 0; k < 12; k++) {
+      const a = (k / 12) * 2 * Math.PI, x = t.pos.x + r * Math.cos(a), z = t.pos.z + r * Math.sin(a);
+      const g = c.view.groundAt(x, z);
+      if (g === null || Math.abs(g - isl.groundY) > 0.3 || insideBunker(isl.bunker, v3(x, g + 1, z))) continue;
+      if (!this.turretSees(c, t.pos, v3(x, g + CHEST, z), isl, 0) && !this.turretSees(c, t.pos, v3(x, g + 0.3, z), isl, 0)) out.push(v3(x, g, z));
+    }
+    if (this.hideCache.size > 16) this.hideCache.clear();
+    this.hideCache.set(t.id, out);
+    return out;
   }
 
   /**
@@ -4303,64 +4344,118 @@ export class Bot {
    * then shoots back once it's on me: easyShoot), 1 shoots it once it's in range, 2 blows it up (rocket, grenade) or
    * shoots it from just outside its range with the best gun for that range, standing still for the shot. Players in
    * sight come first. Shooting one giveUpSec without killing it: left alone a while (never a freeze in front of it).
+   * Judgement on top (turret.guardM / sealThrough / boom / sneak): one guarding what I'm going for comes first and from
+   * further; one on a single door doesn't stop a seal; explosives by tier (a charge at its foot for a guard, Hard+);
+   * the walk up to it by a spot out of its line.
    */
   private turretCounter(c: Ctx, act: Act): Act | null {
     const ts = c.view.turrets;
-    if (!ts?.length) { this.turretFight = null; return null; }
+    if (!ts?.length) { this.turretFight = null; this.turretSneak = null; return null; }
     const { me, view } = c, now = view.now, T = this.P.turret, d = this.difficulty, lvl = T.counter[d];
     const eye = eyePos(me);
-    let t: TurretNet | null = null, bd = Infinity;
+    // A turret guarding what I'm going for (a line on 2+ of its open doors, or on its island while I camp it) is dealt
+    // with from further (guardM) and first; one on a single door doesn't stop a seal (sealThrough).
+    const tgt = lvl >= 1 ? this.targetIsland(c) : null;
+    let t: TurretNet | null = null, bd = Infinity, guard = false, covers = 0;
     for (const u of ts) {
       if (friendly(u.owner, me, this.allyTeam(view, u.owner)) || (this.turretSkip.get(u.id) ?? -Infinity) > now) continue;
-      const k = Math.hypot(...([turretCenter(u).x - eye.x, turretCenter(u).y - eye.y, turretCenter(u).z - eye.z] as const));
-      if (k <= T.engageM[d] && k < bd) { t = u; bd = k; }
+      const cu = turretCenter(u), k = Math.hypot(cu.x - eye.x, cu.y - eye.y, cu.z - eye.z);
+      const n = tgt && k <= T.guardM[d] ? this.turretCovers(c, u, tgt).length : 0;
+      const g = !!tgt && k <= T.guardM[d] && (n >= 2 || (this.goal !== 'seal' && islandAt(view.map, u.pos) === tgt.index));
+      if (!g && k > T.engageM[d]) continue;
+      if (t && (guard && !g || (guard === g && k >= bd))) continue;
+      t = u; bd = k; guard = g; covers = n;
     }
-    if (!t) { this.turretFight = null; return null; }
+    if (!t) { this.turretFight = null; this.turretSneak = null; return null; }
     const onMe = t.tgt === me.id;
     // A player in sight comes first, unless it's the turret shooting me and they're far off and not on me themselves.
     const foeOnMe = !!c.enemy && this.mem.lastHurtBy === c.enemy.id && now - this.mem.lastHurtAt < 3;
     if (c.enemy && !(onMe && c.enemyDist > 30 && !foeOnMe)) return null;
+    // Sealing past a turret on a single door: plug it anyway (doSeal leaves that door till last).
+    if (this.goal === 'seal' && !guard && covers <= 1 && me.hp > 40 && hash01(this.salt, t.id, 5) < T.sealThrough[d]) return null;
     const first = c.enemy ? { shootFirst: true } : {};
     const at = turretCenter(t);
-    if (view.clearShot && !view.clearShot(at)) return null;
+    const sneak = this.turretSneak?.id === t.id ? this.turretSneak : null;
+    // No line on it: leave it, unless it guards my target or I'm sneaking up on it (out of its line is the point).
+    const clear = !view.clearShot || view.clearShot(at);
+    if (!clear && !sneak && !guard) return null;
     const mz = turretMuzzle(t), chest = add(me.pos, v3(0, CHEST, 0));
     const inRange = Math.hypot(mz.x - chest.x, mz.y - chest.y, mz.z - chest.z) <= TURRET.range + 0.5;
     const toT = norm(flat(sub(at, me.pos)));
     const heading = !!act.dir && act.dir.x * toT.x + act.dir.z * toT.z > 0.5;
-    if (!inRange && !onMe && !heading) return null;
+    if (!inRange && !onMe && !heading && !guard) return null;
     if (this.turretFight?.id !== t.id) this.turretFight = { id: t.id, since: now };
     else if (now - this.turretFight.since > T.giveUpSec) {
       this.turretSkip.set(t.id, now + 2 * T.giveUpSec);
       this.turretFight = null;
+      this.turretSneak = null;
       return null;
     }
-    if (lvl <= 0) {
-      if (!onMe || hash01(this.salt, t.id, 3) >= T.easyShoot || !ownsGun(me.inv)) return null;
-      this.turretShot = { d: bd, rocket: false, nade: null };
-      return { ...act, ...first, shootAt: at };
-    }
-    if (lvl === 1) {
-      if ((!inRange && !onMe) || !ownsGun(me.inv)) return null;
-      this.turretShot = { d: bd, rocket: false, nade: null };
-      return { ...act, ...first, shootAt: at };
-    }
+    const boom = T.boom[d], foot = v3(t.pos.x, t.pos.y, t.pos.z);
     const rocket = me.inv.weapons.rocket;
-    if (rocket && rocket.mag + rocket.spare > 0 && bd <= 60) {
+    const fireRocket = (): Act => {
       this.turretShot = { d: bd, rocket: true, nade: null };
       // Held over for the rocket's drop (aimed straight while the launcher comes out).
       const tof = dist2D(eye, at) / ROCKET.speed;
       const aim = me.equipped === 'rocket' ? v3(at.x, at.y + 0.5 * ROCKET.gravity * tof * tof, at.z) : at;
       return { dir: null, shootAt: aim, shootFirst: true, face: at };
+    };
+    const canRocket = boom >= 1 && !!rocket && rocket.mag + rocket.spare > 0 && clear;
+    if (lvl <= 0) {
+      if (!onMe || hash01(this.salt, t.id, 3) >= T.easyShoot) return null;
+      if (canRocket && bd <= 40) return fireRocket();
+      if (!ownsGun(me.inv)) return null;
+      this.turretShot = { d: bd, rocket: false, nade: null };
+      return { ...act, ...first, shootAt: at };
     }
-    if (me.inv.grenades > 0 && bd <= 16 && now - this.lastNadeAt > 2) {
+    if (lvl === 1 && !inRange && !onMe && !guard) return null;
+    if (canRocket && bd <= (lvl >= 2 ? 60 : 45)) return fireRocket();
+    if (boom >= 2 && me.inv.grenades > 0 && bd <= 16 && now - this.lastNadeAt > 2 && clear) {
       this.turretShot = { d: bd, rocket: false, nade: t.pos };
       return { dir: null, face: at };
     }
     const g = bestGun(me.inv, bd, 8, this.sniperM(me));
-    if (g === 'fists' || WEAPONS[g].range * 0.95 < bd) return null;
+    const reach = g === 'fists' ? 0 : WEAPONS[g].range * 0.95;
+    // A gun that reaches it from here (a guard: from just outside its range, walking up to there).
+    const outGun = reach >= (guard ? Math.min(bd, TURRET.range + 4) : bd);
+    // A charge at its foot: guards only (a charge is dear), when no gun of mine outreaches it from cover.
+    const charge = boom >= 3 && guard && me.inv.charges > 0 && islandAt(view.map, t.pos) === islandAt(view.map, me.pos) &&
+      reach < TURRET.range + 4;
+    // Walking up to it out of its line (sneak, hashed per turret): first to a spot it can't see, then on in.
+    if ((charge || !outGun) && !onMe && !sneak?.reached && hash01(this.salt, t.id, 7) < T.sneak[d] &&
+        islandAt(view.map, t.pos) === islandAt(view.map, me.pos)) {
+      const hide = this.hiddenSpots(c, t);
+      if (hide.length) {
+        const w = sneak?.at ?? hide.reduce((a, p) => (dist2D(p, me.pos) + dist2D(p, t.pos) < dist2D(a, me.pos) + dist2D(a, t.pos) ? p : a));
+        this.turretSneak = { id: t.id, at: w, reached: false };
+        const walk = this.goTo(w, 1.0);
+        if (walk.dir) return { ...walk, sprint: true };
+        this.turretSneak.reached = true;
+      }
+    }
+    if (charge) {
+      const walk = this.goTo(foot, 0.9);
+      if (walk.dir) return { ...walk, sprint: true };
+      const facing = Math.abs(wrapAngle(me.yaw - lookAt(eye, t.pos).yaw)) < 0.15;
+      if (facing && me.busyUntil <= now) {
+        this.retreat = { from: t.pos, until: now + 3.5 };
+        this.turretSneak = null;
+        return { dir: null, face: t.pos, placeCharge: true, lookFirst: true };
+      }
+      return { dir: null, face: t.pos, lookFirst: true };
+    }
+    // Closing in to shoot it with what reaches (Medium; a guard or one I sneaked up on, Hard+): no line yet, just walk.
+    if (lvl === 1 || !outGun) {
+      if (g === 'fists' || (lvl >= 2 && !guard && !(this.turretSneak?.id === t.id && this.turretSneak.reached))) return null;
+      if (!clear) return guard || this.turretSneak?.id === t.id ? { ...this.goTo(foot, Math.min(reach * 0.8, TURRET.range - 6)), sprint: true } : null;
+      this.turretShot = { d: bd, rocket: false, nade: null };
+      if (bd > reach * 0.9 && (guard || this.turretSneak?.id === t.id)) return { ...this.goTo(foot, reach * 0.8), shootAt: at };
+      return { ...act, ...first, shootAt: at };
+    }
+    if (!clear) return { ...this.goTo(foot, TURRET.range + 4), sprint: true };
     this.turretShot = { d: bd, rocket: false, nade: null };
     // Walking up to it: keep going until just outside its reach, then hold there and shoot it out.
-    if (!inRange && bd > TURRET.range + 8) return { ...act, ...first, shootAt: at };
+    if (!inRange && bd > TURRET.range + 8) return guard ? { ...this.goTo(foot, TURRET.range + 4), shootAt: at } : { ...act, ...first, shootAt: at };
     if (!inRange) return { dir: null, shootAt: at, shootFirst: true };
     return { ...act, shootAt: at, shootFirst: true };
   }
