@@ -69,10 +69,11 @@ test('generator upgrade shows Lv2; a locked pistol comes back after death', asyn
   expect((await me()).locked).toEqual(['pistol']);
   await page.keyboard.press('Escape');
 
-  // HUD near our generator shows the level.
+  // Near our generator: the home panel carries the level; no second "Your generator" readout, just the action.
   await standBy(page, home, home.generator);
-  await expect(page.locator('.hud .gen')).toContainText('Your generator');
-  await expect(page.locator('.hud .gen')).toContainText('Lv2');
+  await expect(page.locator('.hud .prompt')).toHaveText(/^E {2}Collect/);
+  await expect(page.locator('.hud .gen')).toBeHidden();
+  await expect(page.getByTestId('home-panel')).toContainText('Gen Lv2');
   if (env.GEN_SHOT) { await page.waitForTimeout(500); await page.screenshot({ path: env.GEN_SHOT }); }
 
   // Die: respawn with the locked pistol back in slot 1 (full mag + 1 spare).

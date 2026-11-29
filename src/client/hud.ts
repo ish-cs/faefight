@@ -718,23 +718,24 @@ export class Hud {
     this.updateStamina(watching ? me.stamina : ctx.stamina ?? me.stamina, me.alive);
     setText(this.watchTag, watching ? `${me.isBot ? 'BOT · ' : ''}${me.name}` : '');
 
-    // Generator stored: shown for whichever generator you're near (yours, or theirs to steal).
+    // Generator readout: an enemy's (to steal) or the gold one. Your own is already on the home panel
+    // (cash, Gen Lv, fill bar), so near it the readout stays hidden and the prompt carries the amount.
     const near = snap.generators
       .map((g) => ({ g, d: dist2D(this.map[g.island].generator, me.pos) }))
       .filter((x) => x.d <= 10).sort((a, b) => a.d - b.d)[0];
+    const ownGen = near?.g.island === me.island;
     const cg = this.centerIsland && snap.center && dist2D(this.centerIsland.goldGen, me.pos) <= 10 ? snap.center : null;
-    this.gen.style.display = near || cg ? '' : 'none';
+    this.gen.style.display = (near && !ownGen) || (cg && !near) ? '' : 'none';
     if (cg && !near) setText(this.gen, `Gold generator  $${Math.floor(cg.gold)}`);
-    else if (near) {
-      const lv = snap.genLevels?.[near.g.island] ?? 1;
-      setText(this.gen, `${near.g.island === me.island ? 'Your generator' : `${islandName(near.g.island)} generator`}  $${Math.floor(near.g.stored)} · Lv${lv}`);
-    }
+    else if (near && !ownGen) setText(this.gen, `${islandName(near.g.island)} generator  $${Math.floor(near.g.stored)} · Lv${snap.genLevels?.[near.g.island] ?? 1}`);
 
     const station = watching ? null : this.nearStation();
+    const ownStored = ownGen ? Math.floor(near!.g.stored) : 0;
     const promptText = watching ? '' : isPieceItem(me.hotbar[ctx.selected]) ? '' :
       station === 'shop' ? 'E  Shop' : station === 'potions' ? 'E  Potion seller' : station === 'vault' ? 'E  Vault' :
-      // The amount is already on the generator readout top-left; the prompt is just the action.
-      station === 'generator' || station === 'gold' ? 'E  Collect' :
+      // Just the action: an enemy's / the gold amount is on the readout top-left.
+      station === 'generator' ? (ownGen ? `E  Collect${ownStored > 0 ? ` $${ownStored}` : ''}` : 'E  Steal') :
+      station === 'gold' ? 'E  Collect' :
       station === 'supply' ? supplyPrompt(snap.center) : '';
     setText(this.prompt, promptText);
     this.prompt.style.display = promptText && !this.panelKind ? '' : 'none';
