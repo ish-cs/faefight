@@ -648,7 +648,10 @@ export class Bot {
     const eye = eyePos(me);
     const cur: Angles = { yaw: me.yaw, pitch: me.pitch };
     // Every look goes through the aim hand (Aim.look: eased, speed- and acceleration-capped); `want` is where to.
-    const hand = (want: Angles, rate: number) => this.aim.look(cur, want, dt, rate);
+    // No look turns faster than this tier's hand (or the walk turn, TURN_RATE): a goal's quicker line-up rate
+    // (hook, dock, barrel, utility: TURN_RATE x 1.2-1.5) is a ceiling, not a licence to out-turn the hand.
+    const handCap = Math.max(this.aim.maxTurn, TURN_RATE);
+    const hand = (want: Angles, rate: number) => this.aim.look(cur, want, dt, Math.min(rate, handCap));
     let look: Angles;
     let fire = false;
     const enemy = ctx.enemy;
