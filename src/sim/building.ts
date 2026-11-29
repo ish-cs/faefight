@@ -2,6 +2,7 @@ import { BUILD, PIECES, PIECE_DMG_MULT, type DamageSource } from './constants';
 import type { Physics } from './physics';
 import type { PieceKind, PieceState, Vec3 } from './types';
 import type { IslandLayout } from './map';
+import { supportedAt } from './support';
 import { add, dist2D, rotateY, v3 } from './vec';
 
 const ROT_STEP = (BUILD.rotStepDeg * Math.PI) / 180;
@@ -19,6 +20,12 @@ const PROBE_UP = 1.5;
 const PROBE_DOWN = 4;
 /** How far past a scaffold's near end we look for what it attaches to. */
 const ATTACH_PROBE = 0.2;
+/**
+ * A scaffold whose near-end support was found up to ATTACH_PROBE past its end slides toward it (along its own axis, in
+ * these steps) until it touches by support.ts's rule, so a deck is never placed with a gap that leaves it floating.
+ */
+const SLIDE_STEP = 0.05;
+const SLIDE_MAX = ATTACH_PROBE + 0.05;
 
 /** How much a new piece may sink into neighbours (per side, m) and how far it may be nudged to fit. */
 const OVERLAP_SLACK = 0.12;
@@ -64,7 +71,8 @@ function placeAt(physics: Physics, kind: PieceKind, pos: Vec3, rotY: number, pla
     // scaffold deck → sit level with that deck so bridges stay flat. The far end may hang over water.
     const ends = [v3(0, 0, -s.d / 2 - ATTACH_PROBE), v3(0, 0, s.d / 2 + ATTACH_PROBE)];
     const dists = ends.map((e) => dist2D(add(pos, rotateY(e, rotY)), playerPos));
-    const w = add(pos, rotateY(ends[dists[0] <= dists[1] ? 0 : 1], rotY));
+    const nearSign = dists[0] <= dists[1] ? -1 : 1;
+    const w = add(pos, rotateY(ends[nearSign < 0 ? 0 : 1], rotY));
     const sup = physics.probeDown(w.x, pos.y + PROBE_UP, w.z, PROBE_UP + PROBE_DOWN);
     if (!sup || Math.abs(sup.y - pos.y) > PROBE_UP) {
       if (anchoredAt(physics, kind, pos, rotY)) return finish(physics, kind, pos, rotY, pos.y); // off a crane leg
@@ -72,18 +80,27 @@ function placeAt(physics: Physics, kind: PieceKind, pos: Vec3, rotY: number, pla
     }
     const onDeck = sup.hit.type === 'piece' && physics.pieceKind(sup.hit.id) === 'scaffold';
     restY = onDeck ? sup.y - s.h : sup.y;
+    for (let k = 0; k * SLIDE_STEP <= SLIDE_MAX + 1e-9; k++) {
+      const at = add(v3(pos.x, restY, pos.z), rotateY(v3(0, 0, nearSign * k * SLIDE_STEP), rotY));
+      if (supportedAt(physics, kind, at, rotY)) return finish(physics, kind, at, rotY, restY);
+    }
+    return { ok: false, reason: 'scaffold needs a support at the near end' };
   } else {
     const chained = kind === 'ramp' ? rampChainY(physics, pos, rotY) : null;
-    if (chained !== null) return finish(physics, kind, pos, rotY, chained); // low edge on a piece top; may hang
-    const hx = s.w / 2 - 0.1, hz = s.d / 2 - 0.1;
-    const samples = [v3(0, 0, 0), v3(-hx, 0, -hz), v3(hx, 0, -hz), v3(-hx, 0, hz), v3(hx, 0, hz)];
-    const ys = samples.map(below);
-    const ground = ys[0] === null ? null : Math.max(...ys.filter((y): y is number => y !== null));
-    // Against a crane leg with nothing (or only far) below: hold the aimed height, anchored to the crane.
-    if ((ground === null || pos.y - ground > ANCHOR_HOLD) && anchoredAt(physics, kind, pos, rotY)) restY = pos.y;
-    else if (ground === null) return { ok: false, reason: 'nothing to build on' };
-    else restY = ground;
+    if (chained !== null) restY = chained; // low edge on a piece top; may hang
+    else {
+      const hx = s.w / 2 - 0.1, hz = s.d / 2 - 0.1;
+      const samples = [v3(0, 0, 0), v3(-hx, 0, -hz), v3(hx, 0, -hz), v3(-hx, 0, hz), v3(hx, 0, hz)];
+      const ys = samples.map(below);
+      const ground = ys[0] === null ? null : Math.max(...ys.filter((y): y is number => y !== null));
+      // Against a crane leg with nothing (or only far) below: hold the aimed height, anchored to the crane.
+      if ((ground === null || pos.y - ground > ANCHOR_HOLD) && anchoredAt(physics, kind, pos, rotY)) restY = pos.y;
+      else if (ground === null) return { ok: false, reason: 'nothing to build on' };
+      else restY = ground;
+    }
   }
+  // Nothing is placed floating: support.ts must count it as supported where it rests (the collapse pass agrees).
+  if (!supportedAt(physics, kind, v3(pos.x, restY, pos.z), rotY)) return { ok: false, reason: 'nothing to build on' };
   return finish(physics, kind, pos, rotY, restY);
 }
 

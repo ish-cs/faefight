@@ -137,7 +137,7 @@ async function teamsBotMatch(mode: number, n: number, seed: number) {
     players: Array.from({ length: n }, (_, i) => ({ name: '', isBot: true, difficulty: diffs[i % 3] })),
     seed, settings: { startCash: 200, suddenDeathSec: 600, genMult: 1, teamMode: mode },
   }, { makeBot: (id, d, rng) => { const b = new Bot(id, d, rng); bots.set(id, b); return b; } });
-  const checker = new InvariantChecker({ map: m.map });
+  const checker = new InvariantChecker({ map: m.map, docks: [...m.dockDefs] });
   let snap: Snapshot = m.tick(new Map());
   const team = new Map(snap.players.map((p) => [p.id, p.team!]));
   let friendlyHits = 0, enemyHits = 0, pushTicks = 0, togetherTicks = 0, assistTicks = 0, regroupTicks = 0, defendTicks = 0, focusTicks = 0, kills = 0;
