@@ -145,5 +145,12 @@ test('menu → match vs medium bot → shop → build', async ({ page }) => {
   await expect.poll(async () => (await me()).hp, { timeout: 5000 }).toBeGreaterThanOrEqual(hpAtUse + 50);
   await expect(page.getByTestId('healing')).toBeHidden();
 
+  // Death drop: dying with every piece kind leaves a loot pile whose pieces the renderer models on each snapshot.
+  // (A bad piece kind in a pile used to throw "reading 'w'" here on every snapshot: see tests/sim/debugGive.test.ts.)
+  await dbg(page, 'give', { pieces: { sandbags: 1, wood: 1, metal: 1, steel: 1, scaffold: 1, ramp: 1, container: 1 } });
+  await dbg(page, 'kill', humanId);
+  await expect.poll(async () => (await dbg<Snap>(page, 'snapshot')).loot.some((b) => Object.keys((b.inv as { pieces?: object }).pieces ?? {}).length > 0)).toBe(true);
+  await page.waitForTimeout(1500); // a few dozen snapshots render the pile
+
   expect(errors, errors.join('\n')).toEqual([]);
 });
