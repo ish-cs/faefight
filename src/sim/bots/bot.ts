@@ -934,18 +934,12 @@ export class Bot {
       const back = this.nav.rescue(!!act.sprint);
       if (back) { dir = back; jump = false; }
     }
-    turned(was, dir, 'rimRescue'); was = dir;
-    // A short gap in the floor ahead (a bridge's last metre, nav.crossable): walking, I drop into one wider than
-    // WALK_GAP (eased down off the near edge, the far floor's face catches me; ffa8 seed 2, 499 s), so sprint across
-    // it (sights down: aiming rules out a sprint), or wait at the edge for the breath to. Mid-air over the gap too
-    // (sights up slow the air steer as well; a 1.25 m seam, ci/turret botDrown seed 1): never stop there.
-    let gapSprint = false;
-    if (dir && this.nav.gapAhead(dir, GAP_LOOK) > WALK_GAP) {
-      const mv = me.mv;
-      if (airborne || (mv ? !mv.exhausted && (mv.sprinting || mv.stamina >= STAMINA.startMin) : me.stamina >= STAMINA.startMin)) gapSprint = true;
-      else dir = null;
-    }
-    turned(was, dir, 'gapSprint');
+    turned(was, dir, 'rimRescue');
+    // scratch diag: main's gapStride in place of gapSprint
+    const gapSprint = !!dir &&
+      (view.groundAt(me.pos.x, me.pos.z) === null || view.groundAt(me.pos.x + dir.x * 0.8, me.pos.z + dir.z * 0.8) === null) &&
+      this.nav.crossable(me.pos, dir);
+    void GAP_LOOK; void WALK_GAP; void STAMINA;
     // Stranded with no way home at all: walk off into the water toward home (the respawn puts me back there).
     const ditch = this.strandedDitch(ctx) ?? this.tipSwim;
     this.ditching = ditch !== null;
@@ -1009,7 +1003,7 @@ export class Bot {
     this.probe?.acted(act, look, fire);
     const out = {
       ...NO_INPUT, ...move, yaw: look.yaw, pitch: look.pitch, jump,
-      sprint: gapSprint || !!act.sprint && (!enemy || this.goal === 'disengage' || !!act.approach || this.healHideAt !== null) && (!this.winded || this.goal === 'disengage' || !!this.retreat),
+      sprint: (gapSprint && !ditch) || !!act.sprint && (!enemy || this.goal === 'disengage' || !!act.approach || this.healHideAt !== null) && (!this.winded || this.goal === 'disengage' || !!this.retreat),
       fire, reload: reload && !useMedkit && !drink, interact, slot: useMedkit || drink ? null : slot, select, useMedkit, drink,
       build: useMedkit || drink ? null : act.build ?? null, shop: act.shop && !useMedkit && !drink ? { buy: act.shop } : null,
       vault: this.withLoadout(me, act.vault), placeCharge: !!act.placeCharge, throwGrenade, ...((throwGrenade || throwUtil) && throwPower !== undefined ? { throwPower } : {}), ...(act.trap ? { trap: act.trap } : {}), ...(act.turret ? { turret: act.turret } : {}), ...(throwUtil && !useMedkit && !drink ? { throwUtil } : {}),
