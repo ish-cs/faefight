@@ -767,8 +767,11 @@ export function dockStep(d: DockPlan): string {
 function intentDigest(bot: Bot, me: PlayerState | undefined, now: number): Pick<BrainDigest, 'intent'> {
   const i = bot.strategicIntent;
   if (!i || !me?.alive) return {};
-  const mode = i.src !== 'code' ? 'outside' : bot.intentShadow ? 'shadow' : 'live';
-  return { intent: { line: intentLine(i).slice(0, 120), left: r1(Math.max(0, i.until - now)), mode } };
+  const mode = i.src === 'policy' ? 'live' : i.src !== 'code' ? 'outside' : bot.intentShadow ? 'shadow' : 'live';
+  // The learned policy in shadow (P4): its pick next to the plan, when it differs.
+  const p = bot.policyShadow;
+  const pol = p && (p.macro !== i.macro || p.target !== i.target) ? ` · policy: ${intentLine(p)}` : '';
+  return { intent: { line: (intentLine(i) + pol).slice(0, 120), left: r1(Math.max(0, i.until - now)), mode } };
 }
 
 export function debugBrain(bot: Bot): BrainDigest {
