@@ -77,3 +77,29 @@ describe('body LOD', () => {
     expect(bodyLod(14.5, 1, 1)).toBe(1);
   });
 });
+
+describe('bare bones', () => {
+  it('hides bones nothing hangs off from the scene walk, keeps the hand chain, and still poses hidden bones', async () => {
+    const { hideBareBones, HAND_BONE } = await import('../../src/client/characters/loader');
+    const model = assets.template.clone();
+    hideBareBones(model);
+    const walked: THREE.Object3D[] = []; // what the renderer's _projectObject visits: stops at visible === false
+    const walk = (o: THREE.Object3D) => { if (!o.visible) return; walked.push(o); o.children.forEach(walk); };
+    walk(model);
+    let bones = 0;
+    model.traverse((o) => { if ((o as THREE.Bone).isBone) bones++; });
+    const walkedBones = walked.filter((o) => (o as THREE.Bone).isBone).length;
+    expect(walkedBones).toBeLessThan(bones / 4); // the spine-to-right-hand chain only
+    const hand = model.getObjectByName(HAND_BONE)!;
+    expect(walked).toContain(hand); // the gun hangs off it
+    const foot = model.getObjectByName('FootL')!;
+    expect(walked).not.toContain(foot);
+    const mixer = new THREE.AnimationMixer(model);
+    mixer.clipAction(assets.clips.get('Run')!).play();
+    model.updateMatrixWorld(true);
+    const before = new THREE.Vector3().setFromMatrixPosition(foot.matrixWorld);
+    mixer.update(0.2);
+    model.updateMatrixWorld(true);
+    expect(new THREE.Vector3().setFromMatrixPosition(foot.matrixWorld).distanceTo(before)).toBeGreaterThan(0.01);
+  });
+});
