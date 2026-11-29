@@ -63,7 +63,46 @@ That fits a host at 30 Hz with headroom. It does NOT fit a live search for every
 CPU per decision is ≈ 2.3 s of CPU per 6 s of game. So a live version needs either an abstract model (spec §3.2) or a
 planner worker (spec P7).
 
-## Offline evaluation and oracle-live results
+## Shadow identity (CI, search running in measure, `cognition-search/shadow.json`, vs main 2fab1da, no params)
 
-See the results section filled in at the end of the P3 run (handover-cognition-p3.md in the scratchpad has the raw
-ids).
+- all ×20 (ladder plus FFAs): 140/140 games identical in the shard JSON (every field except msPerTick, wallSec and search), and 0 summary lines differ. The search ran 7,754 times; 82% of its picks matched the rule commander's macro.
+- ffa8-mixed ×120: 120/120 identical, 0 summary lines differ. The search ran 11,053 times; 81% matched the rule commander.
+- On CI runners a search costs 4.7–6.0 s of wall time per decision with 8 players (4 measure workers per runner).
+
+## Offline evaluation (`scripts/ci/searchEval.ts`)
+
+- **Positions:** seeded duels (PRO vs Hard) and ffa8-mixed. At each position, the first one or two live Hard/PRO bots are evaluated.
+- **Ground truth:** every legal macro is rolled out for 20 s with 3 determinizations, scored with the same h(s). "Brain alone" (no intent, what main plays) is rolled out the same way.
+- **eval2:** 125 positions, search horizon 4 s.
+  - Best pick: search 73%, rule 71%, brain alone 66%.
+  - Mean regret: 0.250, 0.278, 0.327.
+  - Search vs rule: better 7, worse 7, tie 111. Most positions are flat for 4 s.
+- **eval3:** 101 positions, horizons 4/8/12 s.
+
+| chooser | all: best / regret | duel | mixed |
+|---|---|---|---|
+| rule commander | 74% / .200 | 82% / .081 | 48% / .549 |
+| brain alone | 66% / .259 | 75% / .133 | 39% / .631 |
+| search 4 s | 71% / .233 | 79% / .133 | 48% / .527 |
+| search 8 s | 76% / .189 | 84% / .078 | 52% / .519 |
+| search 12 s | 78% / .177 | 84% / .128 | 61% / .323 |
+
+A 4 s search is no better than the rules: most macros change nothing in 4 s, ties go to the prior, which is the rule. A 12 s search is clearly better in FFAs and about even in duels. Following the rule commander beats the brain alone in this ground truth.
+
+## Oracle live (search drives Hard/PRO through Match.setIntent; bridge bias 0 under push/sealNow/hunt/flank)
+
+| run | PvH ×60 | HvM ×60 | Hard vs UserProxy ×100 | PRO vs UserProxy ×100 |
+|---|---|---|---|---|
+| main 2fab1da | 90% | 95% | 75% | 97% |
+| search 4 s, every 6 s | 92% | 93% | 69% | 95% |
+| search 12 s, every 8 s | 90% | 98% | 78% | 98% |
+
+ffa8-mixed (seeds 1–60; placement is the mean place by tier, 1 = won):
+
+| run | decisive | games with a ≥45 s freeze | PRO | Hard | Medium | Easy |
+|---|---|---|---|---|---|---|
+| main | 29 | 17 | 2.92 | 4.74 | 5.28 | 5.06 |
+| rule commander live (Hard/PRO) | 31 | 16 | 2.61 | 4.55 | 5.11 | 5.73 |
+| search 12 s live, every 12 s | 31 | 16 | **2.05** | **4.12** | 6.04 | 5.79 |
+
+Over ×120, rule live had decisive 57 vs 62 and freeze games 35 vs 30 against main.
