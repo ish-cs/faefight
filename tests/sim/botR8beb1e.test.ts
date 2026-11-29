@@ -1,13 +1,12 @@
 import { describe, expect, test } from 'vitest';
 import { Bot } from '../../src/sim/bots/bot';
 import { preset } from '../../src/sim/bots/personality';
-import { lane, laneAt } from '../../src/sim/bots/nav';
 import type { BotView, OtherStatus } from '../../src/sim/bots/view';
 import { MAP, PIECES, WEAPONS } from '../../src/sim/constants';
 import { buildMap } from '../../src/sim/map';
 import { newPlayer } from '../../src/sim/player';
 import type { PieceKind, PieceState, PlayerState, Vec3 } from '../../src/sim/types';
-import { add, dist2D, forward, scale, v3, yawOf } from '../../src/sim/vec';
+import { add, dist2D, forward, scale, v3 } from '../../src/sim/vec';
 
 /**
  * Fixes from the user's replay 8beb1e (harbor, the user vs 7 Hard bots; an anticlimactic win: the last Hard bot let the
@@ -29,17 +28,6 @@ function mulberry32(seed: number): () => number {
 }
 
 let nextId = 1000;
-/** Scaffolds along the lane from island a toward b, from its shore out to `upTo` m short of b's land (0: finished). */
-function bridge(a: number, b: number, upTo = 0): PieceState[] {
-  const l = lane(map, a, b);
-  const out: PieceState[] = [];
-  for (let s = 18; s < l.length - 16 - upTo; s += 3.8) {
-    const p = laneAt(l, s);
-    out.push({ id: nextId++, kind: 'scaffold', owner: 0, pos: v3(p.x, map[a].groundY - PIECES.scaffold.h, p.z), rotY: yawOf(l.dir), hp: 200 });
-  }
-  return out;
-}
-
 /** A plug of `kind` just outside each listed doorway of `island`'s bunker (owner 9: a rival). */
 function plugs(island: number, doors: number[], kind: PieceKind): PieceState[] {
   return doors.map((i) => {
@@ -118,43 +106,6 @@ describe('fix 1: someone on my island just now: no bridge out', () => {
     expect(b.score('bridge', c)).toBe(0);
     // Seen there 9 s ago (past INTRUDER_SEC): bridging resumes.
     expect(sawRival(v, homeIn(-6), 9, hardBot(), 'rifle').context(v).bridgeTo).not.toBeNull();
-  });
-});
-
-describe('fix 2: sealed out with no walk home: get home', () => {
-  // On the rival's island (no bridge back), my bunker sealed behind me.
-  const away = add(map[RIVAL].center, scale(forward(map[RIVAL].bunker.facingYaw), 9));
-  test('the bridge goes home from where I stand, scored like unsealing, not offence', () => {
-    const self = me(away, { pieces: { scaffold: 30, metal: 3 }, cash: 100 });
-    const v = view(self, [], { sealed: [true, false, false, false] });
-    const b = hardBot();
-    b.think(v);
-    const c = b.context(v);
-    expect(c.homeReach).toBe(false);
-    expect(c.bridgeTo).toBe(HOME);
-    expect(c.bridgeFrom).toBe(RIVAL);
-    expect(b.score('bridge', c)).toBeGreaterThanOrEqual(0.85);
-    expect(b.offence('bridge', c)).toBe(false);
-  });
-  test('my own bridge out ends short of here: closed from this end, fewer decks than a new one (it had jumped a 1-deck gap)', () => {
-    const self = me(away, { pieces: { scaffold: 5 }, cash: 0 });
-    const pieces = bridge(HOME, RIVAL, 16);
-    const v = view(self, pieces, { sealed: [true, false, false, false], canPlace: (_k, pos) => ({ ok: true, pos }) });
-    const b = hardBot();
-    b.think(v);
-    const c = b.context(v);
-    expect(c.bridgeTo).toBe(HOME);
-    expect(b.scaffoldsNeeded(c)).toBeLessThanOrEqual(4);
-    expect(b.scaffoldsTo(RIVAL, HOME)).toBeGreaterThan(5);
-    // Walks to this shore's end of the lane, then lays the deck at the tip of the bridge from home.
-    const l = lane(map, HOME, RIVAL);
-    const walk = b.homeGap(c);
-    expect(walk.dir).not.toBeNull();
-    const rim = laneAt(l, l.length - Math.sqrt(map[RIVAL].radius ** 2 - 9) + 0.6);
-    self.pos = v3(rim.x, self.pos.y, rim.z);
-    const lay = b.homeGap(b.context(v));
-    expect(lay.build?.kind).toBe('scaffold');
-    expect(dist2D(lay.build.pos, pieces[pieces.length - 1].pos)).toBeLessThan(4.5);
   });
 });
 

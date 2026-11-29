@@ -287,8 +287,6 @@ type Ctx = {
   centerReach: boolean;
   /** Someone is shooting at me or close to me right now. */
   danger: boolean;
-  /** My bunker is sealed and I can't walk home: where to hook home from (null: no hook, or none in reach yet). */
-  homeHook: Vec3 | null;
 };
 
 export class Bot {
@@ -1681,19 +1679,11 @@ export class Bot {
       const s = o.alive && !o.eliminated && !view.allies?.some((a) => a.id === o.id) ? this.mem.recent(o.id, view.now, INTRUDER_SEC) : null;
       return !!s && s.island === home.index && s.armed && dist2D(s.pos, me.pos) <= INTRUDER_THREAT_M;
     })) bridgeTo = null;
-    // Sealed out (my next death ends my game) with no walk home: the bridge goes home, from where I stand
-    // (replay 8beb1e: it kept bridging for the sealer's island and farming the centre until sniped).
-    const sealedOut = !view.suddenDeath && view.sealed[home.index] && !homeReach;
-    // Only with the decks for it in hand (my own bridge's gap counts, see homeGap): a long trip home to unseal
-    // undid seals and dragged ffa8-mixed endgames (decided 45/120 vs 54; 57 without this).
-    if (sealedOut && stand.length && stand[0] !== home.index &&
-        (me.inv.pieces.scaffold ?? 0) >= Math.min(this.scaffoldsTo(stand[0], home.index), this.scaffoldsTo(home.index, stand[0]))) bridgeTo = home.index;
-    const homeHook = sealedOut ? this.hookLaunch(view, me, node, home.index, home.index) : null;
     const bridgeFrom = !homeReach && stand.length && stand[0] !== bridgeTo ? stand[0] : home.index;
     // Nothing to bridge when it would start where it ends (e.g. hunting someone seen on my own island while I'm off
     // it with no ground under me: ffa8-mixed seed 5 crashed in nav.lane).
     if (bridgeTo === bridgeFrom) bridgeTo = null;
-    return { view, me, home, on, src, rival, rivalIsl, enemy, enemyDist, reach, hookFrom, hunt, homeReach, openDoors, bridgeTo, bridgeFrom, centerReach, danger, homeHook };
+    return { view, me, home, on, src, rival, rivalIsl, enemy, enemyDist, reach, hookFrom, hunt, homeReach, openDoors, bridgeTo, bridgeFrom, centerReach, danger };
   }
 
   /** Player damage I took in the last UNDER_FIRE_SEC, and the part of it from shooters I can't see. */
@@ -1737,39 +1727,7 @@ export class Bot {
 
   private scaffoldsNeeded(c: Ctx): number {
     if (c.bridgeTo === null) return 0;
-    // Bridging home from out here: my own outbound bridge may end a deck short of where I stand (homeGap).
-    if (c.bridgeTo === c.home.index && c.bridgeFrom !== c.home.index)
-      return Math.min(this.scaffoldsTo(c.bridgeFrom, c.bridgeTo), this.scaffoldsTo(c.home.index, c.bridgeFrom));
     return this.scaffoldsTo(c.bridgeFrom, c.bridgeTo);
-  }
-
-  /**
-   * Bridging home (sealed out) when my own bridge out from home ends closer to here than a new one from here would: close
-   * its gap from this end, standing on this shore (replay 8beb1e: one deck short, the Hard bot had jumped the gap
-   * onto the centre and then needed 14 for a bridge of its own). Null: no such gap, or it can't be closed from here.
-   */
-  private homeGap(c: Ctx): Act | null {
-    const home = c.home.index, from = c.bridgeFrom;
-    if (c.bridgeTo !== home || from === home || !this.nav.nodes[from]) return null;
-    if (this.scaffoldsTo(home, from) >= this.scaffoldsTo(from, home)) return null;
-    const l = this.nav.lane(home, from), f = this.nav.frontier(l);
-    if (f.complete) return null;
-    const rim = l.length - landEdge(this.nav.nodes[from]);
-    const stand = laneAt(l, rim + 0.6);
-    if (c.view.groundAt(stand.x, stand.z) === null) return null;
-    const walk = this.goTo(stand, ARRIVE);
-    if (walk.dir) return walk;
-    const ahead = laneAt(l, f.s);
-    if (c.me.busyUntil > c.view.now) return { dir: null, face: ahead };
-    const rotY = yawOf(l.dir);
-    for (const [k, side] of DECK_TRIES) {
-      const p = add(laneAt(l, f.s + k), scale(right(rotY), side));
-      const pos = v3(p.x, c.me.pos.y, p.z);
-      if (!c.view.canPlace('scaffold', pos, rotY).ok) continue;
-      this.nav.invalidate(); this.mirrorCache.clear();
-      return { dir: null, face: ahead, build: { kind: 'scaffold', pos, rotY, free: true } };
-    }
-    return null;
   }
 
   /**
@@ -2247,9 +2205,7 @@ export class Bot {
         // Dying while sealed is an instant elimination: unseal before anything else unless someone is on top of me.
         // No walk home: nothing to do at the plug from here (replay a.faereplay: it stood 10.7 min "shooting" its
         // own plug from the far island); getting home (bridge, hook) or hunting comes first.
-        // ...unless a hook gets me home: walk to its launch spot (hookPlan hooks home, defend is a home goal), at the
-        // level of unsealing (replay 8beb1e: sealed out with a 3-use hook in hand, it farmed the centre instead).
-        if (view.sealed[home.index] && !c.homeReach) return c.homeHook ? 0.85 + 0.1 * t.caution : 0;
+        if (view.sealed[home.index] && !c.homeReach) return 0;
         // Nothing I carry gets through, but I can pay for a charge: defend walks to the shop for it (discipline.chargeShop;
         // the PRO match: it scored 0 here and lived ~5 min with a plugged doorway, $6k in its pocket next to its shop).
         const buy = !can && c.homeReach ? this.chargeTrip(c) : 0;
@@ -2375,8 +2331,6 @@ export class Bot {
         // Taking hits: no standing still laying decks (replay 8beb1e: a Hard bot laid one while shot for 70 hp).
         if (this.underFire(view).dmg >= UNDER_FIRE_DMG) return 0;
         const need = this.scaffoldsNeeded(c);
-        // Sealed out with no walk home: the bridge home is how I unseal, scored like unsealing (defend).
-        if (c.bridgeTo === home.index) return 0.85 + 0.1 * t.caution + (have >= need ? 0.1 : 0);
         const toRival = c.bridgeTo !== this.nav.centerNode && !this.allyIsland(view, c.bridgeTo);
         if (toRival && need <= 1 && sealKit(me.inv) < c.openDoors.length) return 0;
         // Already out over the water laying it: lay what I carry before turning back (a walk home and out again
@@ -2770,7 +2724,7 @@ export class Bot {
   /** Goals that take me out at a rival (capped while my own doorway is plugged: discipline.homeFirst). */
   private offence(g: Goal, c: Ctx): boolean {
     if (g === 'seal' || g === 'attack' || g === 'raid' || g === 'contest') return true;
-    return g === 'bridge' && c.bridgeTo !== null && c.bridgeTo !== this.nav.centerNode && c.bridgeTo !== c.home.index && !this.allyIsland(c.view, c.bridgeTo);
+    return g === 'bridge' && c.bridgeTo !== null && c.bridgeTo !== this.nav.centerNode && !this.allyIsland(c.view, c.bridgeTo);
   }
 
   /** On an offensive plan: gun in hand and either the money for a few walls or enough time gone by. */
@@ -2954,10 +2908,8 @@ export class Bot {
 
   private doBridge(c: Ctx): Act {
     if (c.bridgeTo === null) return IDLE;
-    const gap = this.homeGap(c);
-    if (gap) return gap;
     const to = c.bridgeTo, now = c.view.now;
-    const toRival = to !== this.nav.centerNode && to !== c.home.index && !this.allyIsland(c.view, to);
+    const toRival = to !== this.nav.centerNode && !this.allyIsland(c.view, to);
     // Main lane runs from my side (s grows toward them); the mirror lane (rivals only) is measured from their side.
     const mirror = toRival && this.alt.has(to) && c.bridgeFrom === c.home.index;
     const m = mirror ? this.mirrorFrontier(to) : null;
@@ -3220,12 +3172,6 @@ export class Bot {
   private doDefend(c: Ctx): Act {
     const { me, home } = c;
     const b = home.bunker;
-    // Sealed out, no walk home: to my hook launch spot (hookPlan fires it, the hook node being home).
-    if (c.view.sealed[home.index] && !c.homeReach && !this.trapped(c)) {
-      if (!c.homeHook) { this.nextScoreAt = c.view.now; return IDLE; }
-      const walk = this.goTo(c.homeHook, 0.8);
-      return walk.dir ? { ...walk, sprint: true } : { dir: null, face: home.center };
-    }
     const inside = insideBunker(b, me.pos);
     // Inside: walk out around whatever is in the way, or break through (top priority under the countdown).
     if (inside) return this.escape(c);
