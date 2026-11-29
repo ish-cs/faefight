@@ -321,8 +321,8 @@ export class Bot {
     heldSince: number | null; peeks: number; done: number[];
   } | null = null;
   private coverRollAt = -Infinity;
-  /** Top of a ramp I threw down in a fight (high ground), while it lasts; how many ramps chained on so far. */
-  private perch: { ramp: Vec3; pos: Vec3; until: number; dir: Vec3; chain: number } | null = null;
+  /** Top of a ramp I threw down in a fight (high ground), while it lasts; how many ramps chained on so far, of how many a ramp-rush needs (0: a level perch). */
+  private perch: { ramp: Vec3; pos: Vec3; until: number; dir: Vec3; chain: number; need: number; foe: PlayerState } | null = null;
   /** This fight (fightSince) wants a ramp: rolled once per fight against buildSkill.ramp. */
   private rampRoll: { fight: number; yes: boolean } | null = null;
   /** Why my latest piece went down (spectator brain panel). */
@@ -1755,7 +1755,7 @@ export class Bot {
     const scaffolds = this.scaffoldsNeeded(c);
     if (sk.bridgeCover && this.wallsOnBridge && scaffolds >= 2 * this.P.buildTuning.scaffoldsPerBridgeWall)
       add1(wall, Math.floor(scaffolds / this.P.buildTuning.scaffoldsPerBridgeWall));
-    if (sk.highGround && sk.ramp > 0 && total >= this.P.buildTuning.rampAt && t.builder >= 0.3) add1('ramp', this.P.buildTuning.rampCarry[this.difficulty]);
+    if (((sk.highGround && sk.ramp > 0) || sk.rampUp > 0) && total >= this.P.buildTuning.rampAt && t.builder >= 0.3) add1('ramp', this.P.buildTuning.rampCarry[this.difficulty]);
     return b;
   }
 
@@ -2689,6 +2689,7 @@ export class Bot {
   }
 
   private act(g: Goal, c: Ctx): Act {
+    if (g === 'attack' || g === 'seal') { const up = this.finishRampRush(c); if (up) return up; }
     switch (g) {
       case 'collect': return this.goTo(c.home.generator, 2.0);
       case 'shop': return this.doShop(c);
@@ -3912,46 +3913,118 @@ export class Bot {
   }
 
   /**
-   * Mid-range fight on the same island for a while (sooner if they stand above me): a ramp toward them and fight
-   * from its top. Whether this fight calls for one is rolled once per fight (buildSkill.ramp).
+   * Mid-range fight on the same island for a while: a ramp toward them and fight from its top (buildSkill.ramp, level
+   * fights). A rival standing higher (their bunker roof, a container) is ramp-rushed instead (buildSkill.rampUp): a
+   * staircase whose top edge meets the face they stand on, so the last ramp walks straight onto their level. Whether
+   * this fight calls for one is rolled once per fight.
    */
   private highGround(c: Ctx, e: PlayerState, to: Vec3, gun: WeaponKind, sameIsland: boolean): Act | null {
     const { me, view } = c;
     const now = view.now;
     const sk = this.P.buildSkill[this.difficulty], bt = this.P.buildTuning;
     const [lo, hi] = bt.highGroundRange;
-    if (!sk.highGround || (me.inv.pieces.ramp ?? 0) === 0 || !sameIsland || gun === 'fists' || this.fightSince === null ||
-      c.enemyDist < lo || c.enemyDist > hi || c.on < 0 || me.pos.y - view.map[c.on].groundY > 0.3) return null;
+    const carried = me.inv.pieces.ramp ?? 0;
+    if (carried === 0 || !sameIsland || gun === 'fists' || this.fightSince === null ||
+      c.enemyDist > hi || c.on < 0 || me.pos.y - view.map[c.on].groundY > 0.3) return null;
     const above = e.pos.y - me.pos.y;
-    // Up to someone standing higher (a ramp reaches 1.5 m, two of them 3 m); a level fight after highGroundAfter.
-    if (above > PIECES.ramp.h * 2.2 || (above < bt.rampUpTo && now - this.fightSince < bt.highGroundAfter)) return null;
-    if (this.rampRoll?.fight !== this.fightSince) this.rampRoll = { fight: this.fightSince, yes: this.rng() < sk.ramp };
+    const up = above >= bt.rampUpTo;
+    // A level fight: only after highGroundAfter, from lo out, for players who perch at all.
+    if (!up && (!sk.highGround || sk.ramp <= 0 || c.enemyDist < lo || now - this.fightSince < bt.highGroundAfter)) return null;
+    // Up to them: as many ramps as reach their level (a ramp rises PIECES.ramp.h; the last may end a little above).
+    const need = up ? Math.ceil((above - 0.3) / PIECES.ramp.h) : 1;
+    if (up && (need > 1 + sk.rampChain || need > carried)) return null;
+    if (this.rampRoll?.fight !== this.fightSince) this.rampRoll = { fight: this.fightSince, yes: this.rng() < (up ? sk.rampUp : sk.ramp) };
     if (!this.rampRoll.yes || this.building(c, 'ramp', true)) return null;
-    const pos = add(me.pos, scale(to, 2.1));
-    const why = above >= bt.rampUpTo ? `ramp: up to @${e.id} (${above.toFixed(1)} m above me)` : `ramp: high ground on @${e.id}`;
-    const act = this.place(c, 'ramp', pos, yawOf(to) + Math.PI, add(e.pos, v3(0, CHEST, 0)), why);
+    let dist = 2.1, dir = to;
+    if (up) {
+      const face = this.faceToward(c, e);
+      if (face) {
+        dir = face.dir;
+        // The staircase's top edge flush with the face: the first ramp's centre sits need × depth back from it.
+        dist = face.dist - need * PIECES.ramp.d + PIECES.ramp.d / 2;
+        // Too close to fit it in front of me: step back first (the stair must start a body's width ahead of me).
+        if (dist < PIECES.ramp.d / 2 + PLAYER.radius + 0.15) {
+          this.moveSrc = 'fight:rampBack';
+          return { dir: scale(dir, -1), face: add(e.pos, v3(0, CHEST, 0)) };
+        }
+      }
+    }
+    const pos = add(me.pos, scale(dir, dist));
+    const why = up ? `ramp: up to @${e.id} (${above.toFixed(1)} m above me, ${need} ramp${need > 1 ? 's' : ''})` : `ramp: high ground on @${e.id}`;
+    const act = this.place(c, 'ramp', pos, yawOf(dir) + Math.PI, add(e.pos, v3(0, CHEST, 0)), why);
     if (!act) return null;
-    this.perch = { ramp: v3(pos.x, me.pos.y, pos.z), pos: add(pos, scale(to, 1.0)), until: now + bt.perchSec, dir: to, chain: 0 };
+    this.perch = { ramp: v3(pos.x, me.pos.y, pos.z), pos: this.perchSpot(c, v3(pos.x, me.pos.y, pos.z), dir), until: now + bt.perchSec, dir, chain: 0, need: up ? need : 0, foe: e };
     return act;
   }
 
   /**
+   * A ramp-rush staircase I started is walked to its top even once the fight drops (the rival above went out of
+   * sight under the roof edge, or the goal turned to attacking them): half a stair leaves me below them again.
+   */
+  private finishRampRush(c: Ctx): Act | null {
+    const pr = this.perch;
+    if (!pr || pr.need === 0 || c.view.now > pr.until || !c.view.pieces.some((p) => p.kind === 'ramp' && dist2D(p.pos, pr.ramp) < 0.3)) return null;
+    if (dist2D(c.me.pos, pr.pos) > 0.35) { this.moveSrc = 'rampRush'; return { dir: norm(flat(sub(pr.pos, c.me.pos))), sprint: true }; }
+    // The rival may be out of sight from under their roof edge: the stair goes on toward where they stood.
+    const more = this.chainRamp(c, c.enemy ?? pr.foe);
+    if (more) return more;
+    // At the top: the staircase is done, the goal carries on from up here.
+    if (pr.chain + 1 >= pr.need) { pr.need = 0; pr.chain = Infinity; }
+    return null;
+  }
+
+  /**
+   * Where a ramp-rush toward a rival standing higher meets the face they stand on: straight toward them, the nearest
+   * point (along the ramps' centre line and both side edges, so no corner clips a slanted face) whose surface is at
+   * least rampUpTo above my feet; null when what rises there isn't their level.
+   */
+  private faceToward(c: Ctx, e: PlayerState): { dist: number; dir: Vec3 } | null {
+    const me = c.me, dir = norm(flat(sub(e.pos, me.pos))), d = dist2D(me.pos, e.pos), bt = this.P.buildTuning;
+    const side = right(yawOf(dir)), STEP = 0.25;
+    let best: number | null = null;
+    for (const off of [0, PIECES.ramp.w / 2, -PIECES.ramp.w / 2]) {
+      for (let s = STEP; s <= d + 1; s += STEP) {
+        const y = c.view.groundAt(me.pos.x + dir.x * s + side.x * off, me.pos.z + dir.z * s + side.z * off);
+        if (y === null || y - me.pos.y < bt.rampUpTo) continue;
+        if (off === 0 && Math.abs(y - e.pos.y) >= 0.6) return null;
+        if (best === null || s - STEP < best) best = s - STEP;
+        break;
+      }
+    }
+    return best === null ? null : { dist: best - 0.05, dir };
+  }
+
+  /**
+   * Where I stand on a ramp I just threw: near its top edge, or, when solid ground carries on level with that edge
+   * (a roof or container top), a step past it onto that.
+   */
+  private perchSpot(c: Ctx, ramp: Vec3, dir: Vec3): Vec3 {
+    const top = ramp.y + PIECES.ramp.h, past = add(ramp, scale(dir, PIECES.ramp.d / 2 + 0.8));
+    const y = c.view.groundAt(past.x, past.z);
+    return y !== null && Math.abs(y - top) < 0.6 ? past : add(ramp, scale(dir, 1.0));
+  }
+
+  /**
    * On my perch with the rival still out of reach (or above me): chain the next ramp on from this one's top, forward
-   * and up toward them, and move the perch to its top (buildSkill.rampChain ramps per fight at most).
+   * and up toward them, and move the perch to its top (buildSkill.rampChain ramps per fight at most). A ramp-rush
+   * staircase is finished whatever the rival does next (half a stair leads nowhere).
    */
   private chainRamp(c: Ctx, e: PlayerState): Act | null {
     const pr = this.perch!, me = c.me, now = c.view.now;
     const sk = this.P.buildSkill[this.difficulty], bt = this.P.buildTuning;
     if (pr.chain >= sk.rampChain || (me.inv.pieces.ramp ?? 0) === 0 || this.building(c, 'ramp', true)) return null;
-    const toE = norm(flat(sub(e.pos, me.pos)));
-    // Still facing them (they didn't go round me), and still worth closing: far, or higher than my perch.
-    if (toE.x * pr.dir.x + toE.z * pr.dir.z < 0.8) return null;
-    if (c.enemyDist < bt.highGroundRange[0] + PIECES.ramp.d && e.pos.y - me.pos.y < bt.rampUpTo) return null;
+    if (pr.need > 0 && pr.chain + 1 >= pr.need) return null;
+    if (pr.need === 0) {
+      const toE = norm(flat(sub(e.pos, me.pos)));
+      // Still facing them (they didn't go round me), and still worth closing: far, or higher than my perch.
+      if (toE.x * pr.dir.x + toE.z * pr.dir.z < 0.8) return null;
+      if (c.enemyDist < bt.highGroundRange[0] + PIECES.ramp.d && e.pos.y - me.pos.y < bt.rampUpTo) return null;
+    }
     const top = pr.ramp.y + PIECES.ramp.h;
     const pos = v3(pr.ramp.x + pr.dir.x * PIECES.ramp.d, top, pr.ramp.z + pr.dir.z * PIECES.ramp.d);
     const act = this.place(c, 'ramp', pos, yawOf(pr.dir) + Math.PI, add(e.pos, v3(0, CHEST, 0)), `ramp: chained forward and up toward @${e.id}`);
     if (!act) return null;
-    pr.ramp = pos; pr.pos = add(pos, scale(pr.dir, 1.0)); pr.chain++; pr.until = now + bt.perchSec;
+    pr.ramp = pos; pr.pos = this.perchSpot(c, pos, pr.dir); pr.chain++; pr.until = now + bt.perchSec;
     return act;
   }
 

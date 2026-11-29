@@ -5,11 +5,11 @@ import { withParams, type BotParams } from '../../src/sim/bots/params';
 import { lookAt } from '../../src/sim/bots/aim';
 import { preset, type Archetype } from '../../src/sim/bots/personality';
 import { eyePos } from '../../src/sim/combat';
-import { DT, PIECES, WEAPONS } from '../../src/sim/constants';
+import { DT, MAP, PIECES, WEAPONS } from '../../src/sim/constants';
 import { Match } from '../../src/sim/match';
 import { NO_INPUT } from '../../src/sim/types';
 import type { Difficulty, Inventory, PieceState, PlayerInput, Snapshot } from '../../src/sim/types';
-import { add, right, scale, v3 } from '../../src/sim/vec';
+import { add, forward, right, scale, v3 } from '../../src/sim/vec';
 
 /**
  * Combat building: material by situation, reinforcing a cracked wall, ramps for high ground chained forward,
@@ -103,8 +103,8 @@ describe('combat building: reinforcing and healing behind cover', () => {
 });
 
 describe('combat building: ramps', () => {
-  // Fight ramps are off by default (buildSkill.*.ramp 0: under 165-damage rockets a perch cost PRO more than it won);
-  // the play itself stays in for the trainer to switch on.
+  // Level-fight perches are off by default (buildSkill.*.ramp 0: under 165-damage rockets a perch cost PRO more than it
+  // won); the play itself stays in for the trainer to switch on. A rival standing higher is ramp-rushed (rampUp).
   test('with ramps switched on, pro in a level mid-range fight throws a ramp toward the shooter and chains a second one forward and up', async () => {
     // Only ramps to build with (no walls): this is the high-ground play, not cover.
     const params = withParams({ 'buildSkill.pro.ramp': 0.85, 'buildSkill.pro.rampChain': 1 });
@@ -117,6 +117,53 @@ describe('combat building: ramps', () => {
     expect(ramps.length).toBeGreaterThanOrEqual(2);
     expect(ramps[1].piece.pos.y).toBeGreaterThan(ramps[0].piece.pos.y + 1);
 
+  }, 60_000);
+
+  /** The human stands on its own bunker roof (island 1), the bot on the ground `back` m out in front of the door wall. */
+  async function roofFight(difficulty: Difficulty, back: number, ramps = 3) {
+    const r = await setup(difficulty, { island: 1, give: { pieces: { ramp: ramps } }, seed: 7, shield: 100 });
+    const isl = r.m.map[1], fwd = forward(isl.bunker.facingYaw);
+    const roofY = r.m.debugGroundAt(isl.bunker.center.x, isl.bunker.center.z)!;
+    r.m.debugTeleport(2, v3(isl.bunker.center.x, roofY + 0.05, isl.bunker.center.z));
+    const at = add(isl.bunker.center, scale(fwd, MAP.bunker.interior / 2 + MAP.bunker.wall + back));
+    // Off the doorway's line: the bot ramps against the solid wall beside it.
+    const side = add(at, scale(right(isl.bunker.facingYaw), 1.6));
+    r.m.debugTeleport(1, v3(side.x, isl.groundY + 0.05, side.z));
+    let topY = -Infinity;
+    const whys: string[] = [];
+    r.run(10 * 30, (i) => i % 45 === 3, (s) => {
+      topY = Math.max(topY, s.players[0].pos.y - isl.groundY);
+      const w = r.bot().debugBrain().build?.why; if (w && !whys.includes(w)) whys.push(w);
+    });
+    return { ramps: r.placed.filter((p) => p.piece.kind === 'ramp'), topY, whys, roof: roofY - isl.groundY };
+  }
+
+  test('pro shot at from a bunker roof ramp-rushes it: a two-ramp staircase against the wall, then up onto the roof', async () => {
+    const f = await roofFight('pro', 8);
+    console.log(`pro roof: ramps ${f.ramps.map((p) => `y=${p.piece.pos.y.toFixed(2)}`).join(', ')} top ${f.topY.toFixed(2)} | ${f.whys.join(' / ')}`);
+    expect(f.ramps.length, f.whys.join(' / ')).toBeGreaterThanOrEqual(2);
+    expect(f.whys.some((w) => /ramp: up to/.test(w))).toBe(true);
+    expect(f.topY, 'stood level with the roof').toBeGreaterThan(f.roof - 0.3);
+  }, 60_000);
+
+  test('hard shot at from above throws a ramp and climbs it', async () => {
+    const f = await roofFight('hard', 8);
+    console.log(`hard roof: ramps ${f.ramps.length} top ${f.topY.toFixed(2)} | ${f.whys.join(' / ')}`);
+    expect(f.ramps.length, f.whys.join(' / ')).toBeGreaterThanOrEqual(1);
+    expect(f.topY, 'climbed the ramp').toBeGreaterThan(1.0);
+  }, 60_000);
+
+  test('pro too close under the roof edge steps back to fit the staircase, then climbs', async () => {
+    const f = await roofFight('pro', 2);
+    console.log(`pro close: ramps ${f.ramps.length} top ${f.topY.toFixed(2)} | ${f.whys.join(' / ')}`);
+    expect(f.ramps.length, f.whys.join(' / ')).toBeGreaterThanOrEqual(2);
+    expect(f.topY).toBeGreaterThan(f.roof - 0.3);
+  }, 60_000);
+
+  test('level fights stay ramp-free by default (a perch under rockets costs more than it wins)', async () => {
+    const r = await setup('pro', { island: 1, gap: 22, give: { pieces: { ramp: 3 } }, seed: 7, shield: 100 });
+    r.run(8 * 30, (i) => i % 60 === 3);
+    expect(r.placed.filter((p) => p.piece.kind === 'ramp')).toHaveLength(0);
   }, 60_000);
 
   test('easy never builds ramps in a fight', async () => {
@@ -133,10 +180,15 @@ describe('combat building: skill scaling', () => {
       const a = BUILD_SKILL[order[i - 1]], b = BUILD_SKILL[order[i]];
       expect(b.pieceSec).toBeLessThan(a.pieceSec);
       expect(b.rampChain).toBeGreaterThanOrEqual(a.rampChain);
+      // Ramp-rushing a rival who stands higher: PRO often, Hard decently, Medium sometimes, Easy rarely.
+      expect(b.rampUp).toBeGreaterThan(a.rampUp);
       expect(b.reinforce).toBeGreaterThanOrEqual(a.reinforce);
     }
     // No superhuman hands: even PRO needs ≥ 0.25 s per combat piece (≤ 4 a second).
     expect(BUILD_SKILL.pro.pieceSec).toBeGreaterThanOrEqual(0.25);
     expect(BUILD_SKILL.easy.ramp).toBe(0);
+    expect(BUILD_SKILL.easy.rampUp).toBeGreaterThan(0);
+    expect(BUILD_SKILL.easy.rampUp).toBeLessThanOrEqual(0.15);
+    expect(BUILD_SKILL.pro.rampUp).toBeGreaterThanOrEqual(0.9);
   });
 });

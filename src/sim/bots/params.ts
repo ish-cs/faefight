@@ -174,12 +174,14 @@ export type DriveParams = {
  * - pieceSec: fastest a hand can throw combat pieces one after another (s, human cap; on top of the sim's placeSec).
  * - ramp: odds a fight calls for a ramp (high ground, or up to a rival standing higher); 0 = never.
  * - rampChain: ramps chained forward and up toward the rival from a perch (0 = one ramp only).
+ * - rampUp: odds a fight against a rival standing higher (a bunker roof, a container) calls for a ramp staircase up
+ *   to them; unlike a level-fight perch it takes their height away instead of handing mine to their rockets.
  * - reinforce: odds of answering a cracked cover wall with a fresh (stronger) one beside it instead of soaking it.
  */
 export type BuildSkill = {
   coverChance: number; coverDelay: number; gap: number; misplace: number; fort: number;
   peekHide: number; peekOut: number; highGround: boolean; bridgeCover: boolean; altRoute: boolean;
-  pieceSec: number; ramp: number; rampChain: number; reinforce: number;
+  pieceSec: number; ramp: number; rampChain: number; rampUp: number; reinforce: number;
 };
 
 /** Every building tunable outside the per-skill table. */
@@ -599,10 +601,10 @@ export const DRIVE: DriveParams = {
 };
 
 export const BUILD_SKILL: Record<Difficulty, BuildSkill> = {
-  easy: { coverChance: 0.25, coverDelay: 1.4, gap: 1.6, misplace: 0.35, fort: 0.3, peekHide: 2.0, peekOut: 1.6, highGround: false, bridgeCover: false, altRoute: false, pieceSec: 1.2, ramp: 0, rampChain: 0, reinforce: 0 },
-  medium: { coverChance: 0.55, coverDelay: 0.8, gap: 0.8, misplace: 0.12, fort: 0.55, peekHide: 1.4, peekOut: 1.3, highGround: false, bridgeCover: true, altRoute: false, pieceSec: 0.7, ramp: 0, rampChain: 0, reinforce: 0 },
-  hard: { coverChance: 0.7, coverDelay: 0.5, gap: 0.3, misplace: 0.03, fort: 0.85, peekHide: 1.0, peekOut: 1.2, highGround: true, bridgeCover: true, altRoute: true, pieceSec: 0.45, ramp: 0, rampChain: 0, reinforce: 0.65 },
-  pro: { coverChance: 0.95, coverDelay: 0.22, gap: 0.05, misplace: 0, fort: 1, peekHide: 0.6, peekOut: 0.9, highGround: true, bridgeCover: true, altRoute: true, pieceSec: 0.3, ramp: 0, rampChain: 1, reinforce: 1 },
+  easy: { coverChance: 0.25, coverDelay: 1.4, gap: 1.6, misplace: 0.35, fort: 0.3, peekHide: 2.0, peekOut: 1.6, highGround: false, bridgeCover: false, altRoute: false, pieceSec: 1.2, ramp: 0, rampChain: 0, rampUp: 0.1, reinforce: 0 },
+  medium: { coverChance: 0.55, coverDelay: 0.8, gap: 0.8, misplace: 0.12, fort: 0.55, peekHide: 1.4, peekOut: 1.3, highGround: false, bridgeCover: true, altRoute: false, pieceSec: 0.7, ramp: 0, rampChain: 0, rampUp: 0.35, reinforce: 0 },
+  hard: { coverChance: 0.7, coverDelay: 0.5, gap: 0.3, misplace: 0.03, fort: 0.85, peekHide: 1.0, peekOut: 1.2, highGround: true, bridgeCover: true, altRoute: true, pieceSec: 0.45, ramp: 0, rampChain: 1, rampUp: 0.65, reinforce: 0.65 },
+  pro: { coverChance: 0.95, coverDelay: 0.22, gap: 0.05, misplace: 0, fort: 1, peekHide: 0.6, peekOut: 0.9, highGround: true, bridgeCover: true, altRoute: true, pieceSec: 0.3, ramp: 0, rampChain: 2, rampUp: 0.95, reinforce: 1 },
 };
 
 export const BUILD_TUNING: BuildTuning = {
@@ -628,7 +630,7 @@ export const BUILD_TUNING: BuildTuning = {
   freeSlots: 2,
   coverScore: 1.05, fortifyScore: 0.5,
   crackedAt: 0.45, holdSec: 4, coverOffset: 0.45, peekStep: 0.7,
-  rampCarry: D(0, 0, 1, 2), metalCarry: D(0, 0, 1, 1), rampUpTo: 1.2,
+  rampCarry: D(1, 1, 2, 3), metalCarry: D(0, 0, 1, 1), rampUpTo: 1.2,
   rampFirst: D(0, 0, 0, 0), kitCoverM: 80,
 };
 
@@ -832,7 +834,7 @@ const RANGE_RULES: [string, [number, number]][] = [
   ['buildSkill.*.coverChance', [0, 1]], ['buildSkill.*.coverDelay', [0.1, 2]], ['buildSkill.*.gap', [0, 2]],
   ['buildSkill.*.misplace', [0, 0.5]], ['buildSkill.*.fort', [0, 1]], ['buildSkill.*.peekHide', [0.3, 3]],
   ['buildSkill.*.peekOut', [0.3, 3]], ['buildSkill.*.pieceSec', [0.25, 2]], ['buildSkill.*.ramp', [0, 1]],
-  ['buildSkill.*.rampChain', [0, 3]], ['buildSkill.*.reinforce', [0, 1]],
+  ['buildSkill.*.rampChain', [0, 3]], ['buildSkill.*.rampUp', [0, 1]], ['buildSkill.*.reinforce', [0, 1]],
   ['buildTuning.crackedAt', [0.15, 0.8]], ['buildTuning.holdSec', [1, 15]], ['buildTuning.coverOffset', [0, 0.9]],
   ['buildTuning.peekStep', [0.4, 1.4]], ['buildTuning.rampCarry.*', [0, 3]], ['buildTuning.metalCarry.*', [0, 3]],
   ['buildTuning.rampUpTo', [0.6, 4]], ['buildTuning.rampFirst.*', [0, 2]], ['buildTuning.kitCoverM', [0, 80]],
