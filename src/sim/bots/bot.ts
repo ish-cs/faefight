@@ -81,6 +81,8 @@ const RESTOCK_DRAW_SEC = 2;
 const UPGRADE_NEAR_M = 12;
 const COLLECT_AT = 40;
 const STUCK_SEC = 2, STUCK_DIST = 0.5, UNSTICK_SEC = 0.6;
+/** edgeHeld: the spot (m), the share of ticks safeDir turned my walk back, and how long the walk to land lasts (s). */
+const EDGE_R = 3, EDGE_HELD_SHARE = 0.2, EDGE_OUT_SEC = 3;
 /** Disengaging: how long I stick with the enemy I'm getting away from before thinking again about whom to flee. */
 const FLEE_KEEP_SEC = 1.5;
 /** Fighting: someone just out of sight is still my opponent this long, and only someone this much closer takes over. */
@@ -455,6 +457,10 @@ export class Bot {
   /** Out on a bridge (off every island) with no decks since (tipAct); the swim home when no walk back is left. */
   private tipSince: number | null = null;
   private tipSwim: Vec3 | null = null;
+  /** Off every island, held at an edge by safeDir (edgeHeld): where I stand since when, ticks held of ticks counted. */
+  private edgeRef: { pos: Vec3; t: number; held: number; n: number } | null = null;
+  /** Walking off to the nearest island by ground after edgeHeld, until this time. */
+  private edgeOutUntil = -Infinity;
   /** A loot bag I've been walking to without getting closer (doLoot), and bags given up on that way until `until`. */
   private lootTry: { pos: Vec3; best: number; at: number; seen: number } | null = null;
   private lootBans: { pos: Vec3; until: number }[] = [];
@@ -636,6 +642,9 @@ export class Bot {
     // Idle out on a bridge with no decks (drive.tipSec): walk back off it (cognition P2b: PROs froze 300-650 s on tips).
     const tip = this.tipAct(ctx, act);
     if (tip) { act = tip; this.moveSrc = 'bridgeTip'; }
+    // Off every island and pinned at an edge by safeDir a while (edgeHeld): a few seconds to the nearest island by ground.
+    const edgeOut = !tip && now < this.edgeOutUntil && !ctx.danger && this.nav.nodeAt(me.pos) < 0 ? this.nearestLandDir(me.pos) : null;
+    if (edgeOut) { act = { dir: edgeOut }; this.moveSrc = 'edgeHeld'; } else if (now >= this.edgeOutUntil || this.nav.nodeAt(me.pos) >= 0) this.edgeOutUntil = -Infinity;
     // An enemy spike trap in my way with nobody in sight: shoot it out before walking on.
     if (!ctx.enemy && !act.shootAt && !act.build && !act.trap) {
       const spikes = this.trapInWay(ctx, act.dir);
@@ -692,7 +701,7 @@ export class Bot {
     // threat (hit me lately, or aiming at me), or I'm about to yank them. Otherwise I look where I'm going.
     const foeDist = foe ? dist2D(foe.pos, me.pos) : Infinity;
     const hittingMe = !!foe && this.mem.lastHurtBy === foe.id && now - this.mem.lastHurtAt < 3;
-    let scratch = false, across = false;
+    let scratch = false, across = false, farHold = false;
     if (foe) {
       // Past where my gun still does real damage (falloff floor), don't give my position away for scratches,
       // unless they're the one shooting at me.
@@ -702,12 +711,14 @@ export class Bot {
       // Islands by nav node, so the center island counts as one (islandAt says -1 there, like water).
       const myNode = this.nav.nodeAt(me.pos);
       // (The sniper is for exactly those shots: sniper.crossShots.)
-      // Past crossMax not even that excuses it: rifle duels across 2-3 islands hit 4-6% for ~1 damage a
-      // shot (r41d37b: bot rifle shots median 70 m, a 1v1 of plinking) – close in or take cover instead.
-      across = holdCrossFire(foeDist, this.P.drive.crossFire[this.difficulty], this.P.drive.crossMax[this.difficulty], hittingMe,
-        view.others.some((o) => !o.eliminated && o.id !== foe.id)) &&
+      const crossing = myNode < 0 || this.nav.nodeAt(foe.pos) !== myNode;
+      across = foeDist > this.P.drive.crossFire[this.difficulty] && !hittingMe &&
         !(me.equipped === 'sniper' && this.P.sniper.crossShots[this.difficulty] >= 0.5) &&
-        (myNode < 0 || this.nav.nodeAt(foe.pos) !== myNode);
+        view.others.some((o) => !o.eliminated && o.id !== foe.id) && crossing;
+      // Past drive.crossMax not even that excuses a shot (fire only: gun choice and gaze as before): rifle duels across
+      // 2-3 islands hit 4-6% for ~1 damage a shot (r41d37b: bot rifle shots median 70 m, a 1v1 of plinking).
+      farHold = crossing && !(me.equipped === 'sniper' && this.P.sniper.crossShots[this.difficulty] >= 0.5) &&
+        holdCrossFire(foeDist, Infinity, this.P.drive.crossMax[this.difficulty], hittingMe, false);
     }
     // "About to shoot": eyes go on them engageLeadM before they come into my gun's range, so the turn is done by the
     // time they're worth a shot. Not ahead of the no-scratch / no-drive-by limits: someone across the water I won't
@@ -774,7 +785,7 @@ export class Bot {
       const scoped = me.equipped === 'sniper' && me.ads;
       const r = this.aim.track(now, dt, eye, add(foe.pos, v3(0, aimY, 0)), foe.id, cur, scoped ? this.P.sniper.scopeAim[this.difficulty] : 1);
       look = r;
-      fire = r.ready && r.onTarget && gunReady(foeDist) && !scratch && !across && !this.burstRest(now, me, foeDist);
+      fire = r.ready && r.onTarget && gunReady(foeDist) && !scratch && !across && !farHold && !this.burstRest(now, me, foeDist);
       // Sniper: scoped in, then on target for sniper.steadySec before the shot (a steady shot, not a hip flick).
       if (me.equipped === 'sniper') {
         const steady = scoped && r.ready && r.onTarget && gunReady(foeDist) && !across;
@@ -822,7 +833,7 @@ export class Bot {
     if (me.equipped !== 'sniper' || !foe) this.steadySince = null;
     // Weapons: hold the best gun, reload when nobody is in sight.
     const ammo = me.equipped === 'fists' ? null : me.inv.weapons[me.equipped];
-    let slot = this.weaponSlot(ctx, act, best, !!torch, dock?.weapon === 'rocket', grapple, across);
+    let slot = this.weaponSlot(ctx, act, best, !!torch, dock?.weapon === 'rocket', grapple, across, farHold);
     if (slot) fire = false;
     // An empty mag gets reloaded whoever is in sight (a full one only tops up when nobody is).
     const reload = !slot && !!ammo && me.reloadUntil === 0 && ammo.spare > 0 &&
@@ -858,6 +869,7 @@ export class Bot {
     if (dir && !dodge) dir = this.stormFence(me, view, dir);
     turned(was, dir, 'stormFence'); was = dir;
     if (dir) dir = this.nav.safeDir(dir);
+    this.edgeHeld(ctx, act, !!was && (!dir || was.x * dir.x + was.z * dir.z < 0.5));
     turned(was, dir, 'safeDir'); was = dir;
     // A low piece right in my way, nobody near (a sandbag across my bridge's start, ffa4-pro seed 5: 76 s pressed
     // into it): hop it, the way escape() hops one in a doorway. Nav counts a bridge end up to HOP_UP as walkable.
@@ -979,7 +991,7 @@ export class Bot {
    * don't pick up an empty rocket launcher with an enemy in sight, and reload an empty launcher in a quiet moment (switch to it,
    * reload, switch back) so it's loaded when a pier or a wooden base calls for it.
    */
-  private weaponSlot(c: Ctx, act: Act, best: WeaponKind, torch: boolean, dock: boolean, grapple: boolean, across = false): WeaponKind | null {
+  private weaponSlot(c: Ctx, act: Act, best: WeaponKind, torch: boolean, dock: boolean, grapple: boolean, across = false, farHold = false): WeaponKind | null {
     const { me, enemy } = c, now = c.view.now, W = this.P.weapon;
     if (me.equipped !== this.lastEquipped) { this.lastEquipped = me.equipped; this.swappedAt = now; }
     const ammo = me.equipped === 'fists' ? null : me.inv.weapons[me.equipped];
@@ -987,9 +999,16 @@ export class Bot {
     const threat = !!enemy && (c.enemyDist < W.threatM || now - this.mem.lastHurtAt < W.hurtSec);
     let want = best;
     let why = torch ? 'rocket: torch a wooden base' : dock ? 'rocket: blow the pier out under them' : `${best}: best at this range`;
-    if (best === 'sniper' && me.equipped === 'sniper' && enemy)
+    // Fire held past drive.crossMax: whatever is in hand stays there (a swap I won't shoot only cancels reloads; r41d37b:
+    // the 60 m hold put botWeaponCommit's switches over its cap, as r711's cross-fire hold did). Not unarmed, not empty,
+    // not with someone close.
+    const frozen = farHold && me.equipped !== 'fists' && !!ammo && ammo.mag + ammo.spare > 0 && c.enemyDist >= W.threatM;
+    if (best === 'sniper' && me.equipped === 'sniper' && enemy && !frozen)
       why = this.steadySince !== null ? `sniper: scoped, steadying ${(now - this.steadySince).toFixed(1)}/${this.P.sniper.steadySec[this.difficulty]} s${this.sniperSettled ? '' : ', crosshair settling'}` : `sniper: scoping @${enemy.id} at ${Math.round(c.enemyDist)} m`;
-    if (want === 'rocket' && rocket && rocket.mag === 0 && enemy) {
+    if (frozen) {
+      want = me.equipped;
+      why = `${me.equipped}: holding fire past ${this.P.drive.crossMax[this.difficulty]} m, so it stays in hand`;
+    } else if (want === 'rocket' && rocket && rocket.mag === 0 && enemy) {
       want = bestGun(me.inv, c.enemyDist, 8, this.sniperM(me));
       why = `${want}: no time to reload the rocket`;
     } else if (want !== 'rocket' && this.difficulty !== 'easy' && !enemy && rocket && rocket.mag === 0 && rocket.spare > 0 &&
@@ -2806,6 +2825,19 @@ export class Bot {
     return price !== null && funds(me) >= price + this.P.vault.upgradeAt[this.difficulty];
   }
 
+  /**
+   * Spendable cash minus what my other needs still cost (decks, heals, seal kit, rifle/sniper, an ammo box, a charge).
+   * TODO: replace with Bot.spareCash from ship/grapple-200-wealth (a7fcf0c5, not on main yet), which also keeps hook.spareKeep back.
+   */
+  private potionSpareCash(c: Ctx, n: Needs): number {
+    const me = c.me, inv = me.inv, skilled = this.difficulty === 'hard' || this.difficulty === 'pro';
+    const decks = Math.max(0, n.scaffolds + (n.build?.scaffold ?? 0) - (inv.pieces.scaffold ?? 0)) * PIECES.scaffold.price;
+    const heals = Math.max(0, (n.medkits ?? 0) - hpHealsHeld(me)) * MEDKIT.price;
+    const kit = Math.max(0, n.kit - sealKit(inv)) * (skilled ? PIECES.metal.price : PIECES.wood.price);
+    const gun = n.rifle && !inv.weapons.rifle ? WEAPONS.rifle.price : n.sniper && !inv.weapons.sniper ? WEAPONS.sniper.price : 0;
+    return this.spendCash(me) - (decks + heals + kit + gun + AMMO_BOX.price + (n.charge && !inv.charges ? CHARGE.price : 0));
+  }
+
   /** Grab the center island's gold (and free pieces, when they fit). */
   private doContest(c: Ctx): Act {
     const cv = c.view.center;
@@ -2819,7 +2851,8 @@ export class Bot {
     const seller = c.view.potionShops?.[0];
     if (seller && !c.enemy && this.nav.nodeAt(c.me.pos) === this.nav.centerNode && dist2D(c.me.pos, seller) > USE_RANGE * 0.8) {
       const want = potionAction(c.me, c.view.now, false, true, this.healWant);
-      if (want && 'buy' in want) return this.goTo(seller, USE_RANGE * 0.8);
+      // Only on real spare cash (past every other need, by heal.richAt): a detour on a tight budget cost fights (r41d37b).
+      if (want && 'buy' in want && this.potionSpareCash(c, this.needs(c)) >= this.P.heal.richAt) return this.goTo(seller, USE_RANGE * 0.8);
     }
     if (cv.gold < 1 && !supplyFirst && this.strandedSince === null) { this.nextScoreAt = c.view.now; return IDLE; }
     return this.goTo(supplyFirst ? cv.island.supplyGen : cv.island.goldGen, 1.6);
@@ -3409,6 +3442,8 @@ export class Bot {
     const e = c.enemy, docks = view.docks;
     const D = this.P.drive;
     if (!e || !docks?.length || D.dockShot[this.difficulty] <= 0) { this.dockPlan = null; return null; }
+    // No rocket tries at someone past drive.crossMax: I hold fire at them (r41d37b), so the draw only churns guns.
+    if (c.enemyDist > D.crossMax[this.difficulty]) { this.dockPlan = null; return null; }
     // A loaded launcher only: with them in sight there's no time for a 3 s reload (weaponSlot reloads it in a lull).
     const rocket = me.inv.weapons.rocket, rockets = !!rocket && rocket.mag > 0;
     const nades = me.inv.grenades > 0 && view.now - this.lastNadeAt >= NADE_GAP;
@@ -4190,12 +4225,7 @@ export class Bot {
     // leads out along it. Head for the nearest island by the ground itself (r41d37b: a Hard bot 162 s on the stub
     // off its own island, its home one step landward, the 1v1 reduced to its rival pacing at its door).
     if (walk?.dir && !this.nav.safeDir(walk.dir)) {
-      let near: Vec3 | null = null, nearD = Infinity;
-      for (const isl of this.nav.nodes) {
-        const d = dist2D(isl.center, me.pos) - isl.radius;
-        if (d < nearD) { nearD = d; near = isl.center; }
-      }
-      const land = near ? this.landward(me.pos, norm(flat(sub(near, me.pos)))) : null;
+      const land = this.nearestLandDir(me.pos);
       if (land) walk = { dir: land };
     }
     this.tipWalkAt = now;
@@ -4203,6 +4233,36 @@ export class Bot {
     if (decks > 0 || c.view.suddenDeath || c.view.sealed[c.home.index]) return null;
     this.tipSwim = norm(flat(sub(c.home.center, me.pos)));
     return { dir: this.tipSwim, sprint: true };
+  }
+
+  /** Toward the island whose rim is nearest, by a heading with ground under it (landward); null if none has. */
+  private nearestLandDir(from: Vec3): Vec3 | null {
+    let near: Vec3 | null = null, nearD = Infinity;
+    for (const isl of this.nav.nodes) {
+      const d = dist2D(isl.center, from) - isl.radius;
+      if (d < nearD) { nearD = d; near = isl.center; }
+    }
+    return near ? this.landward(from, norm(flat(sub(near, from)))) : null;
+  }
+
+  /**
+   * Off every island (a deck or a bridge root), my walk turned back by safeDir on EDGE_HELD_SHARE of the ticks
+   * while I stay within EDGE_R m for drive.tipSec (4x with a rival in sight, unless turned back on most ticks): stuck, though trackStuck ignores edge
+   * holds. Head for the nearest island by ground for EDGE_OUT_SEC (rde3d3d: a Medium paced 41 s on its own bridge
+   * root, the off-graph route's next point out over the water, the goal cycling shop / collect / bridge).
+   */
+  private edgeHeld(c: Ctx, act: Act, held: boolean) {
+    const me = c.me, now = c.view.now, S = this.P.drive.tipSec;
+    if (!(S > 0) || this.nav.nodeAt(me.pos) >= 0 || act.build || act.shootAt || act.shop || c.danger || me.hook || me.mv?.pull ||
+        !me.alive || now < this.edgeOutUntil) { this.edgeRef = null; return; }
+    const r = this.edgeRef;
+    if (!r || dist2D(me.pos, r.pos) > EDGE_R) { this.edgeRef = { pos: clone(me.pos), t: now, held: 0, n: 0 }; return; }
+    r.n++;
+    if (held) r.held++;
+    // (Turned back on most ticks is stuck even with a rival in sight: rde3d3d's Medium had one in view for most of it.)
+    if (now - r.t < (c.enemy && r.held < 0.5 * r.n ? 4 * S : S)) return;
+    if (r.held >= EDGE_HELD_SHARE * r.n) this.edgeOutUntil = now + EDGE_OUT_SEC;
+    this.edgeRef = null;
   }
 
   /** `want`, or the heading closest to it whose ground 2.5 m ahead is dry land or a deck; null if none is. */

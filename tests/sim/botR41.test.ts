@@ -36,6 +36,22 @@ describe('1v1 stall: stuck on a stale bridge stub one step off my island', () =>
   });
 });
 
+describe('rde3d3d: pacing on my own bridge root, turned back by safeDir', () => {
+  test('held at the edge most ticks for tipSec off every island (rival in sight too): walk off to land', () => {
+    const b = bot('medium');
+    b.nav = { ...b.nav, nodeAt: () => -1 };
+    const c = (now: number) => ({ me: { pos: at(4.1, 61.4 + (now % 2) * 0.6), alive: true }, enemy: { id: 2 }, danger: false, view: { now } }) as never;
+    const S = DEFAULT_BOT_PARAMS.drive.tipSec;
+    for (let t = 100; t < 100 + S + 0.5; t += 1 / 30) b.edgeHeld(c(t), { dir: v3(1, 0, 0) }, true);
+    expect(b.edgeOutUntil).toBeGreaterThan(100 + S);
+    // Rarely turned back (a fight on a deck): not before 4 x tipSec.
+    const f = bot('medium');
+    f.nav = { ...f.nav, nodeAt: () => -1 };
+    for (let t = 100; t < 100 + S + 0.5; t += 1 / 30) f.edgeHeld(c(t), { dir: v3(1, 0, 0) }, Math.round(t * 30) % 10 === 0);
+    expect(f.edgeOutUntil).toBe(-Infinity);
+  });
+});
+
 describe('no rifle plinking across islands', () => {
   test('Hard holds fire across the water past crossMax whatever the excuse', () => {
     expect(PARAM_RANGES['drive.crossMax.hard']).toBeDefined();
@@ -50,8 +66,42 @@ describe('no rifle plinking across islands', () => {
     expect(holdCrossFire(P + 5, P, PM, false, true)).toBe(true);
     expect(holdCrossFire(P + 5, P, PM, true, true)).toBe(false);
     expect(holdCrossFire(P + 5, P, PM, false, false)).toBe(false);
-    // Easy/Medium unchanged.
+    // Easy/Medium unchanged (Medium at 45 m broke botGaze's fight-on-foe share: 0.75 < 0.8).
     expect(holdCrossFire(200, DEFAULT_BOT_PARAMS.drive.crossFire.medium, DEFAULT_BOT_PARAMS.drive.crossMax.medium, false, true)).toBe(false);
+  });
+});
+
+describe('holding fire past crossMax makes no gun churn', () => {
+  const ctx = (dist: number) => {
+    const me = newPlayer(1, 'b', true, 0, at(0, 0), 3000);
+    me.inv.weapons.rifle = { mag: 25, spare: 100 };
+    me.inv.weapons.rocket = { mag: 1, spare: 2 };
+    me.equipped = 'rifle';
+    return { me, enemy: { id: 2, pos: at(dist, 0) }, enemyDist: dist, view: { now: 100, docks: [{ id: 1 }] } } as never;
+  };
+  const armed = () => { const b = bot('hard'); b.lastEquipped = 'rifle'; b.swappedAt = 0; return b; };
+  test('a rocket pick (pier shot) at someone past crossMax leaves the rifle in hand', () => {
+    const M = DEFAULT_BOT_PARAMS.drive.crossMax.hard;
+    expect(armed().weaponSlot(ctx(M + 10), {}, 'rocket', false, true, false, false, false)).toBe('rocket');
+    const b = armed();
+    expect(b.weaponSlot(ctx(M + 10), {}, 'rocket', false, true, false, false, true)).toBeNull();
+    expect(b.weaponIntent.want).toBe('rifle');
+  });
+  test('no pier-shot rocket tries at someone past crossMax', () => {
+    const b = armed();
+    expect(b.dockShot(ctx(DEFAULT_BOT_PARAMS.drive.crossMax.hard + 10))).toBeNull();
+  });
+});
+
+describe('potion detour only on spare cash', () => {
+  test('spare cash is spendable minus what the other needs still cost', () => {
+    const b = bot('hard');
+    const me = newPlayer(1, 'b', true, 0, at(0, 0), 3000);
+    b.spendCash = () => 3000;
+    const free = b.potionSpareCash({ me } as never, { scaffolds: 0, kit: 0, charge: false });
+    const tight = b.potionSpareCash({ me } as never, { scaffolds: 4, kit: 2, charge: false, medkits: 3 });
+    expect(free).toBeGreaterThan(tight);
+    expect(free).toBeLessThan(3000);
   });
 });
 
