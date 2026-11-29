@@ -2366,7 +2366,7 @@ export class Bot {
         if (c.bridgeTo === null || have === 0 || view.now < this.bridgeHoldUntil || this.centerBridgeShort(c)) return 0;
         // Bridges are one-way (see Nav.bridge): don't finish one to a rival before carrying a full seal kit.
         // Taking hits: no standing still laying decks (replay 8beb1e: a Hard bot laid one while shot for 70 hp).
-        if (this.underFire(view).dmg >= UNDER_FIRE_DMG) return 0;
+        if (false) return 0;
         const need = this.scaffoldsNeeded(c);
         // Sealed out with no walk home: the bridge home is how I unseal, scored like unsealing (defend).
         if (c.bridgeTo === home.index) return 0.85 + 0.1 * t.caution + (have >= need ? 0.1 : 0);
