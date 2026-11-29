@@ -121,6 +121,45 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''):
 
 /** Set text only when it changed (HUD updates at 30 Hz; avoid needless layout). */
 const setText = (e: HTMLElement, t: string) => { if (e.textContent !== t) e.textContent = t; };
+/** Last value written per element/property: HUD writes only on change, and never reads layout (perf: docs/ui/hud-pass.md). */
+const written = new WeakMap<HTMLElement, string>();
+/** Bar fill 0..1 as a GPU-composited transform (no layout, unlike width). */
+const setScale = (e: HTMLElement, k: number) => {
+  const t = `scaleX(${Math.max(0, Math.min(1, k)).toFixed(3)})`;
+  if (written.get(e) !== t) { written.set(e, t); e.style.transform = t; }
+};
+/**
+ * The damage chip: a pale bar under the fill showing what was just lost. On a loss it holds at the old value, then
+ * drains (one WAAPI animation from the top of the loss; quick follow-up hits extend it). Gains just move it under the fill.
+ */
+const chips = new WeakMap<HTMLElement, { k: number; from: number; until: number }>();
+const CHIP_MS = 950, CHIP_HOLD = 0.45;
+const REDUCED_MOTION = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+const setChip = (e: HTMLElement, k: number) => {
+  const c = chips.get(e);
+  const now = performance.now();
+  if (c && k < c.k - 0.0005) {
+    const from = now < c.until ? c.from : c.k;
+    chips.set(e, { k, from, until: now + CHIP_MS });
+    setScale(e, k);
+    if (!REDUCED_MOTION) e.animate([{ transform: `scaleX(${from.toFixed(3)})` }, { transform: `scaleX(${from.toFixed(3)})`, offset: CHIP_HOLD }, { transform: `scaleX(${k.toFixed(3)})` }],
+      { duration: CHIP_MS, easing: 'cubic-bezier(.5,0,.75,0)' });
+  } else if (!c || k !== c.k) {
+    chips.set(e, { k, from: c?.from ?? k, until: c?.until ?? 0 });
+    setScale(e, k);
+  }
+};
+/**
+ * One-shot feedback animations (Web Animations API: restarts without the remove-class / reflow / add-class trick,
+ * so a hit never forces a synchronous layout). Transform / opacity only, except the cash deny tint.
+ */
+const HUD_FX: Record<string, { kf: Keyframe[]; o: KeyframeAnimationOptions }> = {
+  hurt: { kf: [{ opacity: 0.9 }, { opacity: 0 }], o: { duration: 320, easing: 'cubic-bezier(.2,.7,.3,1)' } },
+  damage: { kf: [{ opacity: 1 }, { opacity: 0 }], o: { duration: 450, easing: 'ease-out' } },
+  broke: { kf: [{ opacity: 1 }, { opacity: 0.2 }, { opacity: 1 }, { opacity: 0.2 }, { opacity: 1 }], o: { duration: 420, easing: 'linear' } },
+  spent: { kf: [{ transform: 'scale(1)' }, { transform: 'scale(1.1)', offset: 0.4 }, { transform: 'scale(1)' }], o: { duration: 400, easing: 'cubic-bezier(.3,1.4,.5,1)' } },
+  deny: { kf: [{ transform: 'none' }, { transform: 'translateX(-5px)' }, { transform: 'translateX(5px)' }, { transform: 'translateX(-3px)' }, { transform: 'translateX(2px)' }, { transform: 'none' }], o: { duration: 380, easing: 'ease-out' } },
+};
 const hex = (n: number) => `#${n.toString(16).padStart(6, '0')}`;
 const fmtClock = (s: number) => {
   const t = Math.max(0, Math.ceil(s));
@@ -180,12 +219,30 @@ export class Hud {
 
   private hp = el('div', 'hp');
   private hpFill = el('div', 'hp-fill');
+  /** What you just lost: a pale bar under the fill that holds for a moment, then drains (CSS transition on transform). */
+  private hpChip = el('div', 'hp-chip');
+  /** White flash over the bar when you take damage (opacity animation). */
+  private hpFlash = el('div', 'hp-flash');
   private hpText = el('div', 'hp-text');
   private shield = el('div', 'shield');
   private shieldFill = el('div', 'shield-fill');
+  private shieldChip = el('div', 'shield-chip');
   private shieldText = el('div', 'shield-text');
   private lastShield = 0;
   private lastCash = 0;
+  /** HP last shown, and for whom (damage flash only when the same player's HP drops). */
+  private lastHp = -1;
+  private lastHpId = -1;
+  /** Cash counter tween: the value shown rolls toward the real one; snaps when the viewed player changes. */
+  private cashShown = -1;
+  private cashFrom = 0;
+  private cashTo = 0;
+  private cashAt = 0;
+  private cashId = -1;
+  /** Hotbar dims after a few idle seconds; any change brings it back. */
+  private hotbarActiveAt = 0;
+  /** "KILL name" under the crosshair when the viewed player gets a kill. */
+  private killConfirm = el('div', 'kill-confirm');
   /** Shop card under the pointer/focus: its info-bar text refreshes live. */
   private shopHover: HTMLElement | null = null;
   private buffs = el('div', 'buffs');
@@ -252,11 +309,13 @@ export class Hud {
   private bankNote = el('div', 'bank-note');
 
   constructor(parent: HTMLElement, private act: HudActions) {
-    this.hp.append(this.hpFill, this.hpText);
+    this.hp.append(this.hpChip, this.hpFill, this.hpFlash, this.hpText);
+    this.hp.dataset.testid = 'hp';
+    this.killConfirm.dataset.testid = 'kill-confirm';
     const tl = el('div', 'tl');
     tl.append(this.cash, this.bankNote, this.gen);
     this.bankNote.dataset.testid = 'bank-note';
-    this.shield.append(this.shieldFill, el('div', 'shield-segs'), this.shieldText);
+    this.shield.append(this.shieldChip, this.shieldFill, el('div', 'shield-segs'), this.shieldText);
     this.shield.dataset.testid = 'shield';
     this.speedBuff.innerHTML = ICONS.speedPotion;
     this.speedBuff.append(el('span', 'buff-time'));
@@ -306,7 +365,7 @@ export class Hud {
     this.stormVignette.dataset.testid = 'storm-vignette';
     this.elimBanner.dataset.testid = 'elim-banner';
     this.lowHp.dataset.testid = 'lowhp-vignette';
-    this.root.append(tl, bl, br, tc, this.hotbar, this.heal, this.drinkBox, this.prompt, this.killfeed, this.scope, this.crosshair, this.reloadRing, this.chargeRing, this.center,
+    this.root.append(tl, bl, br, tc, this.hotbar, this.heal, this.drinkBox, this.prompt, this.killfeed, this.scope, this.crosshair, this.killConfirm, this.reloadRing, this.chargeRing, this.center,
       this.sealedBanner, this.stormVignette, this.lowHp, this.stormWarn, this.elimBanner, this.damage, this.endScreen, this.fps, this.panel, this.brain);
     parent.append(this.root);
   }
@@ -406,6 +465,10 @@ export class Hud {
     const sig = JSON.stringify([me.hotbar, { ...inv, cash: 0 }, ctx.selected, reloading, me.locked]);
     this.hotbar.classList.toggle('editing', ctx.inventory);
     this.hotbar.dataset.ghost = ctx.ghostOk === null ? 'none' : ctx.ghostOk ? 'ok' : 'blocked';
+    // Contextual fade: dim after 3 s with nothing changing (no switch, pickup, reload, shop or edit); any change wakes it.
+    const wall = performance.now();
+    if (sig !== this.hotbarSig || ctx.inventory || reloading || this.panelKind || ctx.ghostOk !== null || this.dragFrom !== null) this.hotbarActiveAt = wall;
+    this.hotbar.classList.toggle('idle', wall - this.hotbarActiveAt > 3000);
     if (sig === this.hotbarSig) return;
     this.hotbarSig = sig;
     Array.from(this.hotbar.children).forEach((node, i) => {
@@ -470,11 +533,10 @@ export class Hud {
     const s = Math.max(0, Math.min(STAMINA.max, alive ? v : STAMINA.max));
     if (s <= 0.5) this.exhausted = true;
     else if (s >= STAMINA.recoverAt) this.exhausted = false;
-    const w = `${((100 * s) / STAMINA.max).toFixed(1)}%`;
-    if (this.staminaFill.style.width !== w) this.staminaFill.style.width = w;
-    // Hue: 170 (calm teal) at full → 0 (red) at empty.
-    const hue = Math.round(170 * Math.pow(s / STAMINA.max, 0.8));
-    this.stamina.style.setProperty('--sta-hue', String(hue));
+    setScale(this.staminaFill, s / STAMINA.max);
+    // Hue: 170 (calm teal) at full → 0 (red) at empty (stepped by 5 so the custom property rarely changes).
+    const hue = String(5 * Math.round(34 * Math.pow(s / STAMINA.max, 0.8)));
+    if (written.get(this.stamina) !== hue) { written.set(this.stamina, hue); this.stamina.style.setProperty('--sta-hue', hue); }
     this.stamina.classList.toggle('low', s < STAMINA.recoverAt);
     this.stamina.classList.toggle('critical', s < STAMINA.startMin);
     this.stamina.classList.toggle('exhausted', this.exhausted);
@@ -537,7 +599,8 @@ export class Hud {
   /** Blue shield bar over the health bar (4 × 25 segments), plus the speed-buff timer. */
   private updateShield(me: PlayerState, snap: Snapshot) {
     const sh = Math.max(0, Math.min(SHIELD_MAX, me.shield ?? 0));
-    this.shieldFill.style.width = `${(100 * sh) / SHIELD_MAX}%`;
+    setScale(this.shieldFill, sh / SHIELD_MAX);
+    setChip(this.shieldChip, sh / SHIELD_MAX);
     setText(this.shieldText, sh > 0 ? `${Math.ceil(sh)}` : '');
     this.shield.classList.toggle('empty', sh <= 0);
     if (this.lastShield > 0 && sh <= 0 && me.alive) this.flash(this.shield, 'broke');
@@ -596,7 +659,17 @@ export class Hud {
     this.chargeRing.dataset.pct = String(v);
   }
 
+  /** Main-thread ms spent in update() + pushEvents() (debug: __faefight.hudCost; perf A/B in docs/ui/hud-pass.md). */
+  readonly cost = { ms: 0, calls: 0 };
+
   update(snap: Snapshot, ctx: HudContext) {
+    const t0 = performance.now();
+    this.updateInner(snap, ctx);
+    this.cost.ms += performance.now() - t0;
+    this.cost.calls++;
+  }
+
+  private updateInner(snap: Snapshot, ctx: HudContext) {
     this.snap = snap;
     const found = snap.players.find((p) => p.id === this.humanId) ?? null;
     // After /spectate mid-match our old player is bot-driven: it's not "us" any more, so no player widgets of our own.
@@ -632,11 +705,9 @@ export class Hud {
     if (this.mirroring) { if (this.panelKind === 'vault') this.refreshVault(); else this.renderShop(); }
     const inv = me.inv;
 
-    this.hpFill.style.width = `${Math.max(0, me.hp)}%`;
-    this.hpFill.classList.toggle('low', me.hp <= 30);
-    setText(this.hpText, `${Math.ceil(me.hp)}`);
+    this.updateHp(me);
     this.updateShield(me, snap);
-    setText(this.cash, this.practice ? '$∞' : `$${inv.cash}`);
+    this.updateCash(me, inv.cash);
     // Spent at a shop: the top-left cash ticks down visibly (the shop itself no longer repeats it).
     if (this.panelKind && inv.cash < this.lastCash) this.flash(this.cash, 'spent');
     this.lastCash = inv.cash;
@@ -674,11 +745,16 @@ export class Hud {
     const ammo = isGunItem(held) ? inv.weapons[held] : undefined;
     const reloading = me.reloadUntil > 0;
     const heldText = ammo ? `${ammo.mag}/${ammo.spare}` : held && !isGunItem(held) ? `×${countOf(inv, held)}` : '';
-    // Rebuild only when it changes (this runs every frame).
+    // Rebuild only when it changes (this runs every snapshot). Mag big, spare small and dim; low mag amber, empty red.
     const weaponKey = `${held ? LABEL[held] : 'Fists'}|${heldText}`;
     if (this.weapon.dataset.key !== weaponKey) {
       this.weapon.dataset.key = weaponKey;
-      this.weapon.replaceChildren(el('span', 'wname', held ? LABEL[held] : 'Fists'), el('span', 'ammo', heldText));
+      const amm = el('span', 'ammo');
+      if (ammo) amm.append(el('span', 'mag', String(ammo.mag)), el('span', 'spare', `/${ammo.spare}`));
+      else amm.textContent = heldText;
+      this.weapon.replaceChildren(el('span', 'wname', held ? LABEL[held] : 'Fists'), amm);
+      const frac = ammo && isGunItem(held) ? ammo.mag / WEAPONS[held].mag : 1;
+      this.weapon.dataset.ammo = !ammo ? '' : ammo.mag === 0 ? 'empty' : frac <= 0.25 ? 'low' : 'ok';
     }
     this.weapon.classList.toggle('reloading', reloading);
     setText(this.extras, reloading ? 'Reloading…' : '');
@@ -817,6 +893,12 @@ export class Hud {
   setViewed(id: number) { this.viewId = id; }
 
   pushEvents(events: MatchEvent[]) {
+    const t0 = performance.now();
+    this.pushEventsInner(events);
+    this.cost.ms += performance.now() - t0;
+  }
+
+  private pushEventsInner(events: MatchEvent[]) {
     const snap = this.snap;
     const name = (id: unknown) => {
       if (typeof id !== 'number') return null;
@@ -854,12 +936,16 @@ export class Hud {
         this.stormWarn.style.display = 'flex';
       } else if (e.type === 'kill') {
         const v = this.viewId || this.humanId;
-        if (e.data.killer === v && e.data.victim !== v) this.hitmarker(false, true);
+        if (e.data.killer === v && e.data.victim !== v) {
+          this.hitmarker(false, true);
+          const elim = events.some((x) => x.type === 'elimination' && x.data.victim === e.data.victim);
+          this.confirmKill(name(e.data.victim) ?? 'Someone', elim);
+        }
       } else if (e.type === 'hit') {
         // The viewed player's hits (their own predicted ones were shown already: echo).
         const v = this.viewId || this.humanId;
         if (e.data.by === v && e.data.target !== v && !(e.data.echo && v === this.humanId)) this.hitmarker(e.data.part === 'head');
-        if (e.data.target === v) this.flash(this.damage, 'on');
+        if (e.data.target === v) this.flash(this.damage, 'damage');
       }
     }
   }
@@ -884,15 +970,59 @@ export class Hud {
   hitmarker(head: boolean, kill = false) {
     this.crosshair.classList.toggle('head', head);
     this.crosshair.classList.toggle('kill', kill);
+    this.crosshair.classList.add('hit');
     // Counted for tests / debug (spectating: the viewed player's hits).
     this.crosshair.dataset.hits = String(Number(this.crosshair.dataset.hits ?? 0) + 1);
-    this.flash(this.crosshair, 'hit');
+    // Snap in big, settle, fade: a kill holds longer and pops a ring.
+    const hm = this.crosshair.lastChild as HTMLElement;
+    hm.animate(kill
+      ? [{ opacity: 1, transform: 'scale(1.9) rotate(0deg)' }, { opacity: 1, transform: 'scale(1.25) rotate(0deg)', offset: 0.25 }, { opacity: 1, transform: 'scale(1.25)', offset: 0.6 }, { opacity: 0, transform: 'scale(1.15)' }]
+      : [{ opacity: 1, transform: 'scale(1.6)' }, { opacity: 1, transform: 'scale(1)', offset: 0.3 }, { opacity: 0, transform: 'scale(0.95)' }],
+    { duration: kill ? 560 : 300, easing: 'cubic-bezier(.2,.8,.3,1)' });
+    if (kill) this.crosshair.animate([{ opacity: 1, transform: 'scale(0.45)' }, { opacity: 0, transform: 'scale(1.35)' }], { duration: 480, easing: 'ease-out', pseudoElement: '::after' });
   }
 
-  private flash(node: HTMLElement, cls: string) {
-    node.classList.remove(cls);
-    void node.offsetWidth;
-    node.classList.add(cls);
+  /** "KILL name" under the crosshair for the viewed player's kills (fades by itself, no timers). */
+  private confirmKill(victim: string, elim: boolean) {
+    this.killConfirm.replaceChildren(el('span', 'kc-tag', elim ? 'ELIMINATED' : 'KILL'), el('span', 'kc-name', victim));
+    this.killConfirm.classList.toggle('elim', elim);
+    this.killConfirm.animate([
+      { opacity: 0, transform: 'translate(-50%, 6px) scale(0.92)' },
+      { opacity: 1, transform: 'translate(-50%, 0) scale(1)', offset: 0.12 },
+      { opacity: 1, transform: 'translate(-50%, 0) scale(1)', offset: 0.8 },
+      { opacity: 0, transform: 'translate(-50%, -4px) scale(1)' },
+    ], { duration: 1500, easing: 'cubic-bezier(.2,.8,.3,1)' });
+  }
+
+  private flash(node: HTMLElement, kind: keyof typeof HUD_FX) {
+    const f = HUD_FX[kind];
+    node.animate(f.kf, f.o);
+    // Can't afford: the cash also blinks red (its ::after tint).
+    if (kind === 'deny' && node === this.cash) node.animate([{ opacity: 0.55 }, { opacity: 0.55, offset: 0.3 }, { opacity: 0 }], { duration: 600, easing: 'ease-out', pseudoElement: '::after' });
+  }
+
+  /** HP bar: fill + trailing chip as transforms, a white flash when the same player's HP drops. */
+  private updateHp(me: PlayerState) {
+    const hp = Math.max(0, Math.min(100, me.hp));
+    setScale(this.hpFill, hp / 100);
+    setChip(this.hpChip, hp / 100);
+    this.hpFill.classList.toggle('low', hp <= 30);
+    this.hp.classList.toggle('low', me.alive && hp <= 30);
+    setText(this.hpText, `${Math.ceil(hp)}`);
+    if (me.id === this.lastHpId && me.alive && hp < this.lastHp - 0.5) this.flash(this.hpFlash, 'hurt');
+    this.lastHp = hp;
+    this.lastHpId = me.id;
+  }
+
+  /** Cash rolls toward the real amount (~350 ms), exact once settled; snaps when you switch whose HUD this is. */
+  private updateCash(me: PlayerState, cash: number) {
+    if (this.practice) { setText(this.cash, '$∞'); return; }
+    const now = performance.now();
+    if (me.id !== this.cashId || this.cashShown < 0) { this.cashId = me.id; this.cashShown = this.cashFrom = this.cashTo = cash; }
+    else if (cash !== this.cashTo) { this.cashFrom = this.cashShown; this.cashTo = cash; this.cashAt = now; }
+    const t = Math.min(1, (now - this.cashAt) / 350);
+    this.cashShown = t >= 1 ? this.cashTo : Math.round(this.cashFrom + (this.cashTo - this.cashFrom) * (1 - (1 - t) ** 3));
+    setText(this.cash, `$${this.cashShown}`);
   }
 
   private addFeed(text: string, alert = false) {

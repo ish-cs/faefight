@@ -86,6 +86,7 @@ import { probe, S } from './perfHud';
 import { PowerState, watchBattery } from './power';
 import './ui/theme.css';
 import './ui/skin.css';
+import './ui/hud.css';
 import './ui/menus.css';
 
 const app = document.getElementById('app')!;
@@ -2095,6 +2096,9 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
       /** Free-fly camera position while spectating (offline map thumbnails: tests/visual/mapThumbs.mjs). */
       spectateAt: (x: number, y: number, z: number) => { spectator.pos.set(x, y, z); },
       scoreboard: () => scoreboard.visible,
+      /** HUD main-thread cost: total ms in hud.update + hud.pushEvents, and update calls (reset with resetHudCost). */
+      hudCost: () => ({ ...hud.cost }),
+      resetHudCost: () => { hud.cost.ms = 0; hud.cost.calls = 0; },
       /** Loot on the ground as drawn: label lines, label shown, model count. */
       loot: () => renderer.lootView.info(),
       /** Smoke clouds / puffs drawn, camera depth in smoke, and the fog + flash overlays as shown (screenFx.ts). */

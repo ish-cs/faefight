@@ -121,3 +121,30 @@
 html, body { background: var(--c-ink-950); }
 button, input { font-family: inherit; }
 ::selection { background: var(--c-orange); color: var(--c-on-orange); }
+
+/* ---- HUD ---- (in-match HUD, ui/hud.css; owned by the HUD pass) */
+:root {
+  /* Size: the player's HUD scale (Settings → Gameplay → HUD size, set on <html> by settings/apply.ts) × an automatic
+     factor for small windows. Clusters scale with a transform from their own corner, so scaling never reflows. */
+  --hud-scale: 1;
+  --hud-auto: 1;
+  --hud-k: calc(var(--hud-scale) * var(--hud-auto));
+  /* Distance from the screen edge, never inside a notch / rounded corner. */
+  --hud-edge: 16px;
+  --hud-top: max(var(--hud-edge), env(safe-area-inset-top, 0px));
+  --hud-right: max(var(--hud-edge), env(safe-area-inset-right, 0px));
+  --hud-bottom: max(var(--hud-edge), env(safe-area-inset-bottom, 0px));
+  --hud-left: max(var(--hud-edge), env(safe-area-inset-left, 0px));
+  /* Contextual fade: how far idle clusters dim (hotbar, stamina at full). */
+  --hud-idle: 0.5;
+  --hud-fade: 400ms;
+  /* Bars: the fill eases fast; the "chip" (what you just lost, hud.ts setChip) holds ~0.4 s, then drains. */
+  --hud-bar-dur: 120ms;
+  --hud-chip: rgba(255, 236, 214, 0.9);
+  /* Hit markers / kill confirm. */
+  --hud-hit: #ffffff;
+  --hud-hit-head: #ffb02e;
+  --hud-hit-kill: var(--c-red);
+}
+@media (max-width: 1100px), (max-height: 720px) { :root { --hud-auto: 0.88; --hud-edge: 12px; } }
+@media (max-width: 900px), (max-height: 520px) { :root { --hud-auto: 0.72; --hud-edge: 8px; } }
