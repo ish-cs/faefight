@@ -2642,8 +2642,10 @@ async function boot() {
     showComputerOnly(app);
     return;
   }
-  // scene = the title backdrop (title/backdrop.ts): game code, WebGPU, textures, map, shader compile, all real progress
-  loading.show('boot', { styles: 1, fonts: 1, menu: 1, scene: 6 });
+  // Hold for the title backdrop only when it was quick last visit (title/backdrop.ts); then the bar includes its real
+  // progress (game code, WebGPU, textures, map, shader compile) as the `scene` phase.
+  const holdUntil = titleHoldUntil(TITLE_HOLD_MS);
+  loading.show('boot', holdUntil > 0 ? { styles: 1, fonts: 1, menu: 1, scene: 6 } : { styles: 1, fonts: 1, menu: 1 });
   applyDocumentSettings();
   loading.progress('styles', 1);
   // System fonts only, but wait for them (bounded) so the menu never reflows after it appears.
@@ -2661,10 +2663,12 @@ async function boot() {
     watchBots(diff, Number(q.get('bots')) || WATCH_DEFAULT.count, storedMapChoice(), menuEl).catch((err) => console.error('[main] failed to start watch bots', err));
   } else {
     audio.titleAmbience(true);
-    const scene = startTitle((f, label) => loading.progress('scene', f, label), (cam) => audio.frame(cam));
+    let holding = holdUntil > 0;
+    const scene = startTitle((f, label) => { if (holding) loading.progress('scene', f, label); }, (cam) => audio.frame(cam));
     // Reveal straight into the 3D island when it's ready in time; otherwise the menu now and the island fades in later.
-    const hold = Math.max(0, titleHoldUntil(TITLE_HOLD_MS) - performance.now());
+    const hold = Math.max(0, holdUntil - performance.now());
     const inTime = hold > 0 && await Promise.race([scene, new Promise<false>((r) => setTimeout(() => r(false), hold))]);
+    holding = false;
     console.info(`[title] ${inTime ? 'revealing over the live island' : `menu first (held ${Math.round(hold)} ms); the island fades in when ready`}`);
     void loading.hide({ into: '.menu h1' }).then(firstLaunchHowTo);
   }
