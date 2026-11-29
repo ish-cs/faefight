@@ -1,4 +1,4 @@
-import { AMMO_BOX, CHARGE, FLASH, GENERATOR_MAX_LEVEL, GRAPPLE, GRENADE, SMOKE, MAP, MEDKIT, PIECES, TRAP, POTIONS, SEAL, WEAPONS } from '../constants';
+import { AMMO_BOX, CHARGE, FLASH, GENERATOR_MAX_LEVEL, GRAPPLE, GRENADE, SMOKE, MAP, MEDKIT, PIECES, TRAP, TURRET, POTIONS, SEAL, WEAPONS } from '../constants';
 import { ammoPrice, buy, genUpgradePrice, lockItem, lockPrice } from '../economy';
 import { canAdd, countOf } from '../hotbar';
 import { uselessReason } from '../potions';
@@ -82,6 +82,8 @@ export type Needs = {
   grapple?: 'cross' | 'rich';
   /** Spike traps to carry (on top of the ones standing). */
   traps?: number;
+  /** Sentry turrets to carry (on top of the ones standing at home; TurretTuning). */
+  turrets?: number;
   /** Pieces wanted for building (fortifications, combat cover, bridge walls) on top of the seal kit. */
   build?: Partial<Record<PieceKind, number>>;
   /** Combat pieces bought right after the gun and its ammo (before bridging gear), when the cash is there. */
@@ -147,9 +149,12 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   // Hard/PRO keep a slot for the rifle until they have one (needs.rifleSlot): spoils arrive with a full hotbar otherwise.
   const rifleSlot = !!needs.rifleSlot && !inv.weapons.rifle;
   const sniperSlot = !!needs.sniperSlot && !inv.weapons.sniper;
+  // A wanted turret keeps a slot from the extras (smoke, flash, spare guns, potions' kin), never from the kit.
+  const turretSlot = (needs.turrets ?? 0) > (inv.turrets ?? 0);
   const free = p.hotbar.filter((x) => x === null).length;
   const room = (k: HotbarItem) => countOf(inv, k) > 0 ||
-    (canAdd(p.hotbar, k) && free >= 1 + (healShort && k !== 'medkit' && k !== 'grapple' ? 1 : 0) + (rifleSlot && k !== 'rifle' ? 1 : 0) + (sniperSlot && k !== 'sniper' ? 1 : 0));
+    (canAdd(p.hotbar, k) && free >= 1 + (healShort && k !== 'medkit' && k !== 'grapple' ? 1 : 0) + (rifleSlot && k !== 'rifle' ? 1 : 0) + (sniperSlot && k !== 'sniper' ? 1 : 0) +
+      (turretSlot && !KIT_SLOTS.has(k) ? 1 : 0));
   // Out-ranged (or rich enough): the rifle before anything but the gun's ammo; never saved up for.
   if (needs.rifle && !inv.weapons.rifle && room('rifle') && cash >= WEAPONS.rifle.price) return 'rifle';
   // Rich, with the taste for it and a long sight line to hold: the sniper next (never saved up for).
@@ -157,6 +162,14 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   // A ramp in the pocket for fights (skilled players): cheap, never saved up for.
   for (const [k, n] of Object.entries(needs.combatKit ?? {}) as [PieceKind, number][])
     if ((inv.pieces[k] ?? 0) < n && room(k) && cash >= PIECES[k].price) return k;
+  // Rich enough to cover the turret and every essential still to buy (decks, seal kit in metal, heals): the turret now,
+  // so it doesn't wait behind a deck I'd save up for anyway (the later check covers the rest).
+  if ((inv.turrets ?? 0) < (needs.turrets ?? 0) && room('turret')) {
+    const decks = Math.max(0, needs.scaffolds + (needs.build?.scaffold ?? 0) - (inv.pieces.scaffold ?? 0)) * PIECES.scaffold.price;
+    const kit = Math.max(0, needs.kit - sealKit(inv)) * PIECES.metal.price;
+    const heals = Math.max(0, (needs.medkits ?? 0) - inv.medkits - (inv.potions.healPotion ?? 0)) * MEDKIT.price;
+    if (cash >= TURRET.price + TURRET_SPARE + decks + kit + heals) return 'turret';
+  }
   if (style.buildFirst) { const b = buildPurchase(inv, needs, room); if (b) return cash >= PIECES[b].price ? b : null; }
   // The first heal before bridging gear when the cash covers the decks too (it never holds up a crossing).
   const heals = inv.medkits + (inv.potions.healPotion ?? 0);
@@ -191,6 +204,9 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   if (!rifleFirst && (inv.flashes ?? 0) < (needs.flashes ?? 0) && room('flash') && cash >= FLASH.price) return 'flash';
   // The rest of the heal stock right after the seal kit.
   if (heals < (needs.medkits ?? 0) && room('medkit') && cash >= MEDKIT.price) return 'medkit';
+  // A sentry turret for home once the gun, its ammo, the decks, the seal kit and the heals are in hand (needs.turrets
+  // is only set when rich and calm): never saved up for, and only with ammo money left over.
+  if ((inv.turrets ?? 0) < (needs.turrets ?? 0) && room('turret') && cash >= TURRET.price + TURRET_SPARE) return 'turret';
   { const b = buildPurchase(inv, needs, room); if (b) return cash >= PIECES[b].price ? b : null; }
   const genPrice = genUpgradePrice(needs.genLevel ?? GENERATOR_MAX_LEVEL);
   if (style.invest && genPrice !== null && cash >= genPrice + WEAPONS.smg.price) return 'genUpgrade';
@@ -211,6 +227,12 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   if (fav && !p.locked.includes(fav) && cash >= 2 * lockPrice(fav)) return lockItem(fav);
   return null;
 }
+
+/** Hotbar kinds a wanted turret's kept slot never holds back (guns, decks, the seal kit, heals, the charge, the hook). */
+const KIT_SLOTS = new Set<HotbarItem>(['turret', 'pistol', 'smg', 'rifle', 'shotgun', 'sniper', 'scaffold', 'wood', 'metal', 'steel', 'sandbags', 'medkit', 'charge', 'grapple']);
+
+/** Cash a turret purchase leaves over (ammo, a wall). */
+const TURRET_SPARE = 100;
 
 /** Sandbags held for building that the seal-kit count must not lean on. */
 function reservedBagPlugs(inv: Inventory, needs: Needs): number {
