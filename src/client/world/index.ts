@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu';
 import type { MapDef } from '../../sim/map';
 import type { FirePatch, HazardNet, MatchEvent, PieceState, PlayerState, Snapshot } from '../../sim/types';
 import { FireFx } from './fireFx';
+import { markStaticUniforms } from './refreshSkip';
 import { Footprints } from './footprints';
 import { ImpactMarks } from './impacts';
 import { clearNpcSpots } from '../characters/npcSpots';
@@ -194,6 +195,7 @@ export class World {
       if (!r) continue;
       r.updateMatrixWorld(true);
       r.traverse((o) => { o.matrixAutoUpdate = false; o.matrixWorldAutoUpdate = false; });
+      markStaticUniforms(r); // and their uniforms: no per-pass refresh (refreshSkip.ts)
     }
     console.info(`[world] built ${def.name}: ${map.length} islands + center, ${def.statics.length} cover, ${def.cosmetics.length} cosmetics, ${(def.hazards ?? []).length} hazards in ${Math.round(performance.now() - t0)} ms`);
   }
