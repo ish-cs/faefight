@@ -45,6 +45,8 @@ const D = <T>(easy: T, medium: T, hard: T, pro: T): Record<Difficulty, T> => ({ 
  * - crossFire: hold fire at an enemy farther than this (m) who isn't on the island I stand on (across the water, or
  *   either of us on a bridge) unless that enemy is hitting me or is my last rival: no plinking in passing, the
  *   fights happen up close.
+ * - crossMax: past this (m) across the water, hold fire even when they're hitting me or are my last rival (rifle
+ *   falloff end: r41d37b, Hard rifle shots median 70 m at 4-6% for ~1 damage, a whole 1v1 of plinking).
  * - sealBonus: added to the seal goal (seals win games); sealedHunt: added to attack/fight against a rival whose
  *   bunker is sealed (each death of theirs eliminates them); sealedFocus: among visible enemies, one with a sealed
  *   bunker counts as this many times closer when choosing whom to shoot.
@@ -98,6 +100,7 @@ export type DriveParams = {
   stallBanSec: number;
   fireRangeMult: number;
   crossFire: Record<Difficulty, number>;
+  crossMax: Record<Difficulty, number>;
   sealBonus: number;
   sealedHunt: number;
   sealedHome: Record<Difficulty, number>;
@@ -371,6 +374,8 @@ export type GunSkill = { recoilComp: number; burstShots: number; burstPause: num
  * Healing (heal.ts): what a strong player keeps stocked and when they use it, mid-fight included.
  * - stock / stockAt / stockPer / stockMax: carry `stock` heals (medkits + heal potions) once `stockAt` cash (carried +
  *   banked) is in hand, one more per `stockPer` above that, at most `stockMax`.
+ * - richAt / richMax: with this much cash (carried + banked) the cap is richMax instead (r41d37b: Hard bots with
+ *   $4-9k held 1-3 medkits and died with $4.6k on them; heals are what that money is for).
  * - safeHp: out of a fight (no enemy in sight, unhurt for quietSec s), patch hp up at or below this.
  * - midFight: >= 0.5 heals mid-fight too; below that only between fights (Easy: a weak player forgets the medkit
  *   until the fight is over; with mid-fight heals Easy out-placed Medium in mixed FFAs, 5.01 vs 5.06).
@@ -398,7 +403,7 @@ export type GunSkill = { recoilComp: number; burstShots: number; burstPause: num
  *   potions undrunk). -1 = off.
  */
 export type HealParams = {
-  stock: Record<Difficulty, number>; stockAt: Record<Difficulty, number>; stockPer: number; stockMax: number;
+  stock: Record<Difficulty, number>; stockAt: Record<Difficulty, number>; stockPer: number; stockMax: number; richAt: number; richMax: Record<Difficulty, number>;
   safeHp: Record<Difficulty, number>; quietSec: number; midFight: Record<Difficulty, number>;
   fightHp: Record<Difficulty, number>; burst: number; burstHp: number; pressHp: number; openDist: number;
   reloadWeight: Record<Difficulty, number>; reloadSlack: number;
@@ -561,7 +566,8 @@ export const DRIVE: DriveParams = {
   stallBanSec: 20,
   fireRangeMult: 2,
   // PRO only (measured: ~80% of 8-PRO FFA hits were drive-by shots across water at ~40 m while bridging/sealing).
-  crossFire: D(Infinity, Infinity, Infinity, 25),
+  crossFire: D(Infinity, Infinity, 45, 25),
+  crossMax: D(Infinity, Infinity, 60, Infinity),
   sealBonus: 0.35,
   sealedHunt: 0.6,
   // Easy doesn't think that far ahead (it fights sealed like any other time); 1v1 Medium vs Easy 40 seeds: 78% with
@@ -682,7 +688,7 @@ export const GUN_SKILL: Record<Difficulty, GunSkill> = {
 };
 
 export const HEAL: HealParams = {
-  stock: D(0, 1, 1, 2), stockAt: D(1200, 350, 220, 200), stockPer: 350, stockMax: 3,
+  stock: D(0, 1, 1, 2), stockAt: D(1200, 350, 220, 200), stockPer: 350, stockMax: 3, richAt: 1500, richMax: D(3, 3, 5, 5),
   safeHp: D(30, 55, 65, 70), quietSec: 2.5, midFight: D(0, 1, 1, 1),
   fightHp: D(25, 35, 40, 35), burst: 35, burstHp: 20, pressHp: 35, openDist: 35,
   reloadWeight: D(0, 0.3, 0.5, 1), reloadSlack: 0.3,
@@ -824,7 +830,7 @@ const RANGE_RULES: [string, [number, number]][] = [
   ['drive.sealAway', [0, 0.8]], ['drive.sealAwayTarget', [0, 1.5]], ['drive.emptyHomeSec', [3, 20]],
   ['drive.sealRaceM', [10, 120]], ['drive.windowSlackSec', [0, 6]], ['drive.windowPush', [0, 1.5]],
   ['drive.respawnCautionSec', [0, 30]], ['drive.siegeDist', [4, 12]], ['drive.siegeAfterDeath', [5, 30]],
-  ['drive.siegeScore', [0.3, 1.2]], ['drive.huntSeenSec', [5, 90]], ['drive.strandedSec', [10, 120]], ['drive.stallSec', [5, 25]], ['drive.stallDist', [1, 5]], ['drive.stallBanSec', [5, 60]], ['drive.fireRangeMult', [0.5, 2]], ['drive.crossFire.*', [15, 60]],
+  ['drive.siegeScore', [0.3, 1.2]], ['drive.huntSeenSec', [5, 90]], ['drive.strandedSec', [10, 120]], ['drive.stallSec', [5, 25]], ['drive.stallDist', [1, 5]], ['drive.stallBanSec', [5, 60]], ['drive.fireRangeMult', [0.5, 2]], ['drive.crossFire.*', [15, 60]], ['drive.crossMax.*', [40, 120]],
   ['drive.sealBonus', [0, 1.2]], ['drive.sealedHunt', [0, 1.5]], ['drive.sealedHome.*', [0, 1.2]], ['drive.sealedCaution.*', [0, 0.5]], ['drive.sealedFocus', [1, 3]], ['drive.kitlessAttack.*', [0, 0.8]], ['drive.hardKit.*', [0, 4]], ['drive.reinforceHp.*', [0, 1000]],
   ['drive.spoilsTarget.*', [0, 1.5]], ['drive.finishTrapped', [0, 2]],
   ['drive.dockShot.*', [0, 1]], ['drive.dockDefend', [0, 0.8]], ['drive.dockMinRange', [4.5, 12]], ['drive.dockRollSec', [0.3, 4]], ['drive.stormLead.*', [0, 40]], ['drive.sdHold.*', [0, 1.5]], ['drive.tipSec', [0, 60]], ['drive.barrierLead.*', [0, 60]], ['drive.shutInRange.*', [0, 40]],
@@ -857,7 +863,7 @@ const RANGE_RULES: [string, [number, number]][] = [
   ['gunSkill.*.recoilComp', [0, 1]], ['gunSkill.*.burstShots', [2, 30]], ['gunSkill.*.burstPause', [0.1, 0.8]], ['gunSkill.*.sprayRange', [5, 40]],
   ['team.focus', [0, 1.5]], ['team.groupPush', [0, 1]], ['team.assistM', [15, 90]], ['team.assistSec', [1, 10]],
   ['team.assistScore', [0.3, 1.5]], ['team.regroupM', [6, 30]], ['team.regroupScore', [0.3, 1.6]], ['team.defendMin', [2, 5]], ['team.defendBias', [0, 1]],
-  ['heal.stock.*', [0, 3]], ['heal.stockAt.*', [100, 1200]], ['heal.stockPer', [150, 1000]], ['heal.stockMax', [1, 4]],
+  ['heal.stock.*', [0, 3]], ['heal.stockAt.*', [100, 1200]], ['heal.stockPer', [150, 1000]], ['heal.stockMax', [1, 4]], ['heal.richAt', [600, 4000]], ['heal.richMax.*', [1, 6]],
   ['heal.safeHp.*', [30, 95]], ['heal.quietSec', [0.5, 6]], ['heal.midFight.*', [0, 1]], ['heal.fightHp.*', [15, 90]], ['heal.burst', [15, 80]],
   ['heal.burstHp', [0, 50]], ['heal.pressHp', [0, 80]], ['heal.openDist', [15, 70]], ['heal.fightShield.*', [-1, 60]], ['heal.reloadWeight.*', [0, 1]],
   ['heal.reloadSlack', [-0.5, 1]], ['heal.coverFirst.*', [0, 1]], ['heal.hideSec', [0.5, 6]], ['heal.reHealSec', [0, 20]], ['heal.pressLead', [0, 80]], ['heal.punishHp', [0, 100]], ['heal.hideM', [1, 10]], ['heal.detourM', [0, 40]], ['heal.restock.*', [0, 1]],

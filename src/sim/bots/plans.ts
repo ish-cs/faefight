@@ -74,6 +74,8 @@ export type Needs = {
   smokes?: number; flashes?: number;
   /** Heals to carry (medkits + heal potions; HealParams stock). */
   medkits?: number; steel?: boolean; genLevel?: number;
+  /** No respawn left (sudden death, or my bunker sealed): nothing whose value needs a respawn (gun locks). */
+  noRespawn?: boolean;
   /** Metal plugs wanted in the kit (drive.hardKit): buy metal while fewer metal/steel than `kit`, at this many metal prices of cash (0 = no). */
   hardKit?: number;
   /** discipline.cheapKit: short of a kit the cash doesn't cover in metal (or steel), buy wood plugs (never block a seal). */
@@ -208,7 +210,7 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   // Rich: invest in the generator, then lock the favourite gun so a death doesn't leave me unarmed.
   if (genPrice !== null && cash >= 3 * genPrice) return 'genUpgrade';
   const fav = GUNS.find((g) => inv.weapons[g]);
-  if (fav && !p.locked.includes(fav) && cash >= 2 * lockPrice(fav)) return lockItem(fav);
+  if (fav && !needs.noRespawn && !p.locked.includes(fav) && cash >= 2 * lockPrice(fav)) return lockItem(fav);
   return null;
 }
 

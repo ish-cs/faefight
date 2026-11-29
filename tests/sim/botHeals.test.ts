@@ -96,7 +96,8 @@ describe('bot healing decisions (heal.ts)', () => {
   test('heal stock grows with cash', () => {
     expect(healStock(HEAL.stockAt.pro - 1, 'pro', HEAL)).toBe(0);
     expect(healStock(HEAL.stockAt.pro, 'pro', HEAL)).toBe(HEAL.stock.pro);
-    expect(healStock(1e6, 'pro', HEAL)).toBe(HEAL.stockMax);
+    expect(healStock(1e6, 'pro', HEAL)).toBe(HEAL.richMax.pro);
+    expect(healStock(HEAL.richAt - 1, 'pro', HEAL)).toBeLessThanOrEqual(HEAL.stockMax);
   });
 
   test('shopping: heals come right after the seal kit, before building pieces', () => {

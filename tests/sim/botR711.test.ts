@@ -241,7 +241,7 @@ describe('fix 3b / 4b: no standing still on a bag out of reach, or on a bridge t
     expect(PARAM_RANGES['drive.tipSec']).toBeDefined();
     const mk = (stand: number[]) => {
       const b = bot('pro');
-      b.nav = { ...b.nav, nodeAt: () => -1, standNodes: () => stand, nodes: [{ center: at(40, 0), groundY: 2, radius: 20 }] };
+      b.nav = { ...b.nav, nodeAt: () => -1, standNodes: () => stand, nodes: [{ center: at(40, 0), groundY: 2, radius: 20 }], safeDir: (d: Vec3) => d };
       b.goTo = (p: Vec3) => ({ dir: v3(Math.sign(p.x), 0, 0) });
       return b;
     };
@@ -273,7 +273,7 @@ describe('fix 3b / 4b: no standing still on a bag out of reach, or on a bridge t
     }) as never;
     const mk = () => {
       const b = bot('pro');
-      b.nav = { ...b.nav, nodeAt: () => -1, standNodes: () => [0], nodes: [{ center: at(40, 0), groundY: 2, radius: 20 }] };
+      b.nav = { ...b.nav, nodeAt: () => -1, standNodes: () => [0], nodes: [{ center: at(40, 0), groundY: 2, radius: 20 }], safeDir: (d: Vec3) => d };
       b.goTo = (p: Vec3) => ({ dir: v3(Math.sign(p.x), 0, 0) });
       return b;
     };
