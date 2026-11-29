@@ -31,6 +31,8 @@ export type SearchConfig = {
   priorRule: number;
   /** Macros to consider (default: all legal ones). */
   macros?: readonly Macro[];
+  /** Candidates to try instead of `candidates()` (the policy dataset passes policy.ts policyCandidates). */
+  cands?: readonly StrategicIntent[];
   /** Difficulty a human seat plays as inside the fork (a human gives no inputs there). */
   humanAs: Exclude<Difficulty, 'userproxy'>;
 };
@@ -156,7 +158,7 @@ export class MacroSearch {
     this.cfg = { ...SEARCH_DEFAULT, ...cfg };
     const brain = m.botBrain(id) as Brain | null;
     this.rule = brain?.strategicIntent?.macro ?? null;
-    this.cands = candidates(start, id, brain, this.cfg);
+    this.cands = this.cfg.cands ? [...this.cfg.cands] : candidates(start, id, brain, this.cfg);
     if (!this.cands.length) throw new Error(`MacroSearch: no legal macro for player ${id}`);
     const k = this.cands.length, ri = this.cands.findIndex((c) => c.macro === this.rule);
     this.prior = this.cands.map((_, i) => (ri < 0 ? 1 / k : i === ri ? this.cfg.priorRule + (1 - this.cfg.priorRule) / k : (1 - this.cfg.priorRule) / k));

@@ -41,6 +41,10 @@ export type CognitionParams = {
   live: Record<Difficulty, number>;
   commitSec: Record<Difficulty, number>;
   bias: Record<Macro, Partial<Record<IntentGoal, number>>>;
+  /** ≥ 0.5 = the learned macro policy (policy.ts, P4) picks the plan and it drives; < 0.5 = shadow (picked, shown only). */
+  policy: Record<Difficulty, number>;
+  /** How long a policy plan holds before the policy looks again (s). */
+  policySec: Record<Difficulty, number>;
 };
 
 /** Goal bias of an intent (0 for goals the macro doesn't name). */
@@ -83,6 +87,8 @@ export type RivalBrief = {
   /** Seen fighting someone else lately. */
   busy: boolean;
   onMyIsland: boolean;
+  /** Extra facts the learned policy reads (policy.ts features; decide ignores them). */
+  kills?: number; dist?: number; scaffolds?: number; seenHp?: number | null; away?: boolean;
 };
 
 /** What the rule commander decides from (plain data; bot.ts commandFacts builds it). */
@@ -109,6 +115,8 @@ export type CommandFacts = {
   /** HP (+ shield) under which, hurt lately, it's time to break off and heal (heal.safeHp). */
   healAt: number;
   rivals: RivalBrief[];
+  /** My own scoreboard line, for the learned policy (decide ignores it). */
+  me?: { kills: number; deaths: number };
 };
 
 const HURT_FRESH_SEC = 3;
