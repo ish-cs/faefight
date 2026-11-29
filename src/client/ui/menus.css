@@ -1,0 +1,292 @@
+/*
+ * Out-of-match screens, pass 2 ("command deck"): main menu, lobby, join states, end screen.
+ * Imported right after skin.css (main.ts), so equal-specificity rules here win. Tokens: tokens.css.
+ * Same class names and test ids as before; new classes are prefixed home- / lobby- / end-.
+ */
+
+/* ============================================================================================
+ * Backdrop: the painted harbor lives on a fading layer, so a live 3D title scene (body.title-scene,
+ * owned by src/client/title) can cross-fade in behind the menu without a pop.
+ * ========================================================================================== */
+.menu { background: transparent; isolation: isolate; }
+.menu::before {
+  content: ""; position: fixed; inset: 0; z-index: 0; pointer-events: none;
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 420 300' fill='none' stroke='%23ff6a1f' stroke-opacity='.3' stroke-width='3'%3E%3Cpath d='M60 300V70h26v230M60 70l26-26 26 26M86 44v-20M30 70h330M30 70l56-46 274 46M100 70l40 40M140 70l40 40M180 70l40 40M220 70l40 40M260 70l40 40M300 70v50M300 120h-10v30h20v-30z'/%3E%3Cpath d='M60 120h26M60 170h26M60 220h26M60 270h26M60 120l26 50M86 170l-26 50M60 220l26 50'/%3E%3C/svg%3E") right 2vw bottom 30vh / min(26vw, 420px) auto no-repeat,
+    repeating-linear-gradient(0deg, rgba(150, 210, 228, 0.045) 0 1px, transparent 1px 72px),
+    repeating-linear-gradient(90deg, rgba(150, 210, 228, 0.045) 0 1px, transparent 1px 72px),
+    radial-gradient(22vmax 3vmax at 84% 71%, rgba(255, 150, 70, 0.45), transparent 70%),
+    radial-gradient(60vmax 30vmax at 84% 70%, rgba(255, 120, 40, 0.45), transparent 62%),
+    radial-gradient(50vmax 30vmax at 12% 8%, rgba(31, 201, 182, 0.2), transparent 70%),
+    linear-gradient(180deg, #08202e 0%, #10394c 42%, #4b3328 62%, #b4542a 69.8%, #0d3646 70%, #0a2a38 78%, #04121b 100%);
+  transition: opacity 1.2s var(--ease-out);
+}
+/* Grain + a vignette that keeps the cards readable over a bright live scene. */
+.menu::after {
+  position: fixed; z-index: 0;
+  background: var(--noise), radial-gradient(130% 100% at 50% 45%, transparent 45%, rgba(4, 11, 17, 0.55) 100%);
+}
+body.title-scene .menu::before { opacity: 0; }
+body.title-scene .menu::after { background: var(--noise), radial-gradient(120% 95% at 50% 50%, rgba(4, 11, 17, 0.15) 30%, rgba(4, 11, 17, 0.7) 100%); }
+
+/* ============================================================================================
+ * Main menu
+ * ========================================================================================== */
+.menu.home { align-items: safe center; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-5) var(--gutter); box-sizing: border-box; }
+.home-card {
+  width: min(1120px, 100%); min-width: 0; box-sizing: border-box; padding: 26px 30px 16px; text-align: left;
+  display: flex; flex-direction: column; gap: var(--sp-4);
+}
+/* Header: wordmark left, utility buttons right. */
+.home-head { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--sp-4); flex-wrap: wrap; }
+.home-brand { min-width: 0; }
+.menu .home-head h1 { margin: 0; font-size: clamp(60px, 7.2vw, 104px); line-height: 0.8; }
+.menu .home-head .tag { margin: 10px 0 0; font-size: var(--fs-sm); letter-spacing: 0.34em; }
+.home-head .menu-btns { margin: 0 0 4px; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.menu .home-head .menu-btns .btn { min-width: 0; min-height: 36px; padding: 0 14px; font-size: 15px; --cut: 7px; --btn-bg: rgba(4, 11, 17, 0.55); --btn-bg-hover: var(--c-ink-600); }
+.home-head .menu-btns .btn svg { width: 16px; height: 16px; }
+.menu .home-head .menu-btns .btn:not(:has(svg))::before { content: ""; width: 16px; } /* keep icon rhythm if one has none */
+
+.home-body { display: grid; grid-template-columns: minmax(0, 1.22fr) minmax(0, 1fr); gap: var(--sp-4); align-items: stretch; }
+.home-side { display: flex; flex-direction: column; gap: var(--sp-4); min-width: 0; }
+.home-panel {
+  --tone: var(--c-orange);
+  position: relative; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-3); padding: 16px 18px 18px;
+  background: linear-gradient(180deg, rgba(4, 11, 17, 0.5), rgba(4, 11, 17, 0.32)); border: 1px solid var(--c-line); border-radius: var(--r-sm);
+  box-shadow: inset 0 3px 0 var(--tone), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  animation: ui-pop var(--dur-3) var(--ease-out) both;
+}
+.home-online { --tone: var(--c-teal); animation-delay: 50ms; }
+.home-modes { --tone: var(--c-ink-400); animation-delay: 100ms; flex: 1; }
+.home-panel-head { display: flex; align-items: baseline; gap: var(--sp-3); }
+.home-kicker { font-family: var(--ff-display); font-weight: 800; font-size: var(--fs-xs); letter-spacing: var(--track-label); text-transform: uppercase; color: var(--tone); }
+.home-title { margin: 0; font-family: var(--ff-display); font-weight: 900; font-size: var(--fs-xl); line-height: 1; letter-spacing: 0.02em; text-transform: uppercase; color: var(--c-text); }
+
+/* Solo: map (thumbnail + picker), bots, difficulty tiles that start the match, game settings. */
+.home-map { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
+.home-map .map-thumb { width: 104px; height: 58px; border-radius: var(--r-xs); border-color: var(--c-line-strong); background: var(--c-ink-950); }
+.home-map .map-thumb.random span { font-family: var(--ff-display); font-weight: 900; font-size: 30px; color: var(--c-yellow); }
+.menu .home-map .map-row { margin: 0; flex: 1; min-width: 0; flex-direction: column; align-items: flex-start; gap: 6px; }
+.menu .home-map .map-picker { max-width: 100%; flex-wrap: wrap; }
+.row-label, .menu .home-panel .qol-seg > span { font-family: var(--ff-display); font-weight: 800; font-size: var(--fs-xs); letter-spacing: var(--track-label); text-transform: uppercase; color: var(--c-text-dim); }
+.menu .home-panel .qol-seg { margin: 0; justify-content: flex-start; }
+.menu .home-panel .qol-seg > span { width: 104px; }
+.menu .home-panel .label { justify-content: flex-start; }
+.menu .home-panel .label::before { display: none; }
+.menu .home-panel .label::after { max-width: none; }
+.menu .play-label { margin-top: 2px; }
+.menu .home-solo .play { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-2); margin: 0; }
+.menu .play .btn.diff {
+  --stripe: var(--c-teal);
+  flex-direction: column; align-items: flex-start; justify-content: flex-end; gap: 5px; min-width: 0; min-height: 84px; padding: 12px 14px 12px 16px; --cut: 11px;
+  box-shadow: inset 4px 0 0 var(--stripe), inset 0 0 0 1px var(--btn-ring), inset 0 -3px 0 rgba(0, 0, 0, 0.32);
+}
+.menu .play .btn.diff-medium { --stripe: var(--c-yellow); }
+.menu .play .btn.diff-hard { --stripe: var(--c-orange); }
+.menu .play .btn.diff-pro { --stripe: var(--c-red); }
+.menu .play .btn.diff.primary { --stripe: rgba(0, 0, 0, 0.28); }
+.diff-name { font-size: 27px; line-height: 0.9; }
+.diff-sub { font-family: var(--ff-body); font-weight: 600; font-size: var(--fs-xs); letter-spacing: 0; text-transform: none; opacity: 0.72; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.menu .play .btn.diff:hover:not(:disabled) { transform: translateY(-2px); }
+.menu .home-panel .gs-toggle { align-self: flex-start; margin: 2px 0 0; }
+.menu .home-panel .game-settings { margin: 0; max-width: none; background: rgba(4, 11, 17, 0.4); border-color: var(--c-line); border-radius: var(--r-xs); animation: ui-pop var(--dur-2) var(--ease-out) both; }
+
+/* Online: name, host, or-divider, code + join. */
+.menu .home-online .online { margin: 0; padding: 0; border: 0; gap: var(--sp-2); align-items: stretch; }
+.menu .home-online .online.qol-invited { padding: 12px; }
+.menu .home-online .online-row { max-width: none; }
+.menu .home-online .online-row .btn { min-width: 138px; }
+.menu .home-online .online .label { margin: 0; }
+.online-or { display: flex; align-items: center; gap: var(--sp-2); margin: 4px 0 0; font-family: var(--ff-display); font-weight: 700; font-size: var(--fs-xs); letter-spacing: var(--track-label); text-transform: uppercase; color: var(--c-text-faint); }
+.online-or::after { content: ""; flex: 1; height: 1px; background: var(--c-line); }
+.text-in[aria-invalid="true"] { border-color: var(--c-red); box-shadow: inset 0 2px 0 rgba(0, 0, 0, 0.3), 0 0 0 3px rgba(255, 68, 54, 0.22); }
+
+/* Modes: practice + watch bots rows. */
+.home-modes .practice-play { display: flex; align-items: center; gap: var(--sp-3); margin: 0; justify-content: flex-start; flex-wrap: wrap; }
+.home-modes .practice-play .btn { min-width: 138px; }
+.home-modes .practice-play > span { font-size: var(--fs-sm); color: var(--c-text-dim); }
+.watch-sel {
+  -webkit-appearance: none; appearance: none; min-height: 42px; padding: 0 30px 0 12px; cursor: pointer;
+  font-family: var(--ff-display); font-weight: 800; font-size: 15px; letter-spacing: 0.05em; text-transform: uppercase;
+  background: var(--c-ink-900) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23f5efe4' stroke-opacity='.7' stroke-width='2'/%3E%3C/svg%3E") right 10px center / 11px auto no-repeat;
+}
+.watch-sel:focus-visible { outline: none; border-color: var(--c-orange); box-shadow: var(--focus); }
+
+/* Status strip: fixed height (text coming and going never moves anything), tone by data-tone. */
+.menu .loading, .lobby-card .lobby-status {
+  display: flex; align-items: center; gap: var(--sp-2); min-height: 22px; margin: 0; font-weight: 600; color: var(--c-text-dim);
+}
+.menu .loading:empty { visibility: hidden; }
+.menu .loading[data-tone="busy"], .lobby-status[data-tone="busy"] { color: var(--c-yellow); }
+.menu .loading[data-tone="error"] { color: #ffb3ab; }
+.menu .loading[data-tone="busy"]::before, .lobby-status[data-tone="busy"]::before, .btn.is-busy::before {
+  content: ""; flex: none; width: 13px; height: 13px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent;
+  animation: ui-spin 0.7s linear infinite;
+}
+.menu .loading[data-tone="error"]::before {
+  content: "!"; flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: var(--r-xs);
+  font-family: var(--ff-display); font-weight: 900; font-size: 13px; color: var(--c-ink-950); background: var(--c-red);
+}
+@keyframes ui-spin { to { transform: rotate(360deg); } }
+/* The control that started the load stays bright with a spinner; the rest dim (disabled). */
+.btn.is-busy:disabled { opacity: 1; filter: none; cursor: progress; }
+.btn.is-busy::before { position: absolute; top: 10px; right: 12px; }
+.menu .play .btn.diff.is-busy::before { top: 12px; right: 14px; }
+.menu .home-card.busy { cursor: progress; }
+
+.menu .home-card .keys { margin: 0; padding-top: 10px; text-align: center; font-size: var(--fs-xs); line-height: 1.7; }
+
+/* Short windows (laptops at 720): tighter. */
+@media (max-height: 800px) {
+  .home-card { padding: 20px 26px 12px; gap: var(--sp-3); }
+  .menu .home-head h1 { font-size: clamp(56px, 6vw, 80px); }
+  .menu .home-head .tag { margin-top: 8px; }
+  .home-panel { padding: 13px 16px 14px; gap: 10px; }
+  .menu .play .btn.diff { min-height: 70px; }
+  .home-map .map-thumb { width: 88px; height: 50px; }
+  .menu .home-card .keys { padding-top: 6px; line-height: 1.55; }
+}
+/* Narrow: one column; header stacks. */
+@media (max-width: 860px) {
+  .home-body { grid-template-columns: minmax(0, 1fr); }
+  .home-head { flex-direction: column; align-items: flex-start; }
+  .home-head .menu-btns { justify-content: flex-start; }
+}
+@media (max-width: 520px) {
+  .menu.home { padding: var(--sp-3) var(--gutter); }
+  .home-card { padding: 20px 16px 12px; }
+  .menu .home-head h1 { font-size: 58px; }
+  .menu .home-head .tag { letter-spacing: 0.2em; }
+  .menu .home-solo .play { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .home-map { flex-direction: column; align-items: stretch; }
+  .home-map .map-thumb { width: 100%; height: 96px; }
+  .menu .home-online .online-row { flex-direction: column; }
+  .menu .home-online .online-row .btn { width: 100%; }
+  .menu .home-panel .qol-seg { flex-wrap: wrap; }
+  .menu .home-panel .qol-seg > span { width: auto; }
+  .home-modes .practice-play .btn { flex: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .menu::before { transition: none; }
+  .home-panel, .menu .home-panel .game-settings { animation: none; }
+  .menu .loading[data-tone="busy"]::before, .lobby-status[data-tone="busy"]::before, .btn.is-busy::before { animation-duration: 2s; }
+}
+
+/* Solo: game settings toggle + one-line summary, pinned to the panel's bottom edge. */
+.gs-row-menu { display: flex; align-items: center; gap: var(--sp-3); margin-top: auto; padding-top: var(--sp-2); border-top: 1px solid var(--c-line); min-width: 0; }
+.menu .gs-row-menu .gs-toggle { margin: 0; flex: none; }
+.gs-summary { min-width: 0; font-size: var(--fs-sm); font-weight: 600; color: var(--c-text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.menu .home-panel .game-settings:not([hidden]) { margin-top: calc(-1 * var(--sp-1)); }
+@media (min-height: 860px) { .menu .play .btn.diff { min-height: 100px; } .diff-name { font-size: 30px; } }
+@media (max-width: 520px) {
+  .home-head .menu-btns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
+  .menu .home-head .menu-btns .btn { padding: 0 6px; font-size: 13px; gap: 5px; }
+  .gs-row-menu { flex-wrap: wrap; }
+  .gs-summary { white-space: normal; }
+}
+
+/* ============================================================================================
+ * Lobby
+ * ========================================================================================== */
+.menu.lobby { padding: 12px var(--gutter); box-sizing: border-box; }
+.lobby-card { min-width: 0; text-align: left; gap: 0; }
+@media (min-width: 980px) { .lobby-card { width: min(var(--lobby-w), 100%); } }
+/* Header: kicker + title + hint | invite code. */
+.lobby-head { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--sp-4); flex-wrap: wrap; padding-bottom: var(--sp-3); margin-bottom: var(--sp-3); border-bottom: 1px solid var(--c-line); }
+.lobby-titles { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
+.lobby-kicker { font-family: var(--ff-display); font-weight: 800; font-size: var(--fs-xs); letter-spacing: var(--track-label); text-transform: uppercase; color: var(--c-orange); }
+.menu.lobby .lobby-head h1, .lobby-card .lobby-head h1 { margin: 2px 0 6px; font-size: 52px; line-height: 0.85; }
+.lobby-card .lobby-hint { margin: 0; }
+.lobby-invite { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; min-width: 0; }
+.menu .lobby-invite > .label { justify-content: flex-end; }
+.menu .lobby-invite > .label::before { display: none; }
+.lobby-card .code-row { margin: 0; gap: var(--sp-2); flex-wrap: wrap; justify-content: flex-end; }
+.lobby-card .invite-code { font-size: 40px; padding: 4px 6px 2px 16px; }
+@media (max-height: 920px) { .lobby-card .lobby-head h1 { font-size: 42px; } .lobby-card .invite-code { font-size: 36px; } }
+/* Seats column: "Players  3 / 4". */
+.lobby-seats { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.seats-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+.menu .seats-head .label { justify-content: flex-start; }
+.menu .seats-head .label::before, .menu .seats-head .label::after { display: none; }
+.seat-count { font-family: var(--ff-display); font-weight: 800; font-size: var(--fs-md); letter-spacing: 0.06em; text-transform: uppercase; color: var(--c-text); font-variant-numeric: tabular-nums; }
+/* Seat rows: the player's colour as a left edge; your row teal; open seats dashed. */
+.seat { --seat: transparent; box-shadow: inset 4px 0 0 var(--seat); padding-left: 14px; transition: border-color var(--dur-2), background-color var(--dur-2); }
+.seat.me { border-color: rgba(31, 201, 182, 0.55); background: linear-gradient(90deg, rgba(31, 201, 182, 0.12), rgba(31, 201, 182, 0.03) 60%), var(--c-ink-900); }
+.seat.open { border-style: dashed; border-color: var(--c-line-strong); background: rgba(4, 11, 17, 0.35); }
+.tagpill.ready { background: rgba(31, 201, 182, 0.16); color: var(--c-teal-hi); }
+.tagpill.ready::before { content: "✓ "; }
+.tagpill.not-ready { background: rgba(255, 198, 46, 0.12); color: var(--c-yellow); }
+.tagpill.team { background: rgba(255, 255, 255, 0.07); color: var(--c-text); }
+/* Footer bar: status explains the Start button, right beside it. */
+.lobby-bar { display: flex; align-items: center; gap: var(--sp-4); margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: 1px solid var(--c-line); flex-wrap: wrap; }
+.lobby-card .lobby-bar .lobby-status { flex: 1 1 220px; min-width: 0; height: auto; min-height: 22px; margin: 0; }
+.lobby-card .lobby-bar .lobby-footer { flex: none; margin-left: auto; justify-content: flex-end; }
+.lobby-footer .btn.primary { min-height: 48px; font-size: 20px; padding: 0 24px; --cut: 11px; }
+.lobby-status[data-tone="warn"] { color: var(--c-yellow); }
+.lobby-status[data-tone="ok"] { color: var(--c-teal-hi); }
+.lobby-status[data-tone="ok"]::before { content: "✓"; font-weight: 900; }
+/* Guest's Ready toggle: teal when ready (not an off-palette green). */
+.lobby-footer .btn.primary.toggle.selected { --btn-bg: var(--c-teal); --btn-bg-hover: var(--c-teal-hi); --btn-fg: var(--c-on-teal); background: var(--btn-bg); color: var(--btn-fg); }
+/* Starting: the body dims and stops taking input while the map loads. */
+.lobby-card.is-loading .lobby-body { opacity: 0.55; pointer-events: none; transition: opacity var(--dur-3); }
+/* Chat: an empty state instead of a blank band. */
+.lobby-card .lobby-chat { margin-top: var(--sp-3); }
+.lobby-feed:empty::before { content: "No messages yet. Say hi, or type /help."; color: var(--c-text-faint); font-style: italic; }
+/* Narrow: header stacks, invite left-aligned, buttons span the bar. */
+@media (max-width: 979px) {
+  .lobby-invite { align-items: flex-start; }
+  .menu .lobby-invite > .label { justify-content: flex-start; }
+  .lobby-card .code-row { justify-content: flex-start; }
+  .lobby-card .lobby-seats { margin-bottom: var(--sp-3); }
+}
+@media (max-width: 520px) {
+  .lobby-card { padding-left: 14px; padding-right: 14px; }
+  .lobby-card .invite-code { font-size: 32px; letter-spacing: 0.1em; }
+  .lobby-card .lobby-bar .lobby-footer { width: 100%; flex-wrap: wrap; }
+  .lobby-card .lobby-bar .lobby-footer .btn { flex: 1 1 auto; }
+  .seat .seat-slider { flex: 1 1 200px; width: auto; min-width: 0; }
+  .seat { flex-wrap: wrap; height: auto; min-height: 46px; row-gap: 6px; }
+}
+
+/* Error card (join failed, lobby closed, match failed to start). */
+.lobby-card.lobby-error-card { width: min(480px, 100%); align-items: center; text-align: center; gap: var(--sp-3); padding: 34px 32px 28px; }
+.lobby-error-icon {
+  display: grid; place-items: center; width: 48px; height: 48px; font-family: var(--ff-display); font-weight: 900; font-size: 30px; color: var(--c-ink-950); background: var(--c-red);
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px); animation: ui-pop var(--dur-3) var(--ease-snap) both;
+}
+.lobby-error-card h1 { margin: 0; font-size: 44px; line-height: 0.9; }
+.lobby-error-card .lobby-error { margin: 0; font-size: var(--fs-md); line-height: var(--lh-body); color: var(--c-text-dim); }
+.lobby-error-card .btn.primary { min-width: 220px; margin-top: var(--sp-2); }
+
+/* ============================================================================================
+ * End screen: title slams in (skin.css), then the actions arrive one by one; main action biggest.
+ * ========================================================================================== */
+.hud .end-buttons > * { animation: ui-pop var(--dur-3) var(--ease-out) both; animation-delay: 320ms; }
+.hud .end-buttons > :nth-child(2) { animation-delay: 380ms; }
+.hud .end-buttons > :nth-child(3) { animation-delay: 440ms; }
+.hud .end-buttons > :nth-child(4) { animation-delay: 500ms; }
+.hud .end-buttons .btn.primary { min-height: 56px; padding: 0 30px; font-size: 23px; --cut: 12px; }
+.hud .end-wait { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--c-yellow); font-family: var(--ff-display); font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; }
+.hud .end-wait::before { content: ""; width: 13px; height: 13px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: ui-spin 0.7s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .hud .end-buttons > * { animation: none; } }
+/* Lobby map preview: a banner, not a 16:9 block, so the game settings stay in view on 720p windows. */
+@media (min-width: 980px) {
+  .lobby-side .map-thumb { aspect-ratio: auto; height: clamp(84px, 17vh, 170px); border-radius: var(--r-sm); border-color: var(--c-line-strong); }
+}
+.lobby-card .lobby-chat { border-top: 0; padding-top: 0; }
+
+/* Settings / How to play: show the Esc shortcut on the close button. */
+.set-close { display: inline-flex; align-items: center; gap: 8px; }
+.set-close::after {
+  content: "Esc"; display: inline-flex; align-items: center; height: 18px; padding: 0 4px; font-size: 11px; letter-spacing: 0.04em;
+  border: 1px solid currentColor; border-bottom-width: 2px; border-radius: var(--r-xs); opacity: 0.7;
+}
+
+/* Replays: same heading language as the other screens. */
+.menu .replays-card { min-width: 0; width: min(780px, 100%); box-sizing: border-box; }
+.menu .replays-head h2 { font-family: var(--ff-stencil); font-weight: 900; font-size: 52px; line-height: 0.85; letter-spacing: 0.02em; text-transform: uppercase; }
+.menu .replays-usage { font-family: var(--ff-display); font-weight: 700; font-size: var(--fs-xs); letter-spacing: var(--track-label); text-transform: uppercase; color: var(--c-text-faint); }
+.menu .replays-empty { padding: var(--sp-8) var(--sp-4); border: 1px dashed var(--c-line-strong); border-radius: var(--r-sm); color: var(--c-text-dim); text-align: center; }
+.menu .replay-title { font-family: var(--ff-display); font-weight: 800; font-size: var(--fs-lg); letter-spacing: 0.03em; text-transform: uppercase; }
+.menu.replays, .menu[data-testid="replays-screen"] { padding: var(--sp-5) var(--gutter); box-sizing: border-box; overflow-y: auto; align-items: safe center; }

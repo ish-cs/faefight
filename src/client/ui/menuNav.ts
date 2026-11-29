@@ -110,6 +110,13 @@ export function installMenuNav() {
   (window as { __menuNav?: boolean }).__menuNav = true;
 
   document.addEventListener('keydown', (e) => {
+    // Enter with nothing focused (menu screens only; in a match Enter is chat): focus the main action first.
+    if (e.key === 'Enter' && (document.activeElement === document.body || !document.activeElement) && !document.pointerLockElement) {
+      const screen = activeScreen();
+      const main = screen && !screen.closest('.hud') ? screen.querySelector<HTMLElement>('.btn.primary:not(:disabled)') : null;
+      if (main && visible(main)) { main.focus(); tick(); e.preventDefault(); }
+      return;
+    }
     const dir = KEY_DIR[e.key];
     if (!dir || e.altKey || e.ctrlKey || e.metaKey || e.defaultPrevented || document.pointerLockElement) return;
     if (document.querySelector('.keycap.listening')) return; // Settings is waiting for a key to bind

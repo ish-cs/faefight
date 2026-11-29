@@ -82,6 +82,24 @@ export class MapPicker {
   set disabled(d: boolean) { for (const b of this.buttons.values()) b.disabled = d; }
 }
 
+/** Fill a .map-thumb box with the map's thumbnail (Random: a "?" tile). Same image is kept on re-render. */
+export function renderMapThumb(box: HTMLElement, map: MapChoice) {
+  const url = mapThumbUrl(map);
+  box.dataset.map = map;
+  box.classList.toggle('random', !url);
+  if (!url) { box.replaceChildren(el('span', '', '?')); box.title = 'Random: a different map each match'; return; }
+  const prev = box.querySelector('img');
+  if (prev?.dataset.src === url) return;
+  const img = el('img');
+  img.alt = choiceName(map);
+  img.src = url;
+  img.dataset.src = url;
+  img.decoding = 'async';
+  img.onerror = () => { console.warn(`[lobby] map thumbnail missing: ${url}`); img.remove(); };
+  box.title = choiceName(map);
+  box.replaceChildren(img);
+}
+
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -110,6 +128,7 @@ export class LobbyUi {
   private teamRow = el('div', 'color-row team-row');
   private teamBtns = el('div', 'map-picker');
   private readyBtn: HTMLButtonElement | null = null;
+  private seatCount = el('span', 'seat-count');
   private ready = false;
   private settingsPanel: GameSettingsPanel;
   /** Slider stop per seat at the last render, so a re-render slides the thumb from where it was. */
@@ -128,7 +147,9 @@ export class LobbyUi {
       setTimeout(() => (copy.textContent = 'Copy'), 1500);
     };
     codeRow.append(codeEl, copy);
-    const hint = el('div', 'lobby-hint', actions ? 'Share the code. Friends pick Join game and type it in.' : 'Joined. The host picks the seats and starts the match.');
+    const hint = el('div', 'lobby-hint', actions ? 'Share the code. Friends pick Join game and type it in.' : 'The host picks the seats and starts the match.');
+    this.status.setAttribute('role', 'status');
+    this.status.setAttribute('aria-live', 'polite');
     const backBtn = el('button', 'btn small', actions ? 'Close lobby' : 'Leave');
     backBtn.onclick = back;
     backBtn.dataset.testid = 'lobby-back';
@@ -174,7 +195,24 @@ export class LobbyUi {
     side.append(this.mapRow, colorRow, this.teamRow, this.settingsPanel.root);
     const body = el('div', 'lobby-body');
     body.append(this.list, side);
-    this.card.append(el('h1', '', 'Lobby'), title, codeRow, hint, body, this.status, this.footer);
+    // Header: who you are here + title + hint on the left, the invite code on the right.
+    const head = el('header', 'lobby-head');
+    const titles = el('div', 'lobby-titles');
+    titles.append(el('span', 'lobby-kicker', actions ? 'Hosting' : 'Joined'), el('h1', '', 'Lobby'), hint);
+    const invite = el('div', 'lobby-invite');
+    invite.append(title, codeRow);
+    head.append(titles, invite);
+    // Seats with a header (count), then map / colour / settings.
+    const seatsHead = el('div', 'seats-head');
+    this.seatCount.dataset.testid = 'seat-count';
+    seatsHead.append(el('span', 'label', 'Players'), this.seatCount);
+    const seatsCol = el('div', 'lobby-seats');
+    seatsCol.append(seatsHead, this.list);
+    body.replaceChildren(seatsCol, side);
+    // Footer bar: status on the left (explains the Start button), actions on the right.
+    const bar = el('div', 'lobby-bar');
+    bar.append(this.status, this.footer);
+    this.card.append(head, body, bar);
     if (send) {
       // Below the buttons, fixed height: lines arriving never move anything.
       const box = el('div', 'lobby-chat');
@@ -218,7 +256,9 @@ export class LobbyUi {
       this.readyBtn.classList.toggle('selected', this.ready);
       this.readyBtn.setAttribute('aria-pressed', String(this.ready));
     }
-    if (!this.startBtn) { this.status.textContent = 'Waiting for host…'; delete this.status.dataset.testid; }
+    if (!this.startBtn) { this.status.textContent = 'Waiting for host…'; this.status.dataset.tone = this.ready ? 'ok' : 'info'; delete this.status.dataset.testid; }
+    const playing = slots.filter((s) => s.kind !== 'open' && !(s.kind === 'human' && s.spectator)).length;
+    this.seatCount.textContent = `${playing} / ${slots.length}${slots.length >= MAX_PLAYERS ? ' · full' : ''}`;
     // Seats are rebuilt on every change: keep keyboard focus on the same control.
     const focused = this.list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.testid : undefined;
     const prevStops = this.stops;
@@ -238,6 +278,9 @@ export class LobbyUi {
       }
       dot.dataset.testid = `seat-color-${i}`;
       row.classList.toggle('spectating', spectator);
+      row.classList.toggle('me', i === you);
+      row.classList.toggle('open', s.kind === 'open');
+      if (k !== null && !spectator) row.style.setProperty('--seat', hex(ISLAND_COLORS[k]));
       const name = el('span', 'seat-name');
       if (s.kind === 'human') {
         name.append(Object.assign(el('span', 'nick', s.name), { title: s.name }));
@@ -306,6 +349,7 @@ export class LobbyUi {
       // Teams mode: open seats are fine, bots take them at start.
       this.startBtn.disabled = players < 2 || (open > 0 && !teamMode);
       this.startBtn.textContent = startLabel(notReady);
+      this.status.dataset.tone = open > 0 && !teamMode ? 'warn' : players < 2 ? 'warn' : notReady > 0 ? 'warn' : 'ok';
       this.status.textContent = open > 0 && teamMode ? `${open} open seat${open > 1 ? 's' : ''} — bots fill them at start`
         : open > 0 ? `${open} open seat${open > 1 ? 's' : ''} — wait for friends or fill with bots`
         : players < 2 ? 'Add a seat: you are spectating, so at least 2 other players are needed'
@@ -318,26 +362,15 @@ export class LobbyUi {
   loading(mapName: string) {
     this.status.textContent = `Loading ${mapName}…`;
     this.status.dataset.testid = 'lobby-loading';
+    this.status.dataset.tone = 'busy';
+    this.card.classList.add('is-loading');
     if (this.mapSel) this.mapSel.disabled = true;
     this.settingsPanel.disabled = true;
     this.mapText.textContent = mapName;
   }
 
   private renderThumb(map: MapChoice) {
-    const url = mapThumbUrl(map);
-    this.thumb.dataset.map = map;
-    this.thumb.classList.toggle('random', !url);
-    if (!url) { this.thumb.replaceChildren(el('span', '', '?')); this.thumb.title = 'Random: a different map each match'; return; }
-    const prev = this.thumb.querySelector('img');
-    if (prev?.dataset.src === url) return;
-    const img = el('img');
-    img.alt = choiceName(map);
-    img.src = url;
-    img.dataset.src = url;
-    img.decoding = 'async';
-    img.onerror = () => { console.warn(`[lobby] map thumbnail missing: ${url}`); img.remove(); };
-    this.thumb.title = choiceName(map);
-    this.thumb.replaceChildren(img);
+    renderMapThumb(this.thumb, map);
   }
 
   /** Teams mode: Team 1…k buttons, yours highlighted. */
@@ -385,13 +418,19 @@ export class LobbyUi {
     while (this.feed.childElementCount > LOBBY_CHAT_LINES) this.feed.firstElementChild!.remove();
   }
 
-  /** Replace the lobby with an error and a Back button. */
-  error(message: string) {
-    this.card.replaceChildren(el('h1', '', 'Lobby'), Object.assign(el('div', 'lobby-error', message), { title: message }));
-    this.card.lastElementChild!.setAttribute('data-testid', 'lobby-error');
-    const back = el('button', 'btn', 'Back to menu');
-    back.onclick = () => location.reload();
-    this.card.append(back);
+  /** Replace the lobby with an error card (title + reason) and a Back button. */
+  error(message: string, title = "Couldn't join") {
+    const icon = el('div', 'lobby-error-icon', '!');
+    icon.setAttribute('aria-hidden', 'true');
+    const msg = Object.assign(el('div', 'lobby-error', message), { title: message });
+    msg.dataset.testid = 'lobby-error';
+    msg.setAttribute('role', 'alert');
+    const back = el('button', 'btn primary', 'Back to menu');
+    back.dataset.testid = 'lobby-error-back';
+    back.onclick = () => { back.disabled = true; back.classList.add('is-busy'); location.reload(); };
+    this.card.classList.add('lobby-error-card');
+    this.card.replaceChildren(icon, el('h1', '', title), msg, back);
+    queueMicrotask(() => back.focus({ preventScroll: true }));
   }
 
   remove() {
