@@ -911,7 +911,8 @@ export function fitDigest(d: BrainDigest): BrainDigest {
     () => d.seen.length > 4 && (d.seen = d.seen.slice(0, 4), true),
     () => { const z = d.scores.filter((s) => s[2] <= 0 && s[4]); for (const s of z) s.length = 4; return z.length > 0; },
     () => { d.scores = d.scores.filter((s) => s[2] > 0 || s[1] > 0); return true; },
-    () => { for (const s of d.scores) s[3] = s[3].slice(0, 3); return true; },
+    // Three factors at most, the rest summed into one 'other' (the breakdown still adds up to the score).
+    () => { for (const s of d.scores) if (s[3].length > 3) s[3] = [...s[3].slice(0, 2), ['other', Math.round(s[3].slice(2).reduce((a, [, v]) => a + v, 0) * 100) / 100]]; return true; },
     () => d.log.length > 2 && (d.log = d.log.slice(0, 2), true),
     () => { d.why = d.why.slice(0, 80); if (d.shop) d.shop.why = d.shop.why.slice(0, 40); return true; },
   ];

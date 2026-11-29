@@ -271,6 +271,7 @@ export type TeamParams = {
  * - crossBuyAt: with a crossing to make (a bridge I'd otherwise build), a hook comes before scaffolds from this much cash.
  * - crossWorth: ...when the decks it saves are worth this share of its price (Hard/PRO value it more: lower), or I'm
  *   chasing a sealed-out rival (Hard/PRO), or the far side is a ledge above mine (bots/bot.ts crossHook).
+ * - saveSec: Hard/PRO short of such a hook lay only the decks before hook reach and save for it this long per crossing.
  * - crossMax: hook over to an island I want but can't walk to once its near edge is this close to my eye (the hook
  *   reaches 26 m, the islands are 36 m apart: a few decks out first). Also what counts a rival as hook-reachable.
  * - crossInset: aim this far in from that island's edge (so I land on it, not on the cliff face).
@@ -287,6 +288,7 @@ export type HookParams = {
   buyAt: Record<Difficulty, number>;
   crossBuyAt: Record<Difficulty, number>;
   crossWorth: Record<Difficulty, number>;
+  saveSec: number;
   crossMax: number; crossInset: number;
   escapeHp: number; escapeNear: number; escapeMin: number;
   yankMin: number; yankMax: number; yankHigh: number; yankFalloff: number; yankRate: number;
@@ -622,7 +624,7 @@ export const TEAM: TeamParams = {
 export const HOOK: HookParams = {
   buyAt: D(1200, 450, 350, 300),
   crossBuyAt: D(Infinity, 160, 600, 110),
-  crossWorth: D(Infinity, 0.75, 0.4, 0.25),
+  crossWorth: D(Infinity, 0.75, 0.4, 0.25), saveSec: 45,
   crossMax: 25.5, crossInset: 2.5,
   escapeHp: 45, escapeNear: 20, escapeMin: 12,
   yankMin: 8, yankMax: 30, yankHigh: 2.5, yankFalloff: 1.2, yankRate: 0.6,
@@ -821,7 +823,7 @@ const RANGE_RULES: [string, [number, number]][] = [
   ['buildTuning.slotBackoffSec', [10, 90]], ['buildTuning.pushLead', [0, 80]], ['buildTuning.bridgeRetrySec', [0.2, 2]],
   ['buildTuning.bridgeStuckSec', [1, 10]], ['buildTuning.bridgeHoldSec', [5, 60]], ['buildTuning.laneBanSec', [20, 240]], ['buildTuning.freeSlots', [1, 4]],
   ['buildTuning.coverScore', [0.5, 1.5]], ['buildTuning.fortifyScore', [0.1, 1]],
-  ['hook.buyAt.*', [150, 1500]], ['hook.crossBuyAt.*', [90, 600]], ['hook.crossWorth.*', [0, 1.5]], ['hook.crossMax', [15, 26]], ['hook.crossInset', [1, 6]],
+  ['hook.buyAt.*', [150, 1500]], ['hook.crossBuyAt.*', [90, 600]], ['hook.crossWorth.*', [0, 1.5]], ['hook.saveSec', [0, 120]], ['hook.crossMax', [15, 26]], ['hook.crossInset', [1, 6]],
   ['hook.escapeHp', [0, 120]], ['hook.escapeNear', [8, 35]], ['hook.escapeMin', [6, 30]],
   ['hook.yankMin', [3, 15]], ['hook.yankMax', [15, 40]], ['hook.yankHigh', [1, 6]], ['hook.yankFalloff', [0.5, 3]],
   ['hook.yankRate', [0, 3]], ['hook.keepForTravel', [0, 2]], ['hook.releaseDist', [0, 8]],

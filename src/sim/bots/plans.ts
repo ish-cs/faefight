@@ -82,6 +82,8 @@ export type Needs = {
   grapple?: 'cross' | 'rich';
   /** With grapple 'cross': decks to lay before the hook reaches the far side (their cash is kept back from the hook). */
   hookPreDecks?: number;
+  /** With grapple 'cross': short of the hook, lay only hookPreDecks decks and keep the rest of the cash for it. */
+  hookSave?: boolean;
   /** Spike traps to carry (on top of the ones standing). */
   traps?: number;
   /** Pieces wanted for building (fortifications, combat cover, bridge walls) on top of the seal kit. */
@@ -157,7 +159,11 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   if (heals === 0 && (needs.medkits ?? 0) > 0 && room('medkit') && cash >= MEDKIT.price + deckCost) return 'medkit';
   // A hook for a crossing when the cash covers it and the decks still to lay before it reaches (never saved up for:
   // short of that, the decks come first and the hook on a later visit).
-  if (needs.grapple === 'cross' && !inv.grapples && room('grapple') && cash >= GRAPPLE.price + (needs.hookPreDecks ?? 0) * PIECES.scaffold.price) return 'grapple';
+  if (needs.grapple === 'cross' && !inv.grapples && room('grapple')) {
+    const pre = needs.hookPreDecks ?? 0;
+    if (cash >= GRAPPLE.price + pre * PIECES.scaffold.price) return 'grapple';
+    if (needs.hookSave) return (inv.pieces.scaffold ?? 0) < pre && room('scaffold') && cash >= PIECES.scaffold.price ? 'scaffold' : null;
+  }
   if ((inv.pieces.scaffold ?? 0) < needs.scaffolds + (needs.build?.scaffold ?? 0) && room('scaffold')) return cash >= PIECES.scaffold.price ? 'scaffold' : null;
   // Otherwise right after the decks (before the seal kit): a strong player never heads out without one.
   if (heals === 0 && (needs.medkits ?? 0) > 0 && room('medkit') && cash >= MEDKIT.price) return 'medkit';
