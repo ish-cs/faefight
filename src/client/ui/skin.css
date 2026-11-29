@@ -291,21 +291,6 @@
 .swatch { border-radius: var(--r-xs); }
 .swatch.on { border-color: var(--c-text); box-shadow: 0 0 0 2px var(--c-ink-950), 0 0 0 4px var(--c-orange); }
 
-/* ---- loading screen (markup + first-paint CSS in index.html) ---- */
-.ld { font-family: var(--ff-body); background: radial-gradient(70vmax 40vmax at 80% 85%, rgba(255, 120, 40, 0.35), transparent 60%), linear-gradient(180deg, #0a2535 0%, #0d3346 55%, #06161f 100%); }
-.ld::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(0deg, rgba(150, 210, 228, 0.04) 0 1px, transparent 1px 72px), repeating-linear-gradient(90deg, rgba(150, 210, 228, 0.04) 0 1px, transparent 1px 72px); pointer-events: none; }
-.ld-glow.a { background: var(--c-teal); opacity: 0.16; }
-.ld-glow.b { background: var(--c-orange); opacity: 0.2; }
-.ld-mark { font-family: var(--ff-stencil); font-weight: 900; font-size: clamp(64px, 12vw, 132px); letter-spacing: 0.02em; text-transform: uppercase; line-height: 0.85; text-shadow: 0 5px 0 rgba(0, 0, 0, 0.35); }
-.ld-mark::after { content: "FIGHT"; color: var(--c-orange); }
-.ld-tag { margin-top: 16px; font-family: var(--ff-display); font-weight: 700; font-size: 15px; letter-spacing: 0.34em; color: var(--c-text-dim); }
-.ld-bar { margin-top: 40px; height: 10px; border-radius: 0; background: var(--c-ink-950); box-shadow: inset 0 0 0 1px var(--c-line-strong); transform: skewX(-18deg); }
-.ld-fill { border-radius: 0; background: repeating-linear-gradient(-45deg, rgba(0, 0, 0, 0.2) 0 6px, transparent 6px 12px), linear-gradient(90deg, var(--c-orange), var(--c-yellow)); box-shadow: 0 0 16px rgba(255, 106, 31, 0.55); }
-.ld-meta { font-family: var(--ff-display); font-weight: 800; font-size: 14px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--c-text-dim); }
-.ld-pct { color: var(--c-yellow); }
-.ld-tip { font-size: 16px; font-weight: 500; color: var(--c-text); }
-.ld-tip b { font-family: var(--ff-display); font-weight: 900; font-size: 13px; letter-spacing: 0.3em; color: var(--c-orange); }
-
 /* =============================================================================================
  * HUD: solid backplates (no blur over the canvas), heavy display numerals and text shadows so it
  * reads over bright sand/water/sky and dark storm scenes alike.
