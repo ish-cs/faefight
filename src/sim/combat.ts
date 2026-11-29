@@ -83,7 +83,7 @@ export function pelletDir(yaw: number, pitch: number, coneDeg: number, seed: num
 }
 
 /** Extra hit-event detail: which body part, where it landed, what did it (client fx). */
-export type HitInfo = { part?: 'head' | 'body'; pos?: Vec3; weapon?: string; /** Range falloff multiplier, present only when < 1. */ falloff?: number };
+export type HitInfo = { part?: 'head' | 'body'; pos?: Vec3; weapon?: string; /** Sentry turret that fired it (sim/turrets.ts): the client points the hit marker at it, not at its owner. */ turret?: number; /** Range falloff multiplier, present only when < 1. */ falloff?: number };
 
 /**
  * Every damage path (bullets, fists, grenades, charges, rockets, falls, debug) ends here. The shield soaks

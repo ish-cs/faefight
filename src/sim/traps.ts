@@ -31,7 +31,7 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000;
 const rv = (v: Vec3): Vec3 => v3(r2(v.x), r2(v.y), r2(v.z));
 
 /** Explosion events (combat) that hurt traps: radius of each kind. */
-const BLAST_R: Record<string, number> = { grenade: GRENADE.radius, rocket: ROCKET.radius, charge: CHARGE.radius + 1, barrel: 5, propane: 4.6 };
+export const BLAST_R: Record<string, number> = { grenade: GRENADE.radius, rocket: ROCKET.radius, charge: CHARGE.radius + 1, barrel: 5, propane: 4.6 };
 
 /** Local frame of a trap: a = across (right), b = out of a wall / along the plate (forward), y = up. */
 function local(t: Pick<TrapNet, 'pos' | 'rotY'>, at: Vec3): { a: number; b: number; y: number } {
