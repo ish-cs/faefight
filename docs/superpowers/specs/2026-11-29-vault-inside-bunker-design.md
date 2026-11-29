@@ -25,8 +25,10 @@ loss, but a fast, prepared one can grab a stored charge and blow the seal inside
 - **Seal rules unchanged:** the safe is not in the seal grid (it only covers dead-end floor at the back).
 - **Old vault spot** (8 m in front of the island centre) becomes the "yard spot": the bots' heal walk and their econ
   sandbag cover keep using it, to keep bot behaviour drift small.
-- **Bots:** Hard/PRO keep one charge and one medkit stored when they can afford it (VaultParams.stashCharge /
-  stashMed / stashAt); vault trips walk into the bunker; a bank/stash trip is off while the home bunker is sealed (cash
+- **Bots (user correction 2026-11-29: all tiers):** every tier may keep one charge and one medkit stored when it can
+  afford it; tiers differ in judgement: a per-life chance of thinking ahead (VaultParams.stashCharge Easy 0.15 /
+  Medium 0.45 / Hard 0.85 / PRO 1; stashMed similar; stashAt by tier) and reaction time on a trapped respawn
+  (grabSec 2.5 / 1.2 / 0.4 / 0 s); vault trips walk into the bunker; a bank/stash trip is off while the home bunker is sealed (cash
   only remotely); trapped with a stored charge and none carried → withdraw it (plus a medkit) at once, then the usual
   escape (blast the plug, hide on the far side).
 - Old replays play back on their own build (the replay header carries `build`, same as every earlier map change).
