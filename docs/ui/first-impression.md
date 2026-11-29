@@ -90,6 +90,25 @@ screen" = the backdrop's first frame behind the menu. Times in ms.
   the 520 ms fade. Warm loads on a slow network are faster: hashed assets are `immutable`, so no revalidation round trips.
 - The video starts downloading once the menu is shown (it doesn't delay the menu); +2.0 MB on a cold load.
 
+## Re-measured on top of the lobby pass (main cbccb655 + lobby, 2026-11-29)
+
+Same harness, 3 runs per cell. Before = the lobby build with prod headers. After = this branch with `vercel.json`.
+The machine load average was 15–30 during these runs (other jobs), so absolute times are higher than in the table above.
+
+| | interactive | title on screen | requests | KB (12 s) | longest task | tasks / frame gaps after reveal |
+|---|---|---|---|---|---|---|
+| unthrottled cold | 844 → 1313 | – → 1432 | 31 → 35 | 2465 → 4546 | 80 → 208 | 0 / 0 in 2 of 3 runs (see below) |
+| unthrottled warm | 846 → 1374 | – → 1557 | 31 → 34 (0 revalidations) | 7 → 1 | 64 → 280 | 0 / 0 |
+| Fast 4G cold | 1472 → 1773 | – → 2304 | 31 → 35 | 2465 → 4546 | 162 → 144 | 0 / 0 |
+| Fast 4G warm | 1334 → 1447 | – → 1558 | 31 → 34 (0 revalidations) | 7 → 1 | 127 → 186 | 0 / 0 |
+
+- The title layers onto the lobby pass's fading `.menu::before`: `reveal()` takes the layered path (no fallback
+  style). The video shows at once under the menu while the painted layer fades out over 1.2 s, the same crossfade
+  and timing as before. Checked in the built page: `body.title-scene`, `::before` opacity 0, video playing.
+- The longest task is still the boot bundle's evaluation, before the reveal. It runs longer here only because of the load.
+- One run (unthrottled cold #3) hit a 6.5 s machine-wide stall before its first paint (FCP 2 s, interactive 10 s).
+  It logged 3 tasks (max 159 ms) and a 183 ms gap after its late reveal. The other 11 runs had none.
+
 ## Not done (and why)
 
 - Further splitting of the menu bundle (peerjs, sim): ~165 KB brotli costs ~150 ms on Fast 4G, and the menu is in
