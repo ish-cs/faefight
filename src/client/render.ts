@@ -1,4 +1,5 @@
 import { CASING_CAP } from './world/casings';
+import { installRefreshSkip } from './world/refreshSkip';
 import * as THREE from 'three/webgpu';
 import { GENERATOR_MAX_LEVEL, LIFECYCLE, PLAYER, WEAPONS } from '../sim/constants';
 import { PROP_HALF } from '../sim/physics';
@@ -192,6 +193,7 @@ export class Renderer {
     const r = new Renderer(canvas);
     await r.gpu.init();
     bundlesFirst(r.gpu);
+    installRefreshSkip(r.gpu);
     // compressed PBR maps in place before any material samples them; the baked container + structures before the world builds
     await Promise.all([preloadPbr(r.gpu, loadQuality()), preloadContainerModel(), preloadStructureModel()]);
     r.characters.camera = r.camera;
