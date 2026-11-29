@@ -750,7 +750,10 @@ export const COGNITION: CognitionParams = {
     flank: { bridge: 0, attack: 0.1 },
     rotate: { storm: 0.3, contest: 0.1 },
     regear: { shop: 0.3 },
-    hold: { defend: 0.15 },
+    // No defend bias: 'defend' is clearing a plug out of my own doorway, and HOLD comes up exactly when an intruder is on
+    // my island, so the bias had bots shooting their plug with the intruder on them (botGaze seed 4: eyes on the foe
+    // while engaged 0.69, 0.87 without it; Easy most).
+    hold: {},
     hunt: { attack: 0.3, bridge: 0, fight: 0.1 },
     thirdParty: { attack: 0.2, fight: 0.1 },
   },
