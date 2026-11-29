@@ -89,7 +89,9 @@ jobs:
   run:
     needs: plan
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    # 40 min fits plain games; a params file with a macro search (bot-cognition P3, full-sim rollouts) runs several times
+    # longer, so allow it (a hung shard still dies at 150).
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
