@@ -215,7 +215,7 @@ export type PlayerState = {
 /**
  * A grappling hook in use. st: 0 flying out (reaches x,y,z at `at`), 1 latched to the world (reeling its owner
  * in), 2 latched to player `tgt` (yanking them over), 3 missed (retracting; gone at `at`). `t0`: when it was
- * fired. `pc`: the piece it hooked, if any (the hook lets go when that piece breaks).
+ * fired. `pc`: the piece it hooked, if any (the rope snaps when that piece breaks).
  */
 export type HookState = { st: 0 | 1 | 2 | 3; x: number; y: number; z: number; t0: number; at: number; tgt?: number; pc?: number };
 
