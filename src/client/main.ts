@@ -2249,13 +2249,18 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
   // ?gpuqueue=ms: GPU queue latency cap (0 = unbounded, A/B only)
   const gpuQueue = new FrameQueue(Number(new URLSearchParams(location.search).get('gpuqueue') ?? 40) || Infinity, Infinity);
   const gpuDoneT: number[] = [];
+  // ?pacelog: census ring (rAF entries, submits, GPU-done callbacks)
+  type PaceLog = { raf: number[]; sub: number[]; done: number[] };
+  const paceLog: PaceLog | null = new URLSearchParams(location.search).has('pacelog') ? ((window as unknown as { __pace: PaceLog }).__pace = { raf: [], sub: [], done: [] }) : null;
   const frame = () => {
     const now = performance.now();
     // Settings → Video frame cap (rAF itself is vsync-locked; this only skips frames below it).
     const cap = power.cap(settings.get().video.frameCap, !!paused || !focused);
     if (cap && now - lastDrawn < 1000 / cap - 2) { requestAnimationFrame(frame); return; }
     // GPU queue too deep: wait (look→GPU-done latency stays ≈ 40 ms however GPU-bound; refresh.ts FrameQueue)
-    if (gpuQueue.busy(now)) { requestAnimationFrame(frame); return; }
+    const held = gpuQueue.busy(now);
+    if (paceLog) paceLog.raf.push(now, held ? 1 : 0, gpuQueue.inFlight);
+    if (held) { requestAnimationFrame(frame); return; }
     lastDrawn = now;
     probe.begin();
     const dt = Math.min(0.1, (now - last) / 1000);
@@ -2580,8 +2585,10 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
       fpv.render(spectating ? undefined : me, input.yaw, input.pitch, dt, predicting ? predicted.vel : undefined, simNow());
       probe.lap(S.viewmodel);
       renderer.captureInfo();
-      const queued = gpuQueue.submitted(performance.now());
-      const gpuDone = () => { queued(); gpuDoneT.push(performance.now()); if (gpuDoneT.length > 600) gpuDoneT.shift(); };
+      const subT = performance.now();
+      const queued = gpuQueue.submitted(subT);
+      if (paceLog) paceLog.sub.push(now, subT);
+      const gpuDone = () => { const t = performance.now(); queued(t); gpuDoneT.push(t); if (gpuDoneT.length > 600) gpuDoneT.shift(); if (paceLog) paceLog.done.push(subT, t); };
       (renderer.gpu.backend as { device?: { queue: { onSubmittedWorkDone(): Promise<void> } } }).device?.queue.onSubmittedWorkDone().then(gpuDone, gpuDone);
       if (input.lookEventT !== null) { latency.drawn(input.lookEventT); input.lookEventT = null; }
       if (warmLoop.left > 0 && --warmLoop.left === 0) { warmLoop.before = null; warmLoop.done?.(); }

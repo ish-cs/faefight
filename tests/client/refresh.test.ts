@@ -30,6 +30,29 @@ describe('GPU frame queue limit', () => {
     expect(q.busy(300)).toBe(false);
   });
 
+  it('past the cap, paces frames to the GPU completion rate instead of holding until the oldest finishes', () => {
+    const q = new FrameQueue(40, Infinity);
+    const dones: ((t?: number) => void)[] = [];
+    for (let t = 0; t <= 36; t += 4) { expect(q.busy(t)).toBe(false); dones.push(q.submitted(t)); }
+    for (let k = 0; k < 5; k++) dones.shift()!(30 + k * 5); // GPU finishes one per 5 ms
+    expect(q.gpuIntervalMs).toBe(5);
+    // oldest unfinished was submitted at 20: at 61 it is 41 ms old (past the cap)
+    expect(q.busy(61)).toBe(false); // first paced frame
+    q.submitted(61);
+    expect(q.busy(63)).toBe(true); // < 5 ms since the last start
+    expect(q.busy(66)).toBe(false); // one GPU interval later
+  });
+
+  it('holds outright past the hard age, and with no completion rate yet', () => {
+    const q = new FrameQueue(40, Infinity, 100);
+    const d = [q.submitted(0), q.submitted(1), q.submitted(2), q.submitted(3), q.submitted(4)];
+    expect(q.busy(50)).toBe(true); // no rate known: old behaviour
+    d.slice(0, 4).forEach((f, i) => f(20 + i));
+    q.submitted(30);
+    expect(q.busy(60)).toBe(false); // oldest (4) is 56 ms old, rate known → paced
+    expect(q.busy(110)).toBe(true); // oldest 106 ms old > hard cap
+  });
+
   it('a late completion after the reset does not go negative', () => {
     const q = new FrameQueue(40, 6);
     const done = q.submitted(0);
