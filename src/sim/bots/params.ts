@@ -724,6 +724,9 @@ export const COGNITION: CognitionParams = {
     hunt: { attack: 0.3, bridge: 0.15, fight: 0.1 },
     thirdParty: { attack: 0.2, fight: 0.1 },
   },
+  // Learned macro policy (policy.ts, bot-cognition P4): shadow on every tier by default (picked, never followed).
+  policy: D(0, 0, 0, 0),
+  policySec: D(8, 8, 8, 8),
 };
 
 export const DEFAULT_BOT_PARAMS: Readonly<BotParams> = Object.freeze({ drive: DRIVE, buildSkill: BUILD_SKILL, buildTuning: BUILD_TUNING, hook: HOOK, trap: TRAP_TUNING, aim: AIM_PARAMS, gaze: GAZE, gunSkill: GUN_SKILL, team: TEAM, weapon: WEAPON, heal: HEAL, vault: VAULT, strength: STRENGTH, util: UTIL, sniper: SNIPER, discipline: DISCIPLINE, cognition: COGNITION });
@@ -837,7 +840,7 @@ const RANGE_RULES: [string, [number, number]][] = [
   ['discipline.bankTripAt', [200, 2000]], ['discipline.bankRisk.*', [0, 1.3]], ['discipline.sticky.*', [0, 0.4]],
   ['discipline.commitSec.*', [0, 6]], ['discipline.commitBonus', [0, 0.6]], ['discipline.sealAbortSec.*', [0, 60]], ['discipline.bridgeShort.*', [0, 10]],
   ['discipline.cheapKit.*', [0, 1]], ['discipline.kitShop.*', [0, 1.3]],
-  ['cognition.commitSec.*', [1, 12]], ['cognition.bias.*.*', [0, 1]],
+  ['cognition.commitSec.*', [1, 12]], ['cognition.policySec.*', [2, 15]], ['cognition.bias.*.*', [0, 1]],
   ['strength.rifleAt.*', [300, 1500]], ['strength.longGun.*', [0, 1]], ['strength.outranged.*', [0, 1.5]], ['strength.outrangedM', [20, 50]], ['strength.outrangedSec', [1, 6]],
   ['strength.outrangedMemSec', [10, 240]], ['strength.bankAway.*', [0, 1.5]], ['strength.richCarry', [200, 1500]], ['strength.endgameSeal.*', [0, 1.5]],
   ['strength.endgameLeft', [2, 4]], ['strength.leaderFocus.*', [0, 1.5]],

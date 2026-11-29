@@ -169,6 +169,7 @@ export type GameOut = {
   deadAir?: number; deadAirAt?: number;
   /** Macro search (bot-cognition P3, refs with bots/search.ts), when the params file asks for it: see searchSpec. */
   search?: SearchOut;
+  dump?: DumpRow[];
 };
 
 /**
@@ -177,7 +178,15 @@ export type GameOut = {
  * 'live' hands the pick to the bot as an outside intent (Match.setIntent, the replay op path). Cost is counted in fork
  * ticks; its wall time is kept out of msPerTick.
  */
-export type SearchSpec = { mode: 'shadow' | 'live'; everySec: number; tiers: Difficulty[]; horizonSec: number; iters?: number; commitSec?: number };
+export type SearchSpec = {
+  mode: 'shadow' | 'live'; everySec: number; tiers: Difficulty[]; horizonSec: number; iters?: number; commitSec?: number;
+  /** Policy dataset (bot-cognition P4): search the policy's own candidates and record each decision (GameOut.dump). */
+  dump?: boolean;
+  /** Added to every seed (dataset runs play other maps than the evaluation's seeds 1..N). */
+  seedBase?: number;
+};
+/** One labelled decision: the bot's command facts, its candidates and each one's rollout value (search.ts h(s)). */
+export type DumpRow = { t: number; id: number; diff: Difficulty; facts: unknown; cands: [string, number | null][]; v: number[] };
 export type SearchOut = {
   mode: SearchSpec['mode']; decisions: number; agree: number; forkTicks: number; wallSec: number;
   picks: Record<string, number>; rules: Record<string, number>;
@@ -226,13 +235,14 @@ export async function loadParamsFile(paramsPath: string): Promise<unknown> {
   return paramsFromJson(mod, JSON.parse(fs.readFileSync(paramsPath, 'utf8')));
 }
 
-async function runOne(scenario: Scenario, seed: number, paramsPath: string | null): Promise<GameOut> {
+async function runOne(scenario: Scenario, seed0: number, paramsPath: string | null): Promise<GameOut> {
   const { Match } = await import('../../src/sim/match');
   const { Bot } = await import('../../src/sim/bots/bot');
   const { LIFECYCLE, TICK_HZ } = await import('../../src/sim/constants');
   if (LIFECYCLE.suddenDeathAt !== SD) throw new Error(`measure: sudden death is at ${LIFECYCLE.suddenDeathAt}s, script assumes ${SD}s — update SD`);
   const rawParams = paramsPath ? JSON.parse(fs.readFileSync(paramsPath, 'utf8')) as Record<string, unknown> : null;
   const searchSpec = searchSpecOf(rawParams);
+  const seed = seed0 + (searchSpec?.seedBase ?? 0);
   // A search-only params file ({ search, params: {} }) plays on the defaults exactly like no params file.
   const noOverrides = !!searchSpec && (!rawParams!.params || Object.keys(rawParams!.params as object).length === 0);
   const params = paramsPath && !noOverrides ? await loadParamsFile(paramsPath) : undefined;
@@ -334,6 +344,11 @@ async function runOne(scenario: Scenario, seed: number, paramsPath: string | nul
   const sEvery = searchSpec ? Math.max(1, Math.round(searchSpec.everySec * TICK_HZ)) : 0;
   const sSeats = searchSpec ? diffs.map((d, i) => i).filter((i) => i !== pSeat && searchSpec.tiers.includes(diffs[i])) : [];
   let searchMs = 0;
+  // Variable specifier: policy.ts exists only on refs from bot-cognition P4 on.
+  const policyModule = '../../src/sim/bots/policy', intentModule = '../../src/sim/bots/intent';
+  const pol = searchSpec?.dump ? await import(/* @vite-ignore */ policyModule) as typeof import('../../src/sim/bots/policy') : null;
+  const intentM = pol ? await import(/* @vite-ignore */ intentModule) as typeof import('../../src/sim/bots/intent') : null;
+  const dump: DumpRow[] | undefined = pol ? [] : undefined;
   const runSearch = (snapNow: Snapshot, tick: number) => {
     for (let k = 0; k < sSeats.length; k++) {
       const i = sSeats[k];
@@ -341,8 +356,17 @@ async function runOne(scenario: Scenario, seed: number, paramsPath: string | nul
       const p = snapNow.players[i];
       if (!p || !p.alive || p.eliminated) continue;
       const t0 = performance.now();
-      const r = sm!.searchNow(m, p.id, snapNow, { horizonTicks: Math.round(searchSpec!.horizonSec * TICK_HZ), iters: searchSpec!.iters ?? 0 },
+      let facts: import('../../src/sim/bots/intent').CommandFacts | null = null;
+      let cands: import('../../src/sim/bots/intent').StrategicIntent[] | undefined;
+      if (pol) {
+        facts = (m.botBrain(p.id) as unknown as { commandFactsNow?: () => typeof facts }).commandFactsNow?.() ?? null;
+        if (!facts) throw new Error(`measure: dump needs Bot.commandFactsNow (player ${p.id})`);
+        cands = pol.policyCandidates(facts, intentM!.decide(facts, 6))
+          .map((c) => ({ macro: c.macro, target: c.target, risk: 0.5, until: snapNow.time, why: '', src: 'mcts' as const, conf: 0 }));
+      }
+      const r = sm!.searchNow(m, p.id, snapNow, { horizonTicks: Math.round(searchSpec!.horizonSec * TICK_HZ), iters: searchSpec!.iters ?? 0, ...(cands ? { cands } : {}) },
         searchSpec!.commitSec ?? searchSpec!.everySec);
+      if (dump && facts) dump.push({ t: snapNow.time, id: p.id, diff: diffs[i], facts, cands: r.scores.map((x) => [x.macro, x.target]), v: r.scores.map((x) => Math.round(x.mean * 1e4) / 1e4) });
       searchMs += performance.now() - t0;
       sOut!.decisions++; sOut!.forkTicks += r.forkTicks;
       sOut!.picks[r.intent.macro] = (sOut!.picks[r.intent.macro] ?? 0) + 1;
@@ -534,7 +558,7 @@ async function runOne(scenario: Scenario, seed: number, paramsPath: string | nul
   return {
     scenario, seed, winner, winnerDifficulty: winner ? diffs[winner - 1] : null, time: snap.time,
     decisive: winner !== null && snap.time < SD, preSdElims, preSdSeals, lateKills, elims, credited, spoils, firstSeal, msPerTick, wallSec: (performance.now() - w0) / 1000, seats,
-    deadAir, deadAirAt, ...(sOut ? { search: sOut } : {}),
+    deadAir, deadAirAt, ...(sOut ? { search: sOut } : {}), ...(dump ? { dump } : {}),
   };
 }
 

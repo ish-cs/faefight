@@ -36,6 +36,7 @@ import type { AllyStatus, BotView, OtherStatus } from './view';
 import { planUtility, utilAngles, utilReact, type UtilSituation } from './utilityPlan';
 import { chestOf, slitLines } from './slit';
 import { Gaze } from './gaze';
+import { policyPick, policyReady } from './policy';
 import { decide, eventsKey, goalBias, isStrategicIntent, stillValid, type CommandFacts, type StrategicIntent } from './intent';
 import { BrainProbe, debugBrain, noteSwitch, type BrainDigest, type GoalSwitch, type ScoreRow } from './introspect';
 
@@ -410,6 +411,9 @@ export class Bot {
    */
   private intent: StrategicIntent | null = null;
   private extIntent: StrategicIntent | null = null;
+  /** The learned policy's plan (policy.ts, P4): drives when cognition.policy is on, else only shown (polShadow). */
+  private polIntent: StrategicIntent | null = null;
+  private polShadow: StrategicIntent | null = null;
   private cmdKey = 0;
   private cmdAt = -Infinity;
   private lastHealDropAt = -Infinity;
@@ -1801,9 +1805,17 @@ export class Bot {
    * Only strategy: aim feel and gun skill stay as built.
    */
   /** The plan this bot follows now: a valid outside intent, else the code commander's own (null before the first one). */
-  get strategicIntent(): StrategicIntent | null { return this.extIntent ?? this.intent; }
+  get strategicIntent(): StrategicIntent | null { return this.extIntent ?? this.polIntent ?? this.intent; }
   /** Is the code commander's plan only shown (shadow), not followed? Outside intents are always followed. */
-  get intentShadow(): boolean { return !this.extIntent && this.P.cognition.live[this.difficulty] < 0.5; }
+  get intentShadow(): boolean { return !this.extIntent && !this.polIntent && this.P.cognition.live[this.difficulty] < 0.5; }
+  /** The learned policy's pick in shadow mode (shown, never followed), null when it is live or has no model. */
+  get policyShadow(): StrategicIntent | null { return this.polShadow; }
+
+  /** Command facts as of my last think (the policy dataset: scripts/ci/measure.ts). Recomputes from the stored view. */
+  commandFactsNow(): CommandFacts | null {
+    if (!this.view || !this.view.self.alive) return null;
+    return this.commandFacts(this.context(this.view));
+  }
 
   /** An intent from outside the sim (replay op / worker): it drives until it expires or goes stale (intent.stillValid). */
   setIntent(i: StrategicIntent) {
@@ -1814,6 +1826,7 @@ export class Bot {
   /** The intent that biases the goal pick and rival choice now, or null (shadow mode, no plan yet). */
   private drivingIntent(now: number): StrategicIntent | null {
     if (this.extIntent && now < this.extIntent.until) return this.extIntent;
+    if (this.polIntent && now < this.polIntent.until) return this.polIntent;
     return this.P.cognition.live[this.difficulty] >= 0.5 ? this.intent : null;
   }
 
@@ -1832,10 +1845,22 @@ export class Bot {
       cashBand: Math.floor(me.inv.cash / this.P.discipline.bankTripAt), storm: !!view.storm, suddenDeath: !!view.suddenDeath,
     });
     const hurt = this.mem.lastHurtAt > this.cmdAt && now - this.cmdAt >= 1;
-    if (this.intent && now < this.intent.until && key === this.cmdKey && !hurt) return;
-    this.cmdKey = key;
-    this.cmdAt = now;
-    this.intent = decide(this.commandFacts(c), this.P.cognition.commitSec[this.difficulty]);
+    const redo = !(this.intent && now < this.intent.until && key === this.cmdKey && !hurt);
+    // Learned policy (P4): live, it picks its own plan every policySec (or once the plan goes stale) and that plan
+    // drives; shadow (default), it only picks alongside the rule commander, from the same facts, for the brain panel.
+    const polLive = policyReady() && this.P.cognition.policy[this.difficulty] >= 0.5;
+    if (this.polIntent && (!polLive || !stillValid(this.polIntent, now, view.others))) this.polIntent = null;
+    const polDue = polLive && !this.polIntent;
+    if (!redo && !polDue) return;
+    const facts = this.commandFacts(c);
+    const commit = this.P.cognition.commitSec[this.difficulty];
+    if (redo) {
+      this.cmdKey = key;
+      this.cmdAt = now;
+      this.intent = decide(facts, commit);
+    }
+    if (polDue) this.polIntent = policyPick(facts, commit, this.P.cognition.policySec[this.difficulty])?.intent ?? null;
+    else if (redo && !polLive && policyReady()) this.polShadow = policyPick(facts, commit, this.P.cognition.policySec[this.difficulty])?.intent ?? null;
   }
 
   private commandFacts(c: Ctx): CommandFacts {
@@ -1861,8 +1886,10 @@ export class Bot {
           sealed: view.sealed[o.island], trapped: !!o.trapped, reach: f?.reach ?? false,
           openDoors: view.map[o.island].bunker.doorways.filter((d) => !doorBlocked(view.pieces, d)).length,
           busy: f?.busy ?? false, onMyIsland: f?.onMyIsland ?? false,
+          kills: o.kills, dist: f?.dist, scaffolds: f?.scaffolds, seenHp: f?.seenHp ?? null, away: f?.away ?? false,
         };
       }),
+      me: { kills: me.kills, deaths: me.deaths },
     };
   }
 
