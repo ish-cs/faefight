@@ -18,16 +18,16 @@ permissions:
 
 jobs:
   unit:
-    name: typecheck, build, unit tests (shard ${{ matrix.shard }}/2)
+    name: typecheck, build, unit tests (shard ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
     # gameplay props make the bot-match suites ~1.5x longer and runners vary ~2x: a slow runner hit 20 min with
-    # every test passing. One job reached the 30 min cap at ~1800 tests (2026-11-28), so vitest runs in 2 shards,
-    # 30 min each; tsc + build run in shard 1 only.
+    # every test passing. One job reached the 30 min cap at ~1800 tests (2026-11-28), so vitest runs in shards,
+    # 30 min each (3 shards since botWeaponCommit pools 32 seeds: 2 shards hit the cap 2026-11-29); tsc + build in shard 1 only.
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -45,7 +45,7 @@ jobs:
         if: matrix.shard == 1
         run: pnpm exec vite build
       - name: vitest
-        run: pnpm exec vitest run --shard=${{ matrix.shard }}/2
+        run: pnpm exec vitest run --shard=${{ matrix.shard }}/3
 
   e2e:
     name: e2e (shard ${{ matrix.shard }}/4)
