@@ -2762,7 +2762,17 @@ export class Bot {
 
   private act(g: Goal, c: Ctx): Act {
     switch (g) {
-      case 'collect': return this.goTo(c.home.generator, 2.0);
+      case 'collect': {
+        // Up on something (my own cover sandbags, stacked under fire) the generator is out of reach (the sim wants me
+        // within 2 m of its height), though it's right below: step off first, as for the vault (ci/turret mixed seed
+        // 267: a PRO stood 797 s up there, collecting nothing).
+        const gen = c.home.generator, me = c.me;
+        if (dist2D(me.pos, gen) <= 2.0 && me.pos.y - gen.y >= VAULT_REACH_Y) {
+          const off = flat(sub(me.pos, gen));
+          return { dir: Math.hypot(off.x, off.z) > 0.2 ? norm(off) : norm(flat(sub(c.home.bunker.center, gen))) };
+        }
+        return this.goTo(gen, 2.0);
+      }
       case 'shop': return this.doShop(c);
       case 'bank': return this.doBank(c);
       case 'bridge': return this.doBridge(c);
