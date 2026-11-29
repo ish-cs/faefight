@@ -129,6 +129,13 @@ export type DriveParams = {
    */
   sdHold: Record<Difficulty, number>;
   /**
+   * Judgement (replay da08b5, the user: "they should use pro judgement"): how much of the expected-value read goes into
+   * the seal, home-run and recover choices: 0 = the crude fixed scores, 1 = the full EV (can I get there and plug
+   * before they respawn, what does dying cost me now, can I get home before the next threat). Tiers differ in the
+   * quality of the read, not in access to the choice.
+   */
+  judgement: Record<Difficulty, number>;
+  /**
    * Out on a bridge (off every island) with no decks, nobody in sight and my goal standing still this long (s): walk
    * back to the island it hangs off (no walk back: swim home unless a death there would be final). 0 = off.
    */
@@ -587,6 +594,7 @@ export const DRIVE: DriveParams = {
   dockRollSec: 1,
   stormLead: D(0, 8, 12, 15),
   sdHold: D(0, 0.6, 0.6, 0.6),
+  judgement: D(0.3, 0.6, 0.85, 1),
   tipSec: 8,
   barrierLead: D(0, 12, 20, 25),
   shutInRange: D(0, 14, 10, 8),
