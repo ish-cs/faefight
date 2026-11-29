@@ -736,7 +736,7 @@ export class Bot {
     // where I last saw them). Not in sudden death's barriers or a breakout (those come first above).
     const hurtBy = this.mem.lastHurtBy;
     let hurtLook: Vec3 | null = null;
-    if (hurtBy !== null && hurtBy !== me.id && now - this.mem.lastHurtAt < HURT_LOOK_SEC && !(foe && foe.id === hurtBy && engaged)) {
+    if (false && hurtBy !== null && hurtBy !== me.id && now - this.mem.lastHurtAt < HURT_LOOK_SEC && !(foe && foe.id === hurtBy && engaged)) {
       const shot = view.shots.filter((s) => s.by === hurtBy).sort((a, b) => b.t - a.t)[0];
       const at = view.enemies.find((e) => e.id === hurtBy)?.pos ?? shot?.from ?? this.mem.recent(hurtBy, now, 5)?.pos ?? null;
       if (at && dist2D(at, me.pos) <= HURT_LOOK_M) hurtLook = add(at, v3(0, CHEST, 0));
