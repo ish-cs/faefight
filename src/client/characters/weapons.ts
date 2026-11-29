@@ -10,7 +10,7 @@ import type { WeaponKind } from '../../sim/types';
  * and cached geometry, so 8 armed players cost 16 tiny draws.
  */
 
-type Part = { geo: THREE.BufferGeometry; furn?: boolean; col?: number };
+export type Part = { geo: THREE.BufferGeometry; furn?: boolean; col?: number };
 
 const box = (w: number, h: number, d: number, x: number, y: number, z: number, rx = 0, furn = false, col?: number): Part => {
   const g = new THREE.BoxGeometry(w, h, d);
@@ -199,7 +199,7 @@ const SPECS: Record<Exclude<WeaponKind, 'fists'>, Spec> = {
  * Worn gun finishes: per-part vertex colours (bluing, bare steel, lenses, wood), bright scuffs where a noise field in
  * the gun's own space peaks, roughness varying across the surface; wood gets a grain.
  */
-function gunMaterial(rough: number, metal: number, wood = false) {
+export function gunMaterial(rough: number, metal: number, wood = false) {
   const m = new THREE.MeshStandardNodeMaterial();
   const vc = attribute('color', 'vec3');
   const P = positionGeometry;
@@ -214,7 +214,7 @@ function gunMaterial(rough: number, metal: number, wood = false) {
   return m;
 }
 
-const metalMat = gunMaterial(0.38, 0.75);
+export const metalMat = gunMaterial(0.38, 0.75);
 // Keyed by every gun (not string): a missing entry left the sniper's stock on three's default flat material.
 const furnMat: Record<Exclude<WeaponKind, 'fists'>, THREE.MeshStandardNodeMaterial> = {
   pistol: gunMaterial(0.68, 0.1), smg: gunMaterial(0.72, 0.1), shotgun: gunMaterial(0.62, 0, true), rifle: gunMaterial(0.58, 0, true), rocket: gunMaterial(0.7, 0.15),
@@ -224,7 +224,7 @@ const shellMat = gunMaterial(0.6, 0);
 const geoCache = new Map<string, { metal: THREE.BufferGeometry; furn: THREE.BufferGeometry; mag: THREE.BufferGeometry }>();
 
 /** Non-indexed part with a `color` attribute: its own tint, else the base colour of the mesh it merges into. */
-function tinted(p: Part, base: number): THREE.BufferGeometry {
+export function tinted(p: Part, base: number): THREE.BufferGeometry {
   const g = p.geo.toNonIndexed();
   const c = new THREE.Color(p.col ?? base);
   const n = g.getAttribute('position').count;

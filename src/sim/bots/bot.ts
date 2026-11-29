@@ -1,10 +1,10 @@
 import * as dm from '../dmath';
 import { spreadDeg } from '../gunplay';
-import { AMMO_BOX, CHARGE, DT, ECONOMY, GRAPPLE, GRENADE, HEAD, LIFECYCLE, MAP, MEDKIT, PIECES, PLAYER, ROCKET, SEAL, STORM, TRAP, WEAPONS } from '../constants';
-import { eyePos, glintsAt } from '../combat';
+import { THROW, AMMO_BOX, CHARGE, DT, ECONOMY, GRAPPLE, GRENADE, HEAD, LIFECYCLE, MAP, MEDKIT, PIECES, PLAYER, ROCKET, SEAL, STORM, TRAP, WEAPONS } from '../constants';
+import { eyePos, glintsAt, nearestOnPiece, throwSpeed } from '../combat';
 import { isFlammable, steerFromFire } from '../fire';
 import { friendly, trapCenter } from '../traps';
-import type { DockDef, Doorway, IslandLayout } from '../map';
+import type { Box, DockDef, Doorway, IslandLayout } from '../map';
 import { overDock } from '../docks';
 import { isHomeOnly } from '../economy';
 import { NO_INPUT } from '../types';
@@ -33,7 +33,7 @@ import {
   type Needs, type ShopStyle,
 } from './plans';
 import type { AllyStatus, BotView, OtherStatus } from './view';
-import { planUtility, utilAngles, utilReact, type UtilSituation } from './utilityPlan';
+import { capped, planUtility, utilAngles, utilReact, type UtilSituation } from './utilityPlan';
 import { chestOf, slitLines } from './slit';
 import { Gaze } from './gaze';
 import { decide, eventsKey, goalBias, isStrategicIntent, stillValid, type CommandFacts, type StrategicIntent } from './intent';
@@ -366,6 +366,8 @@ export class Bot {
   private lastNadeAt = -Infinity;
   /** Smoke / flash (utilityPlan.ts): last throw, and the last utility decision for the brain panel. */
   private utilLastAt = -Infinity;
+  /** When my recent smoke/flash throws went out (per-fight cap, util.capN within util.capSec); oldest first. */
+  private utilTimes: number[] = [];
   utilNote: { t: number; text: string } | null = null;
   private lastTorchAt = -Infinity;
   private lastTorchSpot: Vec3 | null = null;
@@ -422,7 +424,7 @@ export class Bot {
   /** Low on stamina: walk (save it for escapes) until it's back up. */
   private winded = false;
   private lastScores: { goal: string; score: number }[] = [];
-  private nadePlan: { yaw: number; pitch: number; until: number } | null = null;
+  private nadePlan: { yaw: number; pitch: number; power: number; until: number } | null = null;
   /** The enemy my gun is on (target hysteresis, see aimTarget) and since when; where I last saw them. */
   private aimId: number | null = null;
   private aimSince = 0;
@@ -636,6 +638,7 @@ export class Bot {
       return me.reloadUntil === 0 && me.busyUntil <= now && range <= WEAPONS[w].range * 0.95 && (w === 'fists' || !!ammo && ammo.mag > 0);
     };
     let throwGrenade = false;
+    let throwPower: number | undefined;
     // Grappling hook (hook.ts): get away, cross over, or yank an enemy; on my own rope, look where it pulls.
     const hook = this.hookPlan(ctx, best);
     const rope = me.mv?.pull && !me.mv.pull.yank ? me.mv.pull : null;
@@ -644,6 +647,8 @@ export class Bot {
     const barrel = enemy && !dock ? this.barrelShot(ctx) : null;
     const util = this.utilSituation(ctx, !!heal && (heal.act === 'hide' || heal.act === 'wait' || heal.act === 'use'));
     const utilPlan = planUtility(util);
+    if (!utilPlan && (enemy || util.target) && capped(util) && ((me.inv.smokes ?? 0) + (me.inv.flashes ?? 0)) > 0 && (!this.utilNote || now - this.utilNote.t >= 4))
+      this.utilNote = { t: now, text: `saving smoke/flash: ${this.P.util.capN} thrown in the last ${this.P.util.capSec} s (cap)` };
     const utilAim = utilPlan ? utilAngles(eye, utilPlan.at, utilPlan.kind) : null;
     let throwUtil: UtilityKind | undefined;
     const slitOut = this.slitOutShot(ctx, foe);
@@ -696,10 +701,14 @@ export class Bot {
       look = hand(want, TURN_RATE * 1.2);
       fire = me.equipped === 'rocket' && angleBetween(look, want) < 0.035 && gunReady(dist2D(me.pos, dock.at));
     } else if (dock) {
-      const a = throwAngles(eye, dock.at, false);
+      // The deck at their feet: the legacy-speed lob (a steep one tends to come down on them, high over the planks).
+      const a = dockThrow(eye, dock.at);
       if (a) {
         look = hand(a, TURN_RATE * 1.2);
-        if (angleBetween(look, a) < 0.03 && me.busyUntil <= now) { throwGrenade = true; this.lastNadeAt = now; this.dockPlan = null; }
+        if (angleBetween(look, a) < 0.03 && me.busyUntil <= now) {
+          throwGrenade = true; throwPower = a.power; this.lastNadeAt = now; this.dockPlan = null;
+          this.utilNote = { t: now, text: `grenade onto the deck under them (charge ${Math.round(a.power * 100)}%)` };
+        }
       } else { this.dockPlan = null; look = hand(cur, TURN_RATE); } // no throw arc: hold the view, re-plan next tick
     } else if (barrel) {
       // Set the barrel next to them off: aim at its middle like any other shot.
@@ -713,7 +722,10 @@ export class Bot {
       look = hand(utilAim, TURN_RATE * 1.5);
       if (angleBetween(look, utilAim) < 0.04 && me.busyUntil <= now) {
         throwUtil = utilPlan.kind;
+        throwPower = utilAim.power;
         this.utilLastAt = now;
+        this.utilTimes.push(now);
+        while (this.utilTimes.length > 8) this.utilTimes.shift();
         this.utilNote = { t: now, text: utilPlan.why };
       }
     } else if (foe && engaged && !((act.shootAt || act.lookFirst) && foeDist > SHOOT_AT_OVER_FOE_M)) {
@@ -739,6 +751,8 @@ export class Bot {
       look = hand(nade, TURN_RATE);
       if (angleBetween(look, nade) < 0.03 && me.busyUntil <= now) {
         throwGrenade = true;
+        throwPower = nade.power;
+        this.utilNote = { t: now, text: `grenade lobbed after them (charge ${Math.round(nade.power * 100)}%, goes off on landing)` };
         this.lastNadeAt = now;
         this.nadePlan = null;
       }
@@ -887,7 +901,7 @@ export class Bot {
       sprint: !!act.sprint && (!enemy || this.goal === 'disengage' || !!act.approach || this.healHideAt !== null) && (!this.winded || this.goal === 'disengage' || !!this.retreat),
       fire, reload: reload && !useMedkit && !drink, interact, slot: useMedkit || drink ? null : slot, select, useMedkit, drink,
       build: useMedkit || drink ? null : act.build ?? null, shop: act.shop && !useMedkit && !drink ? { buy: act.shop } : null,
-      vault: this.withLoadout(me, act.vault), placeCharge: !!act.placeCharge, throwGrenade, ...(act.trap ? { trap: act.trap } : {}), ...(throwUtil && !useMedkit && !drink ? { throwUtil } : {}),
+      vault: this.withLoadout(me, act.vault), placeCharge: !!act.placeCharge, throwGrenade, ...((throwGrenade || throwUtil) && throwPower !== undefined ? { throwPower } : {}), ...(act.trap ? { trap: act.trap } : {}), ...(throwUtil && !useMedkit && !drink ? { throwUtil } : {}),
       ...(grapple ? { grapple: true, build: null, shop: null } : {}),
       // Same spread rules as players: aim down sights for anything past close range.
       ads: !!enemy && me.equipped !== 'fists' && ctx.enemyDist > 8,
@@ -3110,7 +3124,7 @@ export class Bot {
       target: seen && this.targetId !== null ? { id: this.targetId, pos: seen.pos, t: seen.t } : null,
       rivalBunker: c.rivalIsl?.bunker.center ?? null,
       retreating: this.goal === 'disengage' || this.goal === 'heal' || healHiding || !!this.retreat,
-      lastAt: this.utilLastAt, lastHurtAt: this.mem.lastHurtAt,
+      lastAt: this.utilLastAt, lastHurtAt: this.mem.lastHurtAt, throwTimes: this.utilTimes,
     };
   }
 
@@ -3124,7 +3138,7 @@ export class Bot {
    * Yaw/pitch for a grenade at a rival who just ducked out of sight (lobbed high over their cover), or at one
    * holed up in their bunker while I stand at an open doorway (thrown flat through it). Null if there's no such throw.
    */
-  private grenadePlan(c: Ctx): Angles | null {
+  private grenadePlan(c: Ctx): (Angles & { power: number }) | null {
     const { view, me } = c;
     const now = view.now;
     if (me.inv.grenades <= 0 || now - this.lastNadeAt < NADE_GAP || view.suddenDeath && c.on < 0) { this.nadePlan = null; return null; }
@@ -3149,12 +3163,17 @@ export class Bot {
         if (!door) continue;
         low = true;
       } else if (age > NADE_SEEN_SEC || age < 0.3 || d < NADE_MIN || d > NADE_MAX) continue;
-      const a = throwAngles(eye, v3(s.pos.x, s.pos.y + 0.3, s.pos.z), low);
+      const a = chargedThrow(eye, v3(s.pos.x, s.pos.y + 0.3, s.pos.z), low, this.P.util.lobPitch[this.difficulty]);
       if (!a) continue;
+      // It goes off where it first touches: never a throw that clips my own cover (or the ground) right in front of me.
+      if (!lobClear(eye, a, throwSpeed('grenade', a.power), view.pieces, view.statics ?? [], this.P.util.nadeSafeM)) {
+        this.utilNote = { t: now, text: 'grenade held: the arc clips cover too close to me' };
+        continue;
+      }
       // Thrown by hand: as accurate as this player's aim.
       const cone = AIM[this.difficulty].coneRad * (low ? 0.5 : 1);
       const r = this.rng() * cone, th = this.rng() * 2 * Math.PI;
-      this.nadePlan = { yaw: a.yaw + dm.cos(th) * r, pitch: a.pitch + dm.sin(th) * r, until: now + 1.2 };
+      this.nadePlan = { yaw: a.yaw + dm.cos(th) * r, pitch: a.pitch + dm.sin(th) * r, power: a.power, until: now + 1.2 };
       return this.nadePlan;
     }
     return null;
@@ -4289,32 +4308,88 @@ export class Bot {
 const flat = (p: Vec3): Vec3 => v3(p.x, 0, p.z);
 
 /**
- * Aim for a grenade to land at `to` (same launch as combat.throwGrenade: throwSpeed along the aim plus 3 m/s up,
- * gravity integrated per tick). `low`: flattest arc (through a doorway), else the high lob that drops in behind cover
- * when one lands within the fuse.
- * Null when out of range or the flight would outlast the fuse.
+ * Aim for a grenade to land at `to` (same launch as combat.throwGrenade: `speed` along the aim plus THROW.up m/s,
+ * gravity integrated per tick). `low`: flattest arc (through a doorway), else the high lob that drops in behind cover.
+ * Null when out of range or the flight would outlast the fallback fuse.
  */
-export function throwAngles(eye: Vec3, to: Vec3, low: boolean): Angles | null {
+export function throwAngles(eye: Vec3, to: Vec3, low: boolean, speed = GRENADE.throwSpeed): Angles | null {
   const d = dist2D(eye, to), dy = to.y - eye.y;
   const yaw = lookAt(eye, to).yaw;
   const heightAt = (pitch: number) => {
-    const vx = GRENADE.throwSpeed * dm.cos(pitch), vy = GRENADE.throwSpeed * dm.sin(pitch) + 3;
+    const vx = speed * dm.cos(pitch), vy = speed * dm.sin(pitch) + THROW.up;
     const tt = d / vx;
     return { y: vy * tt - (PLAYER.gravity * tt * (tt + DT)) / 2, t: tt, falling: vy - PLAYER.gravity * tt < 0 };
   };
   // Scan the arc up from flat (low) or down from steep (high) for where it first comes down through the target.
-  // No grenade explodes in the air, so a lob that would outlast the fuse falls back to the flatter arc
-  // (it may clip the cover instead, still well inside the blast radius).
+  // A lob that would outlast the fuse falls back to the flatter arc.
   let prevBelow = false;
   for (let i = 0; i <= 200; i++) {
     const pitch = low ? -0.6 + i * 0.01 : 1.38 - i * 0.01;
     const h = heightAt(pitch);
     if (h.y >= dy && prevBelow) {
-      if (h.t <= GRENADE.fuseSec - 0.1 && (low || h.falling)) return { yaw, pitch };
-      return low ? null : throwAngles(eye, to, true);
+      if (h.t <= THROW.fuseSec - 0.1 && (low || h.falling)) return { yaw, pitch };
+      return low ? null : throwAngles(eye, to, true, speed);
     }
     prevBelow = h.y < dy;
   }
   return null;
+}
+
+/**
+ * Whether a throw at `a` / `speed` from `eye` (same launch and per-tick gravity as combat.stepThrown) stays clear of
+ * everything near me: false when, within `safeM` (m, horizontal) of the eye, the path touches a built piece, a static
+ * box, or drops to my feet's level (it would go off there, inside its own blast radius).
+ */
+export function lobClear(eye: Vec3, a: Angles, speed: number, pieces: readonly PieceState[], statics: readonly Box[], safeM: number): boolean {
+  const cp = dm.cos(a.pitch), f = forward(a.yaw);
+  let x = 0, y = 0, z = 0, vx = speed * cp * f.x, vy = speed * dm.sin(a.pitch) + THROW.up, vz = speed * cp * f.z;
+  const near = pieces.filter((p) => dist2D(p.pos, eye) < safeM + 4);
+  const boxes = statics.filter((b) => dist2D(b.center, eye) < safeM + Math.hypot(b.half.x, b.half.z));
+  for (let i = 0; i < 90; i++) {
+    vy -= PLAYER.gravity * DT;
+    x += vx * DT; y += vy * DT; z += vz * DT;
+    if (Math.hypot(x, z) > safeM) return true;
+    const pt = v3(eye.x + x, eye.y + y, eye.z + z);
+    if (y < -PLAYER.eyeHeight + 0.1) return false; // down at my own feet
+    for (const p of near) if (nearestOnPiece(p, pt).d < 0.15) return false;
+    for (const b of boxes) {
+      const l = rotateY(sub(pt, b.center), -b.rotY);
+      if (Math.abs(l.x) <= b.half.x + 0.15 && Math.abs(l.y) <= b.half.y + 0.15 && Math.abs(l.z) <= b.half.z + 0.15) return false;
+    }
+  }
+  return true;
+}
+
+/** The legacy-speed lob as a charged throw (onto a pier deck). */
+function dockThrow(eye: Vec3, to: Vec3): (Angles & { power: number }) | null {
+  const power = legacyPower(GRENADE.throwSpeed);
+  const a = throwAngles(eye, to, false, throwSpeed('grenade', power));
+  return a && { ...a, power };
+}
+
+/** Charge (0..1) that throws at the kind's legacy speed. */
+export const legacyPower = (speed: number) => (speed - THROW.minSpeed) / (THROW.maxSpeed - THROW.minSpeed);
+
+/**
+ * A charged grenade throw at `to`. Grenades go off where they first touch, so a lob that clips the cover in front of
+ * the target is wasted: take the least charge (in 5% steps) whose high lob comes down at least `lobPitch` steep, so
+ * it drops in behind cover / onto a plug; past full charge, the steepest lob there is. Flat throws (`low`, through a
+ * doorway) use the legacy speed. Null when no charge reaches.
+ */
+export function chargedThrow(eye: Vec3, to: Vec3, low: boolean, lobPitch: number): (Angles & { power: number }) | null {
+  if (low) {
+    const power = legacyPower(GRENADE.throwSpeed);
+    const a = throwAngles(eye, to, true, throwSpeed('grenade', power));
+    return a && { ...a, power };
+  }
+  let best: (Angles & { power: number }) | null = null;
+  for (let i = 0; i <= 20; i++) {
+    const power = i / 20;
+    const a = throwAngles(eye, to, false, throwSpeed('grenade', power));
+    if (!a) continue;
+    if (a.pitch >= lobPitch) return { ...a, power };
+    best = { ...a, power };
+  }
+  return best;
 }
 const laneOff = (l: Lane, p: Vec3) => Math.abs((p.x - l.origin.x) * l.dir.z - (p.z - l.origin.z) * l.dir.x);
