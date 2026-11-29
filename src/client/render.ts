@@ -1,5 +1,7 @@
 import { CASING_CAP } from './world/casings';
 import { BodyFx } from './world/bodyFx';
+import { clothFrame } from './world/cloth';
+import { windStrength } from './world/wind';
 import { installEmptySkip } from './world/emptySkip';
 import { installRefreshSkip } from './world/refreshSkip';
 import * as THREE from 'three/webgpu';
@@ -733,6 +735,7 @@ export class Renderer {
     this.gunFx.casings.limit = CASING_CAP[this.world.sky.quality];
     const simT = this.playT ?? snap?.time ?? 0;
     this.dayNight.frame(simT, !!snap?.suddenDeath);
+    clothFrame(dt, windStrength(!!snap?.suddenDeath), this.world.powerSaver);
     this.storm.frame(dt, this.camera, this.world.sky.quality, simT);
     this.beacons.frame(dt, settings.get().gameplay.islandBeacons);
     this.traps.frame(simT);

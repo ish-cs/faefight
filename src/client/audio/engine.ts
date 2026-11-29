@@ -22,6 +22,7 @@ import {
 } from './voices';
 import { isAction } from '../keymap';
 import { settings, type Settings } from '../settings/store';
+import { windStrength } from '../world/wind';
 
 /** 2D cues on the Interface bus: not muffled by low health or reverb. */
 const UI_SOUNDS = new Set(['hitmarker', 'headshot', 'shieldCrack', 'kill', 'death', 'eliminated', 'elimination', 'win', 'lose', 'draw', 'alarm', 'tick', 'escaped', 'horn', 'coin', 'loot', 'purchase', 'vault', 'click', 'ping']);
@@ -562,7 +563,7 @@ export class AudioSystem {
     this.reverbSend.gain.setTargetAtTime(env.inBunker ? 0.5 : 0.06, now, 0.15);
     const a = this.ambient!;
     a.waves.gain.setTargetAtTime(0.5 * waveLevel(env.shoreDist) * (env.inBunker ? 0.35 : 1), now, 0.5);
-    a.wind.gain.setTargetAtTime((env.storm ? 0.11 : 0.035) * windLevel(env.wind), now, env.storm ? 2 : 0.6);
+    a.wind.gain.setTargetAtTime(0.035 * windStrength(!!env.storm) * windLevel(env.wind), now, env.storm ? 2 : 0.6);
     a.wlp.frequency.setTargetAtTime(windCutoff(env.wind), now, 0.6);
     a.whistle.gain.setTargetAtTime(windWhistle(env.wind), now, 0.8);
     a.rain.gain.setTargetAtTime(env.storm ? (env.inBunker ? 0.03 : 0.12) : 0, now, env.storm ? 2.5 : 0.5);
