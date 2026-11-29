@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { buildHeld } from './characters/throwables';
 import type { MatchEvent, Projectile, Vec3, WeaponKind } from '../sim/types';
 import { Casings } from './world/casings';
 import { dayNightState } from './world/lightUniforms';
@@ -47,16 +48,14 @@ export class GunFx {
   private boomAt = 0;
   private boomPeak = 0;
   private projs = new Map<number, ProjView>();
+  /** Frag shockwave: a pale ring racing out along the ground. A small pool, each with its own opacity (one shader). */
+  private waveGeo = new THREE.RingGeometry(0.82, 1, 56).rotateX(-Math.PI / 2);
+  private waves: { mesh: THREE.Mesh; mat: THREE.MeshBasicNodeMaterial; born: number }[] = [];
   private rocketGeo: THREE.BufferGeometry;
   private rocketMat = new THREE.MeshStandardNodeMaterial({ color: 0x55603a, roughness: 0.6, metalness: 0.3 });
   private flameMat = new THREE.MeshBasicNodeMaterial({ color: new THREE.Color(0xffb050).multiplyScalar(4), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
   private flameGeo = new THREE.ConeGeometry(0.06, 0.45, 8).rotateX(Math.PI / 2).translate(0, 0, 0.42);
   private grenadeGeo = new THREE.SphereGeometry(0.07, 10, 8);
-  private grenadeMat = new THREE.MeshStandardNodeMaterial({ color: 0x3d4a2a, roughness: 0.7, metalness: 0.2 });
-  /** Smoke grenade / flashbang canister: one cylinder, two shared materials (smoke: grey-green, flash: dark steel). */
-  private canGeo = new THREE.CylinderGeometry(0.035, 0.035, 0.13, 10).rotateZ(Math.PI / 2);
-  private smokeCanMat = new THREE.MeshStandardNodeMaterial({ color: 0x5a6150, roughness: 0.65, metalness: 0.3 });
-  private flashCanMat = new THREE.MeshStandardNodeMaterial({ color: 0x2f3236, roughness: 0.4, metalness: 0.6 });
   private chargeGeo = new THREE.BoxGeometry(0.22, 0.12, 0.16);
   private chargeMat = new THREE.MeshStandardNodeMaterial({ color: 0x2b2d30, roughness: 0.6 });
   private ledMat = new THREE.MeshBasicNodeMaterial({ color: new THREE.Color(0xff2020).multiplyScalar(4) });
@@ -92,6 +91,17 @@ export class GunFx {
     this.muzzleLight.castShadow = false;
     this.boomLight.castShadow = false;
     this.root.add(this.muzzleLight, this.boomLight);
+    for (let i = 0; i < 4; i++) {
+      const mat = new THREE.MeshBasicNodeMaterial({ color: new THREE.Color(0xfff1dc).multiplyScalar(1.6), transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+      const mesh = new THREE.Mesh(this.waveGeo, mat);
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      mesh.renderOrder = 4;
+      this.root.add(mesh);
+      this.waves.push({ mesh, mat, born: -1e9 });
+    }
     const body = new THREE.CylinderGeometry(0.034, 0.034, 0.5, 10).rotateX(Math.PI / 2);
     const nose = new THREE.ConeGeometry(0.036, 0.16, 10).rotateX(-Math.PI / 2).translate(0, 0, -0.33);
     const fins = new THREE.BoxGeometry(0.16, 0.012, 0.08).translate(0, 0, 0.22);
@@ -106,13 +116,15 @@ export class GunFx {
   warmUp(extra: THREE.Material[] = []) {
     const g = new THREE.Group();
     const y = -40;
-    const mats: THREE.Material[] = [this.casings.mesh.material as THREE.Material, this.tracers[0].mat, this.rocketMat, this.flameMat, this.grenadeMat, this.smokeCanMat, this.flashCanMat, this.chargeMat, this.ledMat, ...extra];
+    const mats: THREE.Material[] = [this.casings.mesh.material as THREE.Material, this.tracers[0].mat, this.rocketMat, this.flameMat, this.waves[0].mat, this.chargeMat, this.ledMat, ...extra];
     mats.forEach((m, i) => {
       const mesh = new THREE.Mesh(this.grenadeGeo, m);
       mesh.position.set(i * 0.2, y, 0);
       mesh.frustumCulled = false;
       g.add(mesh);
     });
+    // Held/thrown models need their own geometry (vertex colours) for the right pipeline.
+    (['grenade', 'smoke', 'flash'] as const).forEach((k, i) => { const m = buildHeld(k); m.position.set(-0.3 - i * 0.2, y, 0); m.traverse((o) => { o.frustumCulled = false; }); g.add(m); });
     this.root.add(g);
     this.warmGroup = g;
     this.warmFrames = 0;
@@ -260,6 +272,34 @@ export class GunFx {
       const a = R() * Math.PI * 2, s = rr(3, 8);
       debris.spawn(p.x, p.y + 0.2, p.z, Math.cos(a) * s, rr(3, 8), Math.sin(a) * s, rr(0.04, 0.09), rr(0.04, 0.09), rr(0.04, 0.09), 0x5a4a38, rr(1.2, 2), p.y - 4);
     }
+    if (d.kind === 'grenade') this.fragExtras(p);
+  }
+
+  /**
+   * Frag on top of the shared blast: a white-hot flash core, a ground shockwave ring, a low dust skirt kicked out
+   * along the ground and a spray of fast fragments (all pooled; the one boom light is the shared pooled one).
+   */
+  private fragExtras(p: Vec3) {
+    const { sparks, dust, debris } = this.particles;
+    sparks.spawn(p.x, p.y + 0.4, p.z, 0, 0, 0, 0.09, 1.2, 3.4, 2.2, 2.0, 1.8, 1, 0, 0); // flash core
+    for (let i = 0; i < 24; i++) { // fragments: thin fast streaks
+      const a = R() * Math.PI * 2, u = rr(-0.05, 0.6), s = rr(18, 32);
+      const c = Math.sqrt(1 - u * u);
+      sparks.spawn(p.x, p.y + 0.2, p.z, Math.cos(a) * c * s, u * s, Math.sin(a) * c * s, rr(0.12, 0.22), 0.035, 0.01, 1, 0.8, 0.5, 1, 4, 0.4);
+    }
+    for (let i = 0; i < 18; i++) { // dust skirt
+      const a = (i / 18) * Math.PI * 2 + rr(-0.1, 0.1), s = rr(5, 9);
+      dust.spawn(p.x + Math.cos(a) * 0.4, p.y + 0.1, p.z + Math.sin(a) * 0.4, Math.cos(a) * s, rr(0.2, 0.8), Math.sin(a) * s,
+        rr(1.0, 1.6), rr(0.3, 0.5), rr(1.4, 2.0), 0.55, 0.5, 0.42, 0.55, -0.1, 3.2);
+    }
+    for (let i = 0; i < 8; i++) { // dirt clods
+      const a = R() * Math.PI * 2, s = rr(2, 6);
+      debris.spawn(p.x, p.y + 0.1, p.z, Math.cos(a) * s, rr(5, 10), Math.sin(a) * s, rr(0.03, 0.06), rr(0.03, 0.06), rr(0.03, 0.06), 0x4a3d2c, rr(1.0, 1.8), p.y - 4);
+    }
+    const w = this.waves.reduce((a, b) => (a.born < b.born ? a : b));
+    w.born = performance.now();
+    w.mesh.position.set(p.x, p.y + 0.06, p.z);
+    w.mesh.visible = true;
   }
 
   /** Live projectiles from the latest snapshot (drawn extrapolated along their velocity). */
@@ -283,10 +323,11 @@ export class GunFx {
     const g = new THREE.Group();
     if (kind === 'rocket') {
       g.add(new THREE.Mesh(this.rocketGeo, this.rocketMat), new THREE.Mesh(this.flameGeo, this.flameMat));
-    } else if (kind === 'grenade') {
-      g.add(new THREE.Mesh(this.grenadeGeo, this.grenadeMat));
-    } else if (kind === 'smoke' || kind === 'flash') {
-      g.add(new THREE.Mesh(this.canGeo, kind === 'smoke' ? this.smokeCanMat : this.flashCanMat));
+    } else if (kind === 'grenade' || kind === 'smoke' || kind === 'flash') {
+      // The same model as in the hand (characters/throwables.ts), a touch larger so it reads in flight.
+      const m = buildHeld(kind);
+      m.scale.setScalar(1.25);
+      g.add(m);
     } else {
       const led = new THREE.Mesh(this.ledGeo, this.ledMat);
       led.position.set(0.05, 0.07, 0);
@@ -325,6 +366,13 @@ export class GunFx {
     this.boomLight.intensity = bk < 0.6 ? this.boomPeak * nightK * Math.exp(-bk * 7) : 0;
     this.boomLight.distance = 28 * (1 + 0.35 * dayNightState.night);
 
+    for (const w of this.waves) {
+      if (!w.mesh.visible) continue;
+      const k = (now - w.born) / 380;
+      if (k >= 1) { w.mesh.visible = false; continue; }
+      w.mesh.scale.setScalar(0.6 + 6.4 * (1 - (1 - k) * (1 - k)));
+      w.mat.opacity = 0.7 * (1 - k) * (1 - k);
+    }
     const { dust, sparks } = this.particles;
     for (const v of this.projs.values()) {
       const p = v.obj.userData.target as Projectile;
@@ -345,10 +393,18 @@ export class GunFx {
         }
         sparks.spawn(v.obj.position.x, v.obj.position.y, v.obj.position.z, -_b.x * 0.05, -_b.y * 0.05, -_b.z * 0.05, 0.06, 0.18, 0.05, 1, 0.65, 0.3, 1, 0, 0);
         (v.obj.children[1] as THREE.Mesh).scale.setScalar(0.8 + R() * 0.5);
-      } else if (v.kind === 'smoke' || v.kind === 'flash') {
-        // tumbling in flight (spin only while it moves)
+      } else if (v.kind === 'grenade' || v.kind === 'smoke' || v.kind === 'flash') {
+        // End-over-end tumble while it flies (a thrown grenade spins off the fingers), plus a faint trail.
         const sp = Math.abs(p.vel.x) + Math.abs(p.vel.y) + Math.abs(p.vel.z);
-        if (sp > 0.5) { v.obj.rotation.x += dt * 9; v.obj.rotation.y += dt * 4; }
+        if (sp > 0.5) {
+          v.obj.rotation.x += dt * 11; v.obj.rotation.z += dt * 3;
+          const step = v.last.distanceTo(v.obj.position);
+          const n = Math.min(3, Math.floor(step / 0.5) + (R() < (step % 0.5) / 0.5 ? 1 : 0));
+          for (let i = 0; i < n; i++) {
+            _c.copy(v.last).lerp(v.obj.position, (i + R()) / Math.max(1, n));
+            dust.spawn(_c.x, _c.y, _c.z, rr(-0.1, 0.1), rr(0, 0.15), rr(-0.1, 0.1), rr(0.35, 0.55), 0.03, rr(0.1, 0.16), 0.86, 0.86, 0.86, 0.22, 0, 2);
+          }
+        }
         // the smoke canister leaks a thin wisp before it pops
         if (v.kind === 'smoke' && R() < dt * 14)
           dust.spawn(v.obj.position.x, v.obj.position.y + 0.05, v.obj.position.z, rr(-0.15, 0.15), rr(0.3, 0.7), rr(-0.15, 0.15), rr(0.8, 1.3), 0.08, rr(0.35, 0.6), 0.8, 0.8, 0.82, 0.35, -0.1, 1);
