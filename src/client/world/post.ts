@@ -8,6 +8,7 @@ import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { taau } from 'three/addons/tsl/display/TAAUNode.js';
 import { fsr1 } from 'three/addons/tsl/display/FSR1Node.js';
 import { perfOff } from './perfFlags';
+import { aoTapDepth } from './aoDepth';
 
 export type PostOptions = {
   samples: number; bloom: boolean; ao: false | { resolution: number; samples: number }; flare?: boolean;
@@ -205,7 +206,11 @@ export function buildPipeline(
   let aoPass: ReturnType<typeof ao> | null = null;
   let hdr = col.rgb;
   if (o.ao) {
-    aoPass = ao(scenePass.getTextureNode('depth'), scenePass.getTextureNode('normal'), camera);
+    // horizon taps read an AO-resolution depth (aoDepth.ts): same AO, far fewer texture-cache misses up close
+    const tap = aoTapDepth(scenePass.getTextureNode('depth'), () => aoPass?.resolutionScale ?? 0.5, false);
+    tap.state.on = !perfOff('noaotap');
+    aoPass = ao(tap.node, scenePass.getTextureNode('normal'), camera);
+    (aoPass as unknown as { tapDepth: typeof tap.state }).tapDepth = tap.state; // debug A/B: flip + rebuild (ultraCost.mjs)
     aoPass.resolutionScale = o.ao.resolution;
     aoPass.samples.value = o.ao.samples;
     // ~1.1 m reach: crate/drum/container feet, wall bases and characters get a contact shadow; a lower thickness
