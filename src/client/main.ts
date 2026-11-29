@@ -1081,7 +1081,12 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
   canvas.tabIndex = 0;
   app.prepend(canvas);
   loading.progress('gpu', 0, 'Starting WebGPU');
-  const renderer = await Renderer.create(canvas);
+  // ?rw=1 (perf stage C feasibility): the canvas goes to a render worker; this page's Renderer never draws (rw/proxy.ts)
+  const rwMod = mods.rw.rwRequested() && mods.rw.rwSupported() ? mods.rw : null;
+  if (mods.rw.rwRequested() && !rwMod) console.warn('[rw] ?rw=1 but OffscreenCanvas transfer is unsupported here: drawing on the page');
+  const renderer = await Renderer.create(rwMod ? document.createElement('canvas') : canvas);
+  const rw = rwMod ? new rwMod.RenderWorkerLink(canvas, renderer) : null;
+  if (rw) await rw.whenReady();
   const prevLost = renderer.gpu.onDeviceLost.bind(renderer.gpu);
   renderer.gpu.onDeviceLost = (info) => { errors?.report('gpu', `device lost: ${info.message} (${info.reason ?? 'unknown'})`); prevLost(info); };
   renderer.world.onCritterSound = (s) => audio.critter(s);
@@ -1121,7 +1126,7 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
     sky.busy = true;
     warmLoop.paused = true; // before the next frame: drawn now, it would build every invalidated material at once
     // a microtask later: the quality key saves the preset (this callback) before the sky rebuilds its chain
-    void Promise.resolve().then(() => mods.warmup.recompileScene(renderer, { setPaused: (on) => { warmLoop.paused = on; } }))
+    void Promise.resolve().then(() => rw ? rw.recompile() : mods.warmup.recompileScene(renderer, { setPaused: (on) => { warmLoop.paused = on; } }))
       .catch((err) => console.warn('[render] graphics-change recompile failed; frames will build shaders as drawn', err))
       .finally(() => {
         warmLoop.paused = false;
@@ -1198,7 +1203,8 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
           warmLoop.before = before ?? null; warmLoop.left = n; warmLoop.done = done;
         }),
       };
-      mods.warmup.warmUp(renderer, loop, fpv, (f, label) => loading.progress('shaders', f, label))
+      if (rw) { rw.onProgress = (f, label) => loading.progress('shaders', f, label); warmLoop.paused = false; } // the worker holds its own drawing
+      (rw ? rw.warmUp() : mods.warmup.warmUp(renderer, loop, fpv, (f, label) => loading.progress('shaders', f, label)))
         .catch((err) => console.warn('[loading] shader warm-up failed; continuing', err))
         .finally(() => { warmed = true; warmLoop.paused = false; });
     });
@@ -1991,9 +1997,11 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
       perfProbe: () => probe.stats(),
       /** Power mode state (power.ts): mode, battery, saver on/off and why. */
       power: () => power.info(),
-      resetFrames: () => { frameMs.length = 0; frameT.length = 0; workMs.length = 0; renderer.gpuMs.length = 0; gpuDoneT.length = 0; },
+      resetFrames: () => { frameMs.length = 0; frameT.length = 0; workMs.length = 0; renderer.gpuMs.length = 0; gpuDoneT.length = 0; rw?.reset(); },
+      /** ?rw=1: the worker's drawn frames (GPU-done times + intervals, page perf ms), submit CPU ms, its ?perf probe */
+      rw: () => (rw ? { on: true, sent: rw.sent, drawn: rw.drawn, t: rw.doneT.slice(), dt: rw.doneDt.slice(), cpuMs: rw.cpuMs.slice(), probe: rw.workerProbe, errors: rw.errors.slice() } : { on: false }),
       /** frames the GPU actually finished per second (true throughput; rAF fps overstates it when frames queue) */
-      gpuFps: () => (gpuDoneT.length > 1 ? ((gpuDoneT.length - 1) * 1000) / (gpuDoneT[gpuDoneT.length - 1] - gpuDoneT[0]) : 0),
+      gpuFps: () => rw ? (rw.doneT.length > 1 ? ((rw.doneT.length - 1) * 1000) / (rw.doneT[rw.doneT.length - 1] - rw.doneT[0]) : 0) : (gpuDoneT.length > 1 ? ((gpuDoneT.length - 1) * 1000) / (gpuDoneT[gpuDoneT.length - 1] - gpuDoneT[0]) : 0),
       gpuMs: () => renderer.gpuStats(),
       renderScale: () => ({ dyn: governor.knobs.res, pixelRatio: renderer.world.sky.pixelRatio, smoothedMs: governor.smoothedMs }),
       pbr: () => pbrStats,
@@ -2108,6 +2116,10 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
       return { n: this.cpu.length, cpuAvg: avg(this.cpu), cpuP95: q(this.cpu, 0.95), gpuAvg: avg(this.gpu), gpuP95: q(this.gpu, 0.95) };
     },
   };
+  if (rw) rw.onLatency = (cpu, gpu) => {
+    latency.cpu.push(cpu); if (latency.cpu.length > 300) latency.cpu.shift();
+    latency.gpu.push(gpu); if (latency.gpu.length > 300) latency.gpu.shift();
+  };
   let fpsFrames = 0, fpsSince = last;
   let lastDrawn = 0;
   // ?gpuqueue=ms: GPU queue latency cap (0 = unbounded, A/B only)
@@ -2119,7 +2131,7 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
     const cap = power.cap(settings.get().video.frameCap, !!paused || !focused);
     if (cap && now - lastDrawn < 1000 / cap - 2) { requestAnimationFrame(frame); return; }
     // GPU queue too deep: wait (look→GPU-done latency stays ≈ 40 ms however GPU-bound; refresh.ts FrameQueue)
-    if (gpuQueue.busy(now)) { requestAnimationFrame(frame); return; }
+    if (!rw && gpuQueue.busy(now)) { requestAnimationFrame(frame); return; }
     lastDrawn = now;
     probe.begin();
     const dt = Math.min(0.1, (now - last) / 1000);
@@ -2422,13 +2434,15 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
       warmLoop.before?.();
       renderer.blur.ctx = kc ? 'killcam' : spectating ? 'spectate' : 'play'; // motion blur per context (Settings → Video)
       probe.skip();
+      if (rw) { rw.lookT = input.lookEventT; input.lookEventT = null; }
       renderer.render(input.yaw);
-      fpv.render(spectating ? undefined : me, input.yaw, input.pitch, dt, predicting ? predicted.vel : undefined, simNow());
+      if (!rw) fpv.render(spectating ? undefined : me, input.yaw, input.pitch, dt, predicting ? predicted.vel : undefined, simNow());
       probe.lap(S.viewmodel);
       renderer.captureInfo();
       const queued = gpuQueue.submitted(performance.now());
       const gpuDone = () => { queued(); gpuDoneT.push(performance.now()); if (gpuDoneT.length > 600) gpuDoneT.shift(); };
-      (renderer.gpu.backend as { device?: { queue: { onSubmittedWorkDone(): Promise<void> } } }).device?.queue.onSubmittedWorkDone().then(gpuDone, gpuDone);
+      if (rw) queued(); // the worker paces itself (newest frame wins)
+      else (renderer.gpu.backend as { device?: { queue: { onSubmittedWorkDone(): Promise<void> } } }).device?.queue.onSubmittedWorkDone().then(gpuDone, gpuDone);
       if (input.lookEventT !== null) { latency.drawn(input.lookEventT); input.lookEventT = null; }
       if (warmLoop.left > 0 && --warmLoop.left === 0) { warmLoop.before = null; warmLoop.done?.(); }
     }
@@ -2468,6 +2482,7 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
       // Dispose only once a shader compile still running (the match was left during its warm-up, e.g. a host tab in
       // the background) has settled: disposing under it made it build pipelines against freed targets (hundreds of
       // "Async render pipeline creation failed … depthStencil format undefined" errors on Rematch / Play again).
+      rw?.dispose();
       void mods.warmup.compileSettled(renderer.gpu).then(() => renderer.gpu.dispose());
       console.info('[game] torn down');
     },

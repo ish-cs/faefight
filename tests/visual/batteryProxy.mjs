@@ -56,6 +56,9 @@ async function run(rate) {
     }
     const w = window;
     w.__bp = { pipes: [], uploads: [] };
+    // main-thread long tasks (>50 ms): what stalls input, HUD and audio
+    w.__lt = [];
+    try { new PerformanceObserver((l) => { for (const e of l.getEntries()) w.__lt.push([e.startTime, e.duration]); }).observe({ type: 'longtask', buffered: true }); } catch { /* unsupported */ }
     if (new URLSearchParams(location.search).has('bpstacks')) { w.__bpStacks = new Map(); Error.stackTraceLimit = 60; }
     if (window.GPUDevice) {
       for (const name of ['createRenderPipeline', 'createComputePipeline']) {
@@ -117,6 +120,10 @@ async function run(rate) {
   const syncPerf = await page.evaluate(() => { console.timeStamp('bp-sync'); return performance.now(); });
   await page.evaluate(() => { window.__bp.pipes.length = 0; window.__bp.uploads.length = 0; window.__faefight.resetFrames(); });
   const t0 = await page.evaluate(() => performance.now());
+  // input → photon probe: synthetic mouse look (no pointer lock needed), latency from the event to the GPU finishing the frame that used it
+  await page.evaluate(() => { window.__faefight.lookProbe(true); window.__faefight.resetLatency(); });
+  await page.mouse.move(800, 450);
+  const lat = { cpu: [], gpu: [] };
 
   const frames = []; // [t, dt]
   let lastT = 0;
@@ -128,14 +135,19 @@ async function run(rate) {
   const tEnd = Date.now() + secs * 1000;
   let spot = 0, nextSpot = Date.now() + 8000;
   while (Date.now() < tEnd) {
-    await page.waitForTimeout(1200);
+    for (let i = 0; i < 8; i++) { await page.mouse.move(800 + (i % 2 ? 6 : -6), 450); await page.waitForTimeout(150); }
     await pull();
+    const l = await dbg('latency'); // stats only; keep the raw arrays via a tiny hook-less read
+    lat.last = l;
     if (Date.now() >= nextSpot) { spot = (spot + 1) % spots.length; nextSpot += 8000; await dbg('teleport', spots[spot].x, spots[spot].z); }
   }
   await pull();
   const probeStats = await dbg('perfProbe');
   const bp = await page.evaluate(() => window.__bp);
   const upStacks = await page.evaluate(() => (window.__bpStacks ? [...window.__bpStacks].sort((a, b) => b[1][0] - a[1][0]).slice(0, 14).map(([k, [n, ms]]) => `${n}× ${ms.toFixed(0)}ms ${k}`) : null));
+  const lt = await page.evaluate((t0) => window.__lt.filter((x) => x[0] >= t0), t0);
+  const rwst = await page.evaluate(() => window.__faefight.rw?.() ?? { on: false });
+  const latSt = await dbg('latency');
   const gfps = await page.evaluate(() => window.__faefight.gpuFps?.() ?? 0);
   const powerState = await page.evaluate(() => window.__faefight.power?.() ?? null);
   let heapTop = null;
@@ -161,11 +173,20 @@ async function run(rate) {
   await browser.close();
 
   const dts = frames.map((f) => f[1]);
+  // ?rw=1: what is SEEN is the worker's drawn frames (GPU-done intervals); `frames` above are the page's main-thread frames
+  let rwRow = null;
+  if (rwst.on) {
+    const wdt = rwst.dt.filter((_, i) => rwst.t[i + 1] >= t0);
+    rwRow = { n: wdt.length, fps: +(1000 / (wdt.reduce((a, b) => a + b, 0) / (wdt.length || 1))).toFixed(1), p50: +q(wdt, 0.5).toFixed(1), p95: +q(wdt, 0.95).toFixed(1), p99: +q(wdt, 0.99).toFixed(1), max: +Math.max(0, ...wdt).toFixed(1),
+      cpuP50: +q(rwst.cpuMs, 0.5).toFixed(1), cpuP99: +q(rwst.cpuMs, 0.99).toFixed(1), sent: rwst.sent, drawn: rwst.drawn, probe: rwst.probe?.stats ?? null, errors: rwst.errors };
+  }
+  const longTasks = { n: lt.length, ms: Math.round(lt.reduce((a, x) => a + x[1], 0)), max: Math.round(Math.max(0, ...lt.map((x) => x[1]))) };
   const mins = (frames.length ? frames[frames.length - 1][0] - t0 : 1) / 60000;
   return {
     rate, n: dts.length, fps: +(1000 / (dts.reduce((a, b) => a + b, 0) / (dts.length || 1))).toFixed(1), gpuFps: +gfps.toFixed(1),
     p50: +q(dts, 0.5).toFixed(1), p95: +q(dts, 0.95).toFixed(1), p99: +q(dts, 0.99).toFixed(1), max: +Math.max(0, ...dts).toFixed(1),
     s33: +(dts.filter((x) => x > 33.4).length / mins).toFixed(1), s50: +(dts.filter((x) => x > 50).length / mins).toFixed(1),
+    rw: rwRow, longTasks, latency: latSt,
     pipes: bp.pipes.length, uploads: bp.uploads.length, uploadMs: +bp.uploads.reduce((a, u) => a + u[1], 0).toFixed(1), upStacks, probe: probeStats, power: powerState, heapTop, spikes, errors: errors.slice(0, 5),
   };
 }
@@ -279,6 +300,13 @@ console.log(`\n== ${label} (${quality}, dpr ${dpr}, ${secs}s, ${uncapped ? 'unca
 console.log('| throttle | fps | p50 | p95 | p99 | longest | >33 ms/min | >50 ms/min | pipelines | main ms (probe) |');
 console.log('|---|---|---|---|---|---|---|---|---|---|');
 for (const r of rows) console.log(`| ${r.rate}× | ${r.fps} | ${r.p50} | ${r.p95} | ${r.p99} | ${r.max} | ${r.s33} | ${r.s50} | ${r.pipes} | ${r.probe?.total ?? '-'} |`);
+console.log('\n| throttle | drawn fps | drawn p50 | drawn p99 | drawn max | main fps | main p99 | long tasks n / ms / max | look→submit avg/p95 | look→GPU-done avg/p95 | worker submit p50/p99 |');
+console.log('|---|---|---|---|---|---|---|---|---|---|---|');
+for (const r of rows) {
+  const d = r.rw ?? { fps: r.gpuFps || r.fps, p50: r.p50, p99: r.p99, max: r.max };
+  const L = r.latency ?? {};
+  console.log(`| ${r.rate}× | ${d.fps} | ${d.p50} | ${d.p99} | ${d.max} | ${r.fps} | ${r.p99} | ${r.longTasks.n} / ${r.longTasks.ms} / ${r.longTasks.max} | ${(L.cpuAvg ?? 0).toFixed(1)} / ${(L.cpuP95 ?? 0).toFixed(1)} (n ${L.n ?? 0}) | ${(L.gpuAvg ?? 0).toFixed(1)} / ${(L.gpuP95 ?? 0).toFixed(1)} | ${r.rw ? `${r.rw.cpuP50} / ${r.rw.cpuP99}` : '-'} |`);
+}
 for (const r of rows) {
   console.log(`\n-- ${r.rate}×: probe ${JSON.stringify(r.probe)}${r.power ? ` power ${JSON.stringify(r.power)}` : ''}`);
   if (r.spikes?.top) {

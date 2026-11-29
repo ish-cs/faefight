@@ -169,7 +169,13 @@ export class Renderer {
   /** First-person gun points for the local player (set by main); others use their avatar's gun. */
   localGunPoint: ((which: 'muzzle' | 'eject', out: THREE.Vector3) => THREE.Vector3 | null) | null = null;
 
-  private constructor(canvas: HTMLCanvasElement) {
+  /**
+   * ?rw=1 (render worker, rw/proxy.ts): this page-side Renderer keeps the scene for raycasts, audio and debug, but
+   * doesn't draw: render() updates world matrices and hands the frame to this hook (the worker draws its own copy).
+   */
+  remote: ((localYaw: number) => void) | null = null;
+
+  private constructor(canvas: HTMLCanvasElement | OffscreenCanvas) {
     this.gpu = new THREE.WebGPURenderer({ canvas, antialias: true, trackTimestamp: GPU_TIMING });
   }
 
@@ -188,7 +194,7 @@ export class Renderer {
     }, (err) => console.warn('[render] GPU timestamp resolve failed', err));
   }
 
-  static async create(canvas: HTMLCanvasElement): Promise<Renderer> {
+  static async create(canvas: HTMLCanvasElement | OffscreenCanvas): Promise<Renderer> {
     const r = new Renderer(canvas);
     await r.gpu.init();
     bundlesFirst(r.gpu);
@@ -230,7 +236,7 @@ export class Renderer {
   }
 
   resize() {
-    const c = this.gpu.domElement;
+    const c = this.gpu.domElement as HTMLCanvasElement;
     const w = c.clientWidth || window.innerWidth, h = c.clientHeight || window.innerHeight;
     this.gpu.setSize(w, h, false);
     this.camera.aspect = w / h;
@@ -714,7 +720,8 @@ export class Renderer {
     this.npcs.frame(dt, this.camera, feet);
     this.applyBlur(); // camera final (debug view, shake) by now
     probe.lap(S.fx);
-    this.world.render(this.waterY, this.camera.position, feet); // tide, grass, post chain, draw
+    if (this.remote) { this.scene.updateMatrixWorld(); this.remote(localYaw); } // ?rw=1: the worker draws
+    else this.world.render(this.waterY, this.camera.position, feet); // tide, grass, post chain, draw
     probe.lap(S.submit);
     if (GPU_TIMING) this.resolveGpuTime();
   }
