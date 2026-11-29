@@ -313,6 +313,26 @@ export type HookParams = {
 export type TrapTuning = { carry: Record<Difficulty, number>; rich: number; setScore: number; avoidPad: number; shootRange: number };
 
 /**
+ * Sentry turrets (sim/turrets.ts). Every tier buys and places them; the tiers differ in judgement, not access.
+ * - carry: turrets to have standing (plus carried) at home, once `rich` cash (carried + banked) is in hand, no enemy
+ *   near; a standing one under renewHp counts as gone (renewHp 0: only once it's broken).
+ * - odds: chance (rolled every 90 s, a hash: no rng draw) that the urge to buy one is on for that spell: Easy rarely.
+ * - place: 0 = a random spot on my island, 1 = beside my bunker, 2 = with a clear line on my front door's approach,
+ *   3 = covering the doors and bridge landings no turret of mine covers yet.
+ * - setScore: the 'trap' (home defence) goal's score for setting one. threatened: ≥ 0.5 = also set one with an
+ *   intruder on my island while nobody is on me (PRO: when home is threatened).
+ * - counter: 0 = blunder (ignore it; easyShoot = odds per turret of shooting back once it fires at me), 1 = shoot it when
+ *   it's in range, 2 = shoot it from outside its range (long gun) or blow it up (rocket / grenade), and route around it.
+ * - engageM: an enemy turret this close (and in a clear line) is dealt with. routeRisk: extra metres a route pays per
+ *   bridge it covers (counter 2). giveUpSec: shooting at one this long without killing it, leave it for a while.
+ */
+export type TurretTuning = {
+  carry: Record<Difficulty, number>; rich: Record<Difficulty, number>; odds: Record<Difficulty, number>;
+  place: Record<Difficulty, number>; renewHp: Record<Difficulty, number>; setScore: number; threatened: Record<Difficulty, number>;
+  counter: Record<Difficulty, number>; easyShoot: number; engageM: Record<Difficulty, number>; routeRisk: number; giveUpSec: number;
+};
+
+/**
  * How a bot's view moves (aim.ts Aim.look): a damped spring on yaw/pitch, capped by the skill's turn speed.
  * - spring: natural frequency (rad/s): how fast a flick closes. Tracking lag behind a moving target ≈ 2·damping/spring s.
  * - damping: < 1 overshoots a flick slightly and settles (PRO ≈ 5%), 1 eases in with no overshoot.
@@ -524,7 +544,7 @@ export type DisciplineParams = {
   kitShop: Record<Difficulty, number>;
 };
 
-export type BotParams = { drive: DriveParams; buildSkill: Record<Difficulty, BuildSkill>; buildTuning: BuildTuning; hook: HookParams; trap: TrapTuning; aim: AimParams; gaze: GazeParams; gunSkill: Record<Difficulty, GunSkill>; team: TeamParams; weapon: WeaponParams; heal: HealParams; vault: VaultParams; strength: StrengthParams; util: UtilParams; sniper: SniperParams; discipline: DisciplineParams; cognition: CognitionParams };
+export type BotParams = { drive: DriveParams; buildSkill: Record<Difficulty, BuildSkill>; buildTuning: BuildTuning; hook: HookParams; trap: TrapTuning; turret: TurretTuning; aim: AimParams; gaze: GazeParams; gunSkill: Record<Difficulty, GunSkill>; team: TeamParams; weapon: WeaponParams; heal: HealParams; vault: VaultParams; strength: StrengthParams; util: UtilParams; sniper: SniperParams; discipline: DisciplineParams; cognition: CognitionParams };
 
 export const DRIVE: DriveParams = {
   offenseAt: D(Infinity, 330, 300, 180),
@@ -651,6 +671,12 @@ export const HOOK: HookParams = {
 
 export const TRAP_TUNING: TrapTuning = { carry: D(0, 1, 2, 3), rich: 350, setScore: 0.45, avoidPad: 0.35, shootRange: 9 };
 
+export const TURRET_TUNING: TurretTuning = {
+  carry: D(1, 1, 1, 2), rich: D(900, 800, 700, 650), odds: D(0.35, 0.5, 0.75, 1), place: D(0, 1, 2, 3),
+  renewHp: D(0, 0, 0, 60), setScore: 0.5, threatened: D(0, 0, 0, 1),
+  counter: D(0, 1, 2, 2), easyShoot: 0.35, engageM: D(30, 32, 60, 70), routeRisk: 80, giveUpSec: 15,
+};
+
 export const AIM_PARAMS: AimParams = {
   feel: {
     easy: { spring: 8, damping: 0.95, maxAccel: 70, driftHz: 2, holdSec: 0.5 },
@@ -758,7 +784,7 @@ export const COGNITION: CognitionParams = {
   policySec: D(8, 8, 8, 8),
 };
 
-export const DEFAULT_BOT_PARAMS: Readonly<BotParams> = Object.freeze({ drive: DRIVE, buildSkill: BUILD_SKILL, buildTuning: BUILD_TUNING, hook: HOOK, trap: TRAP_TUNING, aim: AIM_PARAMS, gaze: GAZE, gunSkill: GUN_SKILL, team: TEAM, weapon: WEAPON, heal: HEAL, vault: VAULT, strength: STRENGTH, util: UTIL, sniper: SNIPER, discipline: DISCIPLINE, cognition: COGNITION });
+export const DEFAULT_BOT_PARAMS: Readonly<BotParams> = Object.freeze({ drive: DRIVE, buildSkill: BUILD_SKILL, buildTuning: BUILD_TUNING, hook: HOOK, trap: TRAP_TUNING, turret: TURRET_TUNING, aim: AIM_PARAMS, gaze: GAZE, gunSkill: GUN_SKILL, team: TEAM, weapon: WEAPON, heal: HEAL, vault: VAULT, strength: STRENGTH, util: UTIL, sniper: SNIPER, discipline: DISCIPLINE, cognition: COGNITION });
 
 /**
  * The hand params with every strength.* knob off: bot behaviour exactly as before 2026-11-28 (same code path). The
@@ -850,6 +876,8 @@ const RANGE_RULES: [string, [number, number]][] = [
   ['hook.yankMin', [3, 15]], ['hook.yankMax', [15, 40]], ['hook.yankHigh', [1, 6]], ['hook.yankFalloff', [0.5, 3]],
   ['hook.yankRate', [0, 3]], ['hook.keepForTravel', [0, 2]], ['hook.releaseDist', [0, 8]],
   ['trap.carry.*', [0, 3]], ['trap.rich', [100, 1200]], ['trap.setScore', [0.1, 1]], ['trap.avoidPad', [0, 1.5]], ['trap.shootRange', [3, 20]],
+  ['turret.carry.*', [0, 3]], ['turret.rich.*', [300, 2000]], ['turret.odds.*', [0, 1]], ['turret.setScore', [0.1, 1]],
+  ['turret.renewHp.*', [0, 150]], ['turret.easyShoot', [0, 1]], ['turret.engageM.*', [20, 90]], ['turret.routeRisk', [0, 200]], ['turret.giveUpSec', [4, 40]],
   ['aim.feel.*.spring', [6, 45]], ['aim.feel.*.damping', [0.55, 1.2]], ['aim.feel.*.maxAccel', [40, 600]],
   ['aim.feel.*.driftHz', [0.5, 8]], ['aim.feel.*.holdSec', [0, 2]], ['aim.commitSec', [0, 2]], ['aim.switchRatio', [0.3, 1]], ['aim.hurtSec', [0, 6]],
   ['gaze.skill.*.firstLookSec', [0.1, 2.5]], ['gaze.skill.*.glanceRate', [0, 0.6]], ['gaze.skill.*.glanceSec', [0.2, 2.5]], ['gaze.skill.*.threatShare', [0, 1]],
