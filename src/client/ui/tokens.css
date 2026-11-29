@@ -1,0 +1,123 @@
+/*
+ * FAEFight design tokens ("Harbor Ops"): the ONE source of truth for type, colour, spacing, shape,
+ * elevation, motion, z-order and focus. Shared by the menus (theme.css / skin.css) and the in-match HUD.
+ * Rules: never hard-code a colour, font, duration or z-index in new CSS; add a token here instead.
+ * Imported first by theme.css. Docs: docs/ui-style.md.
+ */
+/* ============================================================================================
+ * 1. Fonts
+ * ========================================================================================== */
+@font-face { font-family: "Big Shoulders Display"; font-weight: 600; font-display: swap; src: url("/fonts/big-shoulders-display-latin-600-normal.woff2") format("woff2"); }
+@font-face { font-family: "Big Shoulders Display"; font-weight: 700; font-display: swap; src: url("/fonts/big-shoulders-display-latin-700-normal.woff2") format("woff2"); }
+@font-face { font-family: "Big Shoulders Display"; font-weight: 800; font-display: swap; src: url("/fonts/big-shoulders-display-latin-800-normal.woff2") format("woff2"); }
+@font-face { font-family: "Big Shoulders Display"; font-weight: 900; font-display: swap; src: url("/fonts/big-shoulders-display-latin-900-normal.woff2") format("woff2"); }
+@font-face { font-family: "Big Shoulders Stencil Display"; font-weight: 900; font-display: swap; src: url("/fonts/big-shoulders-stencil-display-latin-900-normal.woff2") format("woff2"); }
+@font-face { font-family: "Barlow Semi Condensed"; font-weight: 400; font-display: swap; src: url("/fonts/barlow-semi-condensed-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Barlow Semi Condensed"; font-weight: 500; font-display: swap; src: url("/fonts/barlow-semi-condensed-latin-500-normal.woff2") format("woff2"); }
+@font-face { font-family: "Barlow Semi Condensed"; font-weight: 600; font-display: swap; src: url("/fonts/barlow-semi-condensed-latin-600-normal.woff2") format("woff2"); }
+@font-face { font-family: "Barlow Semi Condensed"; font-weight: 700; font-display: swap; src: url("/fonts/barlow-semi-condensed-latin-700-normal.woff2") format("woff2"); }
+
+/* ============================================================================================
+ * 2. Tokens
+ * ========================================================================================== */
+:root {
+  /* -- type -- */
+  --ff-display: "Big Shoulders Display", "Barlow Semi Condensed", "Arial Narrow", sans-serif;
+  --ff-stencil: "Big Shoulders Stencil Display", "Big Shoulders Display", "Arial Narrow", sans-serif;
+  --ff-body: "Barlow Semi Condensed", "Arial Narrow", "Helvetica Neue", sans-serif;
+  --fs-2xs: 10.5px; --fs-xs: 12px; --fs-sm: 13.5px; --fs-md: 15px; --fs-lg: 18px; --fs-xl: 24px;
+  --fs-2xl: 32px; --fs-3xl: 44px; --fs-4xl: 64px; --fs-5xl: 96px;
+  --track-label: 0.16em; --track-btn: 0.07em;
+
+  /* -- colour: steel navy (surfaces) -- */
+  --c-ink-950: #040b11;
+  --c-ink-900: #07131c;
+  --c-ink-800: #0b1c28;
+  --c-ink-700: #102736;
+  --c-ink-600: #173548;
+  --c-ink-500: #21475e;
+  --c-ink-400: #2f6079;
+  --c-line: rgba(150, 210, 228, 0.15);
+  --c-line-strong: rgba(150, 210, 228, 0.3);
+  /* -- colour: sun-bleached text -- */
+  --c-text: #f5efe4;
+  --c-text-dim: rgba(245, 239, 228, 0.68);
+  --c-text-faint: rgba(245, 239, 228, 0.44);
+  /* -- colour: harbor accents -- */
+  --c-orange: #ff6a1f;       /* crane orange: primary action, selection */
+  --c-orange-hi: #ff8a45;
+  --c-orange-lo: #d24f0c;
+  --c-teal: #1fc9b6;         /* sea teal: secondary accent, info, "you" */
+  --c-teal-hi: #6ae6d6;
+  --c-yellow: #ffc62e;       /* hazard yellow: cash, warnings, focus ring */
+  --c-yellow-lo: #e0a400;
+  --c-red: #ff4436;          /* danger, sealed, damage */
+  --c-red-lo: #c4241a;
+  --c-green: #6ee36a;        /* health */
+  --c-blue: #4fb4ff;         /* shield */
+  --c-violet: #b892ff;       /* upgrades, potions */
+  --c-on-orange: #1c0900;
+  --c-on-yellow: #1d1500;
+  --c-on-teal: #00201c;
+
+  /* -- spacing (4px grid) -- */
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 20px; --sp-6: 24px; --sp-8: 32px; --sp-10: 40px;
+
+  /* -- shape -- */
+  --r-xs: 2px; --r-sm: 4px; --r-md: 6px; --r-lg: 10px; --r-pill: 999px;
+  --cut: 9px; /* chamfer size on buttons; set it on the element, the clip-path reads it there */
+
+  /* -- elevation -- */
+  --sh-1: 0 2px 0 rgba(0, 0, 0, 0.35);
+  --sh-2: 0 10px 28px rgba(0, 0, 0, 0.38), 0 2px 0 rgba(0, 0, 0, 0.3);
+  --sh-3: 0 28px 80px rgba(0, 0, 0, 0.55), 0 3px 0 rgba(0, 0, 0, 0.35);
+  --sh-inset: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+
+  /* -- surfaces -- */
+  --noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .07 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  --hazard: repeating-linear-gradient(-45deg, var(--c-yellow) 0 10px, #15110a 10px 20px);
+  --hazard-red: repeating-linear-gradient(-45deg, var(--c-red) 0 14px, #1a0505 14px 28px);
+  --panel-bg: linear-gradient(180deg, rgba(22, 50, 68, 0.97) 0%, rgba(11, 28, 40, 0.98) 100%);
+  --panel-bg-tx: var(--noise), var(--panel-bg);
+  /* HUD backplate: no backdrop blur over the 3D canvas (blur re-composites every frame). */
+  --plate: rgba(5, 15, 22, 0.74);
+  --plate-strong: rgba(5, 15, 22, 0.86);
+  --hud-shadow: 0 1px 0 rgba(0, 0, 0, 0.75), 0 0 6px rgba(0, 0, 0, 0.55);
+  --hud-shadow-big: 0 2px 0 rgba(0, 0, 0, 0.7), 0 0 14px rgba(0, 0, 0, 0.55);
+
+  /* -- motion -- */
+  --ease-snap: cubic-bezier(0.2, 0.9, 0.25, 1.15);
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-in: cubic-bezier(0.5, 0, 0.75, 0);
+  --dur-1: 90ms; --dur-2: 160ms; --dur-3: 260ms; --dur-4: 420ms;
+
+  /* -- z-order (fixed layers; never invent a z-index elsewhere) -- */
+  --z-hud: 10; --z-overlay: 40; --z-menu: 50; --z-modal: 70; --z-toast: 95;
+
+  /* -- layout -- */
+  --menu-w: 560px;          /* main menu card */
+  --lobby-w: 1040px;        /* lobby card, wide screens */
+  --gutter: 16px;           /* min page edge at phone width */
+  --lh-tight: 1.1; --lh-body: 1.45;
+
+  /* -- focus -- */
+  --focus: 0 0 0 2px var(--c-ink-950), 0 0 0 4px var(--c-yellow);
+  --focus-inset: inset 0 0 0 2px var(--c-yellow), inset 0 0 0 4px var(--c-ink-950);
+
+  /* -- legacy aliases used across style.css / qol.css / settings.css and other agents' CSS -- */
+  --glass: rgba(8, 22, 32, 0.8);
+  --glass-strong: rgba(7, 19, 28, 0.92);
+  --line: var(--c-line);
+  --text: var(--c-text);
+  --muted: var(--c-text-dim);
+  --accent: var(--c-orange);
+  --danger: var(--c-red);
+  --gold: var(--c-yellow);
+
+  font-family: var(--ff-body);
+  color: var(--c-text);
+  -webkit-font-smoothing: antialiased;
+}
+html, body { background: var(--c-ink-950); }
+button, input { font-family: inherit; }
+::selection { background: var(--c-orange); color: var(--c-on-orange); }
