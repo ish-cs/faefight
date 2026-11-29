@@ -109,7 +109,8 @@ export function healPlan(s: HealSituation, H: HealParams): HealPlan | null {
 /** Heals (medkits + heal potions) to carry at this much cash (carried + banked). */
 export function healStock(total: number, diff: Difficulty, H: HealParams): number {
   if (total < H.stockAt[diff]) return 0;
-  return Math.min(H.stockMax, H.stock[diff] + Math.floor((total - H.stockAt[diff]) / H.stockPer));
+  const cap = total >= H.richAt ? Math.max(H.stockMax, H.richMax[diff]) : H.stockMax;
+  return Math.min(cap, H.stock[diff] + Math.floor((total - H.stockAt[diff]) / H.stockPer));
 }
 
 /** Hotbar items a bot may drop to make room for a heal, with how much it wants to keep each (0..1). */

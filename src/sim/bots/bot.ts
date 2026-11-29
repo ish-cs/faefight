@@ -270,6 +270,14 @@ type Ctx = {
   danger: boolean;
 };
 
+/**
+ * Hold fire at an enemy across the water (drive.crossFire): past `cross` m unless they're hitting me or are my last
+ * rival; past `max` m (drive.crossMax) whatever the excuse (r41d37b: Hard rifle duels at 60-120 m, 4-6% hits).
+ */
+export function holdCrossFire(dist: number, cross: number, max: number, hittingMe: boolean, othersLeft: boolean): boolean {
+  return dist > cross && (dist > max || (!hittingMe && othersLeft));
+}
+
 export class Bot {
   readonly personality: Personality;
   private readonly t: Traits;
@@ -694,9 +702,11 @@ export class Bot {
       // Islands by nav node, so the center island counts as one (islandAt says -1 there, like water).
       const myNode = this.nav.nodeAt(me.pos);
       // (The sniper is for exactly those shots: sniper.crossShots.)
-      across = foeDist > this.P.drive.crossFire[this.difficulty] && !hittingMe &&
+      // Past crossMax not even that excuses it: rifle duels across 2-3 islands hit 4-6% for ~1 damage a
+      // shot (r41d37b: bot rifle shots median 70 m, a 1v1 of plinking) – close in or take cover instead.
+      across = holdCrossFire(foeDist, this.P.drive.crossFire[this.difficulty], this.P.drive.crossMax[this.difficulty], hittingMe,
+        view.others.some((o) => !o.eliminated && o.id !== foe.id)) &&
         !(me.equipped === 'sniper' && this.P.sniper.crossShots[this.difficulty] >= 0.5) &&
-        view.others.some((o) => !o.eliminated && o.id !== foe.id) &&
         (myNode < 0 || this.nav.nodeAt(foe.pos) !== myNode);
     }
     // "About to shoot": eyes go on them engageLeadM before they come into my gun's range, so the turn is done by the
@@ -1693,8 +1703,9 @@ export class Bot {
       grenades: total >= NADE_RICH[this.difficulty] ? (skilled ? 2 : 1) : 0,
       smokes: total >= this.P.util.buyAt[this.difficulty] ? this.P.util.carrySmoke[this.difficulty] : 0,
       flashes: total >= this.P.util.buyAt[this.difficulty] ? this.P.util.carryFlash[this.difficulty] : 0,
-      // Heals to carry; with the storm coming in, no new ones (the decks and getting inside the ring come first).
-      medkits: (this.healWant = this.stormPrep(c.view) ? Math.min(hpHealsHeld(c.me), healStock(total, this.difficulty, this.P.heal))
+      // Heals to carry; with the storm coming in, no new ones (the decks and getting inside the ring come first), unless
+      // rich (heal.richAt): then the late game is exactly when they pay (r41d37b: no new heals after the storm, $4.6k held).
+      medkits: (this.healWant = this.stormPrep(c.view) && total < this.P.heal.richAt ? Math.min(hpHealsHeld(c.me), healStock(total, this.difficulty, this.P.heal))
         : healStock(total, this.difficulty, this.P.heal)),
       traps: total >= this.P.trap.rich && !c.danger ? Math.max(0, this.P.trap.carry[this.difficulty] - this.myTraps(c.view).length) : 0,
       steel: skilled && total >= this.P.drive.steelRich,
@@ -1703,7 +1714,10 @@ export class Bot {
       // A hook instead of buying a bridge's worth of scaffolds (one already carried: bridge it as before).
       grapple: c.bridgeTo !== null && (c.me.inv.pieces.scaffold ?? 0) < this.scaffoldsNeeded(c) && total >= this.P.hook.crossBuyAt[this.difficulty] ? 'cross'
         : total >= this.P.hook.buyAt[this.difficulty] ? 'rich' : undefined,
-      genLevel: c.view.genLevels?.[c.home.index],
+      // Sudden death: generators stop paying, so no upgrades (r41d37b: $1300 of them at 913 s).
+      genLevel: c.view.suddenDeath ? undefined : c.view.genLevels?.[c.home.index],
+      // No respawn left (sudden death, or my bunker sealed): a gun lock buys nothing (r41d37b: lock:rifle $1200 at 914 s).
+      noRespawn: c.view.suddenDeath || !!c.view.sealed?.[c.home.index],
       build: this.buildNeeds(c, total),
       combatKit: this.combatKit(c),
       rifle: this.wantsRifle(c),
@@ -2800,6 +2814,13 @@ export class Bot {
     const supplyFirst = cv.bags + cv.steel > 0 && room && (cv.gold < CONTEST_AT ||
       dist2D(c.me.pos, cv.island.supplyGen) < dist2D(c.me.pos, cv.island.goldGen));
     // Cut off here: wait at the gold station (it pays as it fills) rather than standing about.
+    // Out here anyway, with spare cash and potions to buy: the seller first (only the centre sells them; r41d37b: no bot
+    // bought or drank one in 923 s, rich ones included).
+    const seller = c.view.potionShops?.[0];
+    if (seller && !c.enemy && this.nav.nodeAt(c.me.pos) === this.nav.centerNode && dist2D(c.me.pos, seller) > USE_RANGE * 0.8) {
+      const want = potionAction(c.me, c.view.now, false, true, this.healWant);
+      if (want && 'buy' in want) return this.goTo(seller, USE_RANGE * 0.8);
+    }
     if (cv.gold < 1 && !supplyFirst && this.strandedSince === null) { this.nextScoreAt = c.view.now; return IDLE; }
     return this.goTo(supplyFirst ? cv.island.supplyGen : cv.island.goldGen, 1.6);
   }
@@ -4164,7 +4185,19 @@ export class Bot {
       const isl = this.nav.nodes[n], d = dist2D(isl.center, me.pos);
       if (d < bestD) { bestD = d; best = v3(isl.center.x, isl.groundY, isl.center.z); }
     }
-    const walk = best ? this.goTo(best, isl0R(this.nav, best)) : null;
+    let walk = best ? this.goTo(best, isl0R(this.nav, best)) : null;
+    // That walk refused at the water (safeDir): the stand lane is a stale bridge whose decks are gone, and every path
+    // leads out along it. Head for the nearest island by the ground itself (r41d37b: a Hard bot 162 s on the stub
+    // off its own island, its home one step landward, the 1v1 reduced to its rival pacing at its door).
+    if (walk?.dir && !this.nav.safeDir(walk.dir)) {
+      let near: Vec3 | null = null, nearD = Infinity;
+      for (const isl of this.nav.nodes) {
+        const d = dist2D(isl.center, me.pos) - isl.radius;
+        if (d < nearD) { nearD = d; near = isl.center; }
+      }
+      const land = near ? this.landward(me.pos, norm(flat(sub(near, me.pos)))) : null;
+      if (land) walk = { dir: land };
+    }
     this.tipWalkAt = now;
     if (walk?.dir) return { ...walk, sprint: true };
     if (decks > 0 || c.view.suddenDeath || c.view.sealed[c.home.index]) return null;
