@@ -197,8 +197,7 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   if (style.invest && genPrice !== null && cash >= genPrice + WEAPONS.smg.price) return 'genUpgrade';
   if (!inv.weapons.smg && !inv.weapons.rifle && !style.longGun && !style.noSmg && room('smg') && cash >= WEAPONS.smg.price) return 'smg';
   if (!inv.weapons.rifle && room('rifle') && cash >= WEAPONS.rifle.price) return 'rifle';
-  // Spare cash: a hook on top of the decks still to buy (never saved up for: the extras after it don't wait on it).
-  if (needs.grapple && !inv.grapples && room('grapple') && cash >= GRAPPLE.price + deckCost) return 'grapple';
+  if (needs.grapple && !inv.grapples && room('grapple')) return cash >= GRAPPLE.price ? 'grapple' : null;
   if (needs.rocket && !inv.weapons.rocket && canAdd(p.hotbar, 'rocket') && cash >= WEAPONS.rocket.price + 200) return 'rocket';
   // Extras only when there's a hotbar slot for them (a full hotbar makes the shop refuse: retrying every tick).
   if (inv.grenades < (needs.grenades ?? 0) && room('grenade')) return cash >= GRENADE.price ? 'grenade' : null;

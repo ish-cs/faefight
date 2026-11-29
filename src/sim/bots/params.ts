@@ -624,7 +624,7 @@ export const TEAM: TeamParams = {
 export const HOOK: HookParams = {
   buyAt: D(1200, 450, 350, 300),
   crossBuyAt: D(Infinity, 160, 600, 110),
-  crossWorth: D(Infinity, 0.75, 0.4, 0.25), saveSec: 45,
+  crossWorth: D(Infinity, 0.4, 0.25, 0.1), saveSec: 45,
   crossMax: 25.5, crossInset: 2.5,
   escapeHp: 45, escapeNear: 20, escapeMin: 12,
   yankMin: 8, yankMax: 30, yankHigh: 2.5, yankFalloff: 1.2, yankRate: 0.6,
