@@ -166,6 +166,11 @@ describe('death recap', () => {
     expect(self.title).toBe('You blew yourself up via propane');
   });
 
+  test('a turret kill: "Killed by Rex via turret"', () => {
+    const k = new RecapTracker().onSnapshot(snap(5, [hit(5, { by: 2, amount: 10, weapon: 'turret', turret: 9 }), { t: 5, type: 'kill', data: { victim: 1, killer: 2, via: 'turret' } }]), 1)!;
+    expect(k.title).toBe('Killed by Rex via turret');
+  });
+
   test('storm and lightning deaths', () => {
     const r = new RecapTracker();
     r.onSnapshot(snap(20, [hit(20, { by: null, amount: 12, weapon: 'storm', shieldAmount: 0 })]), 1);

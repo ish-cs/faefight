@@ -690,7 +690,7 @@ export const LINES: Record<LineKey, readonly string[]> = {
 export const WEAPON_PHRASE: Record<string, string> = {
   fists: 'bare hands', pistol: 'the pistol', smg: 'the SMG', shotgun: 'the shotgun', rifle: 'the rifle', sniper: 'the sniper',
   rocket: 'the rocket launcher', grenade: 'a grenade', charge: 'a breach charge',
-  storm: 'the storm', lightning: 'lightning', barrel: 'barrel', propane: 'propane tank', trap: 'spike trap',
+  storm: 'the storm', lightning: 'lightning', barrel: 'barrel', propane: 'propane tank', trap: 'spike trap', turret: 'a sentry turret',
 };
 
 export const weaponPhrase = (w: unknown): string => (typeof w === 'string' ? WEAPON_PHRASE[w] ?? w : 'a big hit');
