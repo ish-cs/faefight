@@ -32,11 +32,14 @@ export function bumpStaticUniforms() { epoch++; }
 /** Debug / census: render-object checks this frame by outcome. */
 export const refreshSkipStats = { full: 0, shared: 0, none: 0, why: {} as Record<string, number> };
 
-/** Mark a frozen subtree's meshes (not skinned / batched: those change every frame by design). */
+/**
+ * Mark a frozen subtree's meshes (not skinned: bones move every frame). A BatchedMesh keeps its per-pass cull (an
+ * object update node): those run before the check, and a changed visible list shows up as an indirect-texture version.
+ */
 export function markStaticUniforms(root: THREE.Object3D) {
   root.traverse((o) => {
     const m = o as THREE.Mesh;
-    if (!m.isMesh || (o as THREE.SkinnedMesh).isSkinnedMesh || (o as THREE.BatchedMesh).isBatchedMesh) return;
+    if (!m.isMesh || (o as THREE.SkinnedMesh).isSkinnedMesh) return;
     o.userData[FLAG] = true;
   });
 }
@@ -48,7 +51,7 @@ type RO = {
   getBindings(): BindGroup[]; getNodeBuilderState(): { updateNodes: { updateType: string }[] };
 };
 type Frame = { renderId: number; updateNode(n: unknown): void };
-type Nodes = { needsRefresh(ro: RO): number; getNodeFrameForRender(ro: RO): Frame; updateBefore(ro: RO): void };
+type Nodes = { needsRefresh(ro: RO): number; getNodeFrameForRender(ro: RO): Frame; updateBefore(ro: RO): void; updateForRender(ro: RO): void };
 type Bindings = { updateSharedForRender(ro: RO): void };
 type Textures = { get(t: THREE.Texture): { generation?: number } };
 type State = {
@@ -98,6 +101,7 @@ export function installRefreshSkip(gpu: THREE.WebGPURenderer) {
     // before anything is checked: the before-render nodes (shadow maps: a resize there destroys the texture this
     // object samples) must have run, as three's own refresh would run them before drawing. Once per render (NodeFrame).
     nodes.updateBefore(ro);
+    if ((ro.object as unknown as THREE.BatchedMesh).isBatchedMesh) nodes.updateForRender(ro); // its cull (Batch node)
     const o = ro.object, e = o.matrixWorld.elements;
     let s = states.get(ro);
     if (!s) {
