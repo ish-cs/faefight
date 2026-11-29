@@ -25,11 +25,18 @@ export const HOP_UP = 1.1;
 /** Don't walk off anything higher than this when there's another way (falls over ~3.3 m hurt). */
 const MAX_DROP = 3;
 /**
- * A gap this short between a deck's tip and the land (or deck) beyond is walked across, no jump: measured, a player
- * walking off a deck crosses 2.0 m (sprinting 2.6 m). The last deck of a bridge often can't go down (a gap shorter
+ * A gap this short between a deck's tip and the land (or deck) beyond is crossed on foot, no jump (wider than WALK_GAP
+ * at a sprint: see there; measured 2026-11-23 onto the shore, a walk crossed 2.0 m). The last deck of a bridge often can't go down (a gap shorter
  * than a deck, with a barrier or a crate on the shore right where it would rest): the bridge counts as finished.
  */
 export const STEP_GAP = 1.5;
+/**
+ * Re-measured 2026-11-29 (deck to deck, flush, end-on or across at 68 deg): a walk (5 m/s) crosses 1.35 m but drops
+ * into 1.5 m as often as not (snapped down off the near edge, the far deck's face catches the capsule under its lip);
+ * a sprint (7.5 m/s) crosses 2.2 m every time. So a bot sprints across a gap wider than WALK_GAP (as stepGap reads
+ * it, ±0.12 m), looking GAP_LOOK m ahead, or waits at the edge for the breath to.
+ */
+export const WALK_GAP = 1.0, GAP_LOOK = 2;
 /** Jump arc check: time step. */
 const JUMP_STEP = 0.1;
 const BUNKER_HALF = MAP.bunker.interior / 2 + MAP.bunker.wall;
@@ -429,25 +436,38 @@ export class Nav {
    * Starting over a gap, its width counts back to the floor behind me.
    */
   crossable(p: Vec3, dir: Vec3, look = 3): boolean {
+    return this.stepGap(p, dir, look) !== null;
+  }
+
+  /** The width of the gap crossable() walks across (0: no gap within `look`), or null when it isn't one. */
+  stepGap(p: Vec3, dir: Vec3, look = 3): number | null {
     const l = Math.hypot(dir.x, dir.z);
-    if (l < 1e-6) return false;
+    if (l < 1e-6) return null;
     // Only the end of a bridge: a deck on one side of the gap (never a hole in the ground or an island's rim).
-    if (!this.view.pieces.some((q) => q.kind === 'scaffold' && dist2D(q.pos, p) < 2.6 + STEP_GAP)) return false;
+    if (!this.view.pieces.some((q) => q.kind === 'scaffold' && dist2D(q.pos, p) < 2.6 + STEP_GAP)) return null;
     const ux = dir.x / l, uz = dir.z / l;
     const at = (d: number) => this.view.groundAt(p.x + ux * d, p.z + uz * d);
     let gapFrom: number | null = null;
     if (at(0) === null) {
       for (let b = 0.12; b <= STEP_GAP + 0.01; b += 0.12) if (at(-b) !== null) { gapFrom = -b; break; }
-      if (gapFrom === null) return false;
+      if (gapFrom === null) return null;
     }
     for (let d = 0.12; d <= look; d += 0.12) {
       const y = at(d);
       if (y === null) {
         gapFrom ??= d;
-        if (d - gapFrom > STEP_GAP) return false;
-      } else if (gapFrom !== null) return y - p.y <= STEP_UP && p.y - y <= 1;
+        if (d - gapFrom > STEP_GAP) return null;
+      } else if (gapFrom !== null) return y - p.y <= STEP_UP && p.y - y <= 1 ? d - gapFrom : null;
     }
-    return gapFrom === null;
+    return gapFrom === null ? 0 : null;
+  }
+
+  /** The widest stepGap across my body (centre and edge probes, as safeDir looks) walking along `dir` within `look` m; 0: none. */
+  gapAhead(dir: Vec3, look: number): number {
+    const me = this.view.self.pos;
+    let w = 0;
+    for (const o of [0, EDGE, -EDGE]) w = Math.max(w, this.stepGap(v3(me.x - dir.z * o, me.y, me.z + dir.x * o), dir, look) ?? 0);
+    return w;
   }
 
   lane(from: number, to: number): Lane { return lane(this.nodeList, from, to); }

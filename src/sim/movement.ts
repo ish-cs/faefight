@@ -258,7 +258,11 @@ function stepPull(m: Mover, cmd: MoveCmd, moving: boolean, dt: number, body: Mov
     m.vel.z = nz * next + (m.vel.z - along * nz) * keep;
   }
   const p0 = m.pos;
-  const r = body.movePlayer({ x: m.vel.x * dt, y: m.vel.y * dt, z: m.vel.z * dt });
+  // On the floor, a pull pressing down into it slides along it instead: Rapier's character controller now and then
+  // refuses a step that dips into a flat floor outright (no motion at all), which the stall check below took for a
+  // wall (ffa8 seed 1: six refused steps on a bridge burnt the clock and the rope let go 3 m short over the water).
+  const down = !pl.yank && mv.grounded && m.vel.y < 0;
+  const r = body.movePlayer({ x: m.vel.x * dt, y: down ? 0 : m.vel.y * dt, z: m.vel.z * dt });
   m.pos = r.pos;
   mv.grounded = r.grounded;
   if (!pl.yank) {
