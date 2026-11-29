@@ -1898,7 +1898,7 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
     }
     damageFx.onSnapshot(s, viewer);
     practice?.onSnapshot(s, humanId);
-    sealAnnouncer.onSnapshot(s, viewer);
+    sealAnnouncer.onSnapshot(s, humanId); // "you" = the local player only, never the spectated one
     const meNow = s.players.find((p) => p.id === humanId);
     input.held = meNow?.hotbar[input.selected] ?? null;
     const wasEnded = hud.ended;

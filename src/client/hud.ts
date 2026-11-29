@@ -866,7 +866,7 @@ export class Hud {
 
   /** Glory: the big banner and a highlighted feed line for an elimination credit. */
   private showElimination(e: MatchEvent, name: (id: unknown) => string | null) {
-    const g = elimView(e, this.viewId || this.humanId, name);
+    const g = elimView(e, this.humanId, name); // your glory only: not the spectated player's
     if (!g) return;
     const node = el('div', `feed-item alert elim${g.mine ? ' mine' : ''}`, g.feed);
     node.dataset.testid = 'feed-elim';

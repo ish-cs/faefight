@@ -97,6 +97,33 @@ test('vs bot: the watched bot is killed, and after its killcam the spectator loc
   expect(errors, errors.join('\n')).toEqual([]);
 });
 
+test('vs bot: dead and following the bot that seals our bunker, the headline still says "X sealed YOUR bunker"', async ({ page }) => {
+  // User report (replay b18560): "YOU SEALED YOU'S BUNKER" — the spectated id was used as "you".
+  const errors: string[] = [];
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto('/?debug=1');
+  await page.getByTestId('play-easy').click();
+  await expect(page.getByTestId('cash')).toHaveText(/\$\d+/, { timeout: 60_000 });
+  await page.locator('canvas.game').focus();
+  const me = await dbg<number>(page, 'humanId');
+  const bot = (await players(page)).find((p) => p.isBot)!;
+
+  // The bot kills us; while we're dead the camera follows it (killer lock or a digit), and it seals us in.
+  await dbg(page, 'kill', me, bot.id);
+  await expect.poll(async () => (await players(page)).find((p) => p.id === me)?.alive, { timeout: 5_000 }).toBe(false);
+  await follow(page, bot.id, me);
+  for (const door of [0, 1, 2]) await dbg(page, 'plugDoor', door, bot.id);
+  const head = page.locator('.seal-announce.show');
+  await expect(head).toHaveText(`${bot.name} sealed YOUR bunker`, { timeout: 5_000 });
+  await expect(head).toHaveClass(/\bmine\b/);
+  expect((await players(page)).find((p) => p.id === me)?.alive).toBe(false); // it really was sealed while we were dead
+  expect((await spec(page)).followId).toBe(bot.id);
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/spectate-sealed-your-bunker.png` });
+  expect(errors, errors.join('\n')).toEqual([]);
+});
+
 test('online: a dead guest watching the host sees their camera mode, build ghost and open shop', async ({ context }) => {
   test.setTimeout(150_000);
   const errors: string[] = [];
