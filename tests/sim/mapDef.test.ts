@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { CENTER, ECONOMY, MAP } from '../../src/sim/constants';
 import {
-  MAP_TEMPLATES, buildMap, buildMapDef, bunkerWallBoxes, resolveMapChoice,
+  MAP_TEMPLATES, VAULT_BACK_M, buildMap, buildMapDef, bunkerWallBoxes, resolveMapChoice,
   type Doorway, type IslandLayout, type MapDef, type MapTemplate,
 } from '../../src/sim/map';
 import { Physics } from '../../src/sim/physics';
@@ -33,7 +33,8 @@ function legacyBuildMap(playerCount: number): IslandLayout[] {
     });
     out.push({
       index: i, center, radius: r, groundY: g, bunker: { center: bunkerCenter, facingYaw, doorways },
-      spawn: bunkerCenter, generator: at(6, -6), vault: at(8, 0), shop: at(6, 6),
+      // The vault moved from the yard (at(8, 0)) onto the bunker floor at the back wall (user design 2026-11-29).
+      spawn: bunkerCenter, generator: at(6, -6), vault: at(-(r - 7) - VAULT_BACK_M, 0), shop: at(6, 6),
     });
   }
   return out;

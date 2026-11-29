@@ -262,8 +262,7 @@ export function tickLifecycle(
     }
     // Physically sealed: respawn inside anyway, with a short window to break out (the vault on the floor holds
     // whatever you stored: a charge blows the seal if you're quick).
-    const trapped = islandSealed(s, map, p.island);
-    if (trapped) {
+    if (islandSealed(s, map, p.island)) {
       p.breakoutUntil = now + LIFECYCLE.breakoutSec;
       out.push(ev(now, 'trapped', { player: p.id, until: p.breakoutUntil }));
     }
@@ -275,9 +274,9 @@ export function tickLifecycle(
     if (p.mv) refillStamina(p.mv);
     p.stamina = STAMINA.max;
     grantLockedGuns(p);
-    // The vault refills the hotbar to the player's restock loadout (sim/vault.ts); not into a sealed bunker: there
-    // you take what you stored by hand at the vault (user design 2026-11-29).
-    const rs = trapped ? null : restockFromVault(p);
+    // The vault refills the hotbar to the player's restock loadout (sim/vault.ts), sealed bunker or not; anything
+    // stored beyond the loadout (e.g. a breakout charge) stays in the vault for you to take by hand.
+    const rs = restockFromVault(p);
     if (rs && rs.moved + rs.bought + rs.cash > 0) out.push(ev(now, 'restock', { player: p.id, ...rs }));
     // Come back with a pistol + one spare mag so a camper with a rifle isn't a guaranteed kill.
     if (!p.inv.weapons.pistol && addKind(p.hotbar, 'pistol') >= 0) p.inv.weapons.pistol = { mag: WEAPONS.pistol.mag, spare: WEAPONS.pistol.mag };

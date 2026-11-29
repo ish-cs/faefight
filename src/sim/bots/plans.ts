@@ -72,6 +72,8 @@ export type Needs = {
   scaffolds: number; kit: number; charge: boolean; grenades?: number;
   /** One charge to buy for the vault (stored for a trapped respawn; bots/bot.ts stashDeposit puts it in). */
   stashCharge?: boolean;
+  /** One more medkit (beyond the one carried) to store in the vault beside the stash charge. */
+  stashMed?: boolean;
   /** Smoke grenades / flashbangs to carry (bots/utilParams.ts). */
   smokes?: number; flashes?: number;
   /** Heals to carry (medkits + heal potions; HealParams stock). */
@@ -171,6 +173,8 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   // A charge to keep in the vault for a trapped respawn (VaultParams.stashCharge), once the decks and a heal are in
   // hand: never saved up for (it leaves the hotbar again at the vault).
   if (needs.stashCharge && inv.charges === 0 && room('charge') && cash >= CHARGE.price + deckCost) return 'charge';
+  // The medkit to store beside it (VaultParams.stashMed): bought here too, so the stash trip carries both.
+  if (needs.stashMed && heals > 0 && inv.medkits < 2 && room('medkit') && cash >= MEDKIT.price + deckCost) return 'medkit';
   // One smoke (then one flash) right after the first heal, when the decks are paid for too: cheap, never saved up for
   // (not while a wanted rifle is still to buy: that cash is the rifle's).
   const rifleFirst = (!!needs.rifle || !!needs.rifleSlot) && !inv.weapons.rifle;
