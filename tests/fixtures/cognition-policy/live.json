@@ -1,0 +1,10 @@
+{
+ "params": {
+  "cognition.policy.hard": 1,
+  "cognition.policy.pro": 1,
+  "cognition.bias.push.bridge": 0,
+  "cognition.bias.sealNow.bridge": 0,
+  "cognition.bias.hunt.bridge": 0,
+  "cognition.bias.flank.bridge": 0
+ }
+}
