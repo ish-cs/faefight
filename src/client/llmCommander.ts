@@ -20,8 +20,11 @@ export const LLM_COMMANDER = {
   endpoint: '/api/commander',
   /** Sim seconds between asks for the same bot. */
   everySec: 10,
-  /** Wall-clock gap between any two asks from this host (the proxy allows one per 4 s per IP after a burst of 3). */
-  gapMs: 4000,
+  /**
+   * Wall-clock gap between any two asks from this host (spec §5.3: max 1 call / 8 s per host; the proxy allows one per
+   * 8 s per IP after a burst of 3). Measured ~650 tokens/call on gpt-oss-20b → ~4.9K tokens/min, under the free 8K TPM.
+   */
+  gapMs: 8000,
   timeoutMs: 3000,
   /** How long an LLM intent drives (sim s) before the code commander takes back over. */
   holdSec: 12,

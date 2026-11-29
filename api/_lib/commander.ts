@@ -205,7 +205,10 @@ export async function handleCommander(req: Request, deps: CommanderDeps): Promis
   }
   if (!res.ok) {
     deps.budget.spend(0);
-    return noAnswer(`upstream ${res.status}`);
+    // Groq's error code only (e.g. json_validate_failed, rate_limit_exceeded): never the request or its headers.
+    let code = '';
+    try { const e = await res.json() as { error?: { code?: unknown; type?: unknown } }; code = String(e.error?.code ?? e.error?.type ?? '').slice(0, 40); } catch { /* not JSON */ }
+    return noAnswer(`upstream ${res.status}${code ? ` ${code}` : ''}`);
   }
   let body: { choices?: { message?: { content?: string } }[]; usage?: { total_tokens?: number } };
   try { body = await res.json(); } catch { return noAnswer('upstream body is not JSON'); }

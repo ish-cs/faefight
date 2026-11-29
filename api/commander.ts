@@ -6,8 +6,8 @@
 import { handleCommander, DailyBudget } from './_lib/commander.js';
 import { TokenBucket } from './_lib/ingest.js';
 
-// Per IP: burst 3, then one call every 4 s (the client asks at most every 4 s per host).
-const limiter = new TokenBucket(3, 1 / 4);
+// Per IP: burst 3, then one call every 8 s (the client asks at most every 8 s per host).
+const limiter = new TokenBucket(3, 1 / 8);
 // Soft cap per instance at ~90% of the Groq free plan's daily limits for gpt-oss-20b (1K RPD, 200K TPD).
 const budget = new DailyBudget(900, 180_000);
 

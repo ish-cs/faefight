@@ -156,6 +156,13 @@ describe('api/commander proxy', () => {
     }
   });
 
+  it('reports only Groq\'s error code on an upstream error', async () => {
+    const { d } = deps({}, async () => new Response(JSON.stringify({ error: { message: 'Rate limit reached for model', type: 'tokens', code: 'rate_limit_exceeded' } }), { status: 429 }));
+    const res = await handleCommander(req(brief()), d);
+    expect(res.status).toBe(204);
+    expect(res.headers.get('x-commander')).toBe('upstream 429 rate_limit_exceeded');
+  });
+
   it('times out a slow upstream (204)', async () => {
     const { d } = deps({ timeoutMs: 30 }, () => new Promise(() => {}));
     // The fake never resolves on its own: only the abort signal can end it.
