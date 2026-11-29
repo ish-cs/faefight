@@ -596,7 +596,17 @@ export class Hud {
     this.chargeRing.dataset.pct = String(v);
   }
 
+  /** Main-thread ms spent in update() + pushEvents() (debug: __faefight.hudCost; perf A/B in docs/ui/hud-pass.md). */
+  readonly cost = { ms: 0, calls: 0 };
+
   update(snap: Snapshot, ctx: HudContext) {
+    const t0 = performance.now();
+    this.updateInner(snap, ctx);
+    this.cost.ms += performance.now() - t0;
+    this.cost.calls++;
+  }
+
+  private updateInner(snap: Snapshot, ctx: HudContext) {
     this.snap = snap;
     const found = snap.players.find((p) => p.id === this.humanId) ?? null;
     // After /spectate mid-match our old player is bot-driven: it's not "us" any more, so no player widgets of our own.
@@ -817,6 +827,12 @@ export class Hud {
   setViewed(id: number) { this.viewId = id; }
 
   pushEvents(events: MatchEvent[]) {
+    const t0 = performance.now();
+    this.pushEventsInner(events);
+    this.cost.ms += performance.now() - t0;
+  }
+
+  private pushEventsInner(events: MatchEvent[]) {
     const snap = this.snap;
     const name = (id: unknown) => {
       if (typeof id !== 'number') return null;
