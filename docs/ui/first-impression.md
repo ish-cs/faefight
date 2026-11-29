@@ -32,30 +32,34 @@ in ms from navigation start, median of 3.
 ## Plan
 
 - [x] Measure baseline (above). Filmstrip/video: `scratchpad/fi/film-base/`.
-- [ ] **Splash = the menu's look.** Restyle the index.html splash to Harbor Ops (stencil wordmark, crane orange,
+- [x] **Splash = the menu's look.** Restyle the index.html splash to Harbor Ops (stencil wordmark, crane orange,
       dusk-harbor sky that matches `.menu`'s fallback), so the splash → menu hand-off is continuous. Preload the
       wordmark/menu fonts so the splash and the menu use the brand faces from the first paint.
-- [ ] **Wordmark glide.** When the splash leaves, its wordmark glides and scales into the menu card's `<h1>`, and the
+- [x] **Wordmark glide.** When the splash leaves, its wordmark glides and scales into the menu card's `<h1>`, and the
       rest of the splash fades. No pop.
-- [ ] **Title backdrop.** `src/client/title/backdrop.ts`: the real world renderer (Renderer + harbor map) at golden
+- [x] **Title backdrop.** `src/client/title/backdrop.ts`: the real world renderer (Renderer + harbor map) at golden
       hour, with a slow orbiting drift camera. Cheap settings: ≤ 30 fps, 0.6× render scale, no characters, paused
       while the tab is hidden. Shaders are compiled time-sliced (`compileScenePass`) before the first visible frame,
       so the reveal has no compile hitch. It crossfades in under the menu (`body.title-scene`; the lobby agent makes
       `.menu`'s painted background fade out under it).
-  - Boot holds the splash for the scene only while total time is under a budget, so a fast load reveals straight
-    into the 3D island. A slow load shows the menu first and fades the island in when it is ready.
-  - The progress bar includes the scene phase (code chunks, GPU, textures, map, shader compile), all real.
+  - Building it takes seconds (measured 4.5–8 s on this machine under load: map build ~2.5 s, shader compile ~2–4 s),
+    so boot does **not** wait for it by default: the menu appears as fast as before and the island crossfades in
+    behind it when its first frame is ready. Boot holds the splash for it (and the bar then includes the real `scene`
+    phase: code, WebGPU, textures, map, shader compile) only when it went live within 2.5 s of navigation on the
+    previous visit (`faefight.titleReadyMs`), so a quick machine with warm caches reveals straight onto the island.
+  - Clicking Play while it is still building aborts the build at its next step (it doesn't compete with the match).
+  - The power saver turning on while it runs (unplugged on Power = auto, or Power = performance) releases it.
   - Skipped (painted fallback stays) under the power saver (Power = performance, or auto on battery), with no
-    WebGPU, with `prefers-reduced-motion` (no drift: a still frame), on phones (computer-only card) and on `?watch=1`.
-  - **Released before every match** (`releaseTitle()` in playSolo / practice / watch / the host's and joiner's
-    `launch()`): renderer disposed, canvas removed, frame loop stopped, before the match's renderer exists.
-- [ ] **Ambient audio.** The sea and wind loops, plus a distant gull now and then, under the title. They start on the
+    WebGPU adapter (the WebGL2 fallback is too slow to spend on a backdrop; also keeps CI's software GPU free), `?title=0`, with `prefers-reduced-motion` (no drift: a still frame), on phones (computer-only card) and on `?watch=1`.
+  - **Released before every match** (`releaseTitle()` at the top of `startGame()`, which every match, practice, watch
+    and replay goes through): renderer disposed, canvas removed, frame loop stopped, before the match's renderer exists.
+- [x] **Ambient audio.** The sea and wind loops, plus a distant gull now and then, under the title. They start on the
       first user gesture (autoplay rules; AudioSystem already unlocks on the first pointerdown/keydown) and respect
       the Ambience volume and mute.
-- [ ] **Cache headers** (`vercel.json`): hashed build output `immutable, max-age=1y`. Fonts and the unhashed
+- [x] **Cache headers** (`vercel.json`): hashed build output `immutable, max-age=1y`. Fonts and the unhashed
       public assets (textures, models, characters) get `max-age=3600, stale-while-revalidate=604800`, so repeat
       visits do not wait on revalidation. index.html stays `must-revalidate`.
-- [ ] **Share metadata:** favicon (SVG + 180 px apple-touch-icon), a descriptive `<title>`, meta description,
+- [x] **Share metadata:** favicon (SVG + 180 px apple-touch-icon), a descriptive `<title>`, meta description,
       theme-color, Open Graph + Twitter `summary_large_image` with a 1200×630 card rendered from the game's own
       title scene (original art).
 - [ ] Measure after; before/after cold-load video.

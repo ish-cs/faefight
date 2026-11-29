@@ -2,7 +2,7 @@ import type { Camera } from 'three/webgpu';
 import { buildMapDef } from '../../sim/map';
 import { loadGameModules } from '../gameModules';
 import { dayLook } from '../world/dayCycle';
-import { PowerState } from '../power';
+import { PowerState, watchBattery } from '../power';
 import { settings } from '../settings/store';
 import type { Renderer } from '../render';
 
@@ -80,7 +80,8 @@ export async function startTitle(onProgress: Progress, onFrame?: (camera: Camera
 }
 
 /** Stop and free the backdrop (before a match loads). Safe to call any time, any number of times. */
-export function releaseTitle() {
+export function releaseTitle(why = 'a match is loading') {
+  if (active) console.info(`[title] releasing: ${why}`);
   active?.release();
   active = null;
 }
@@ -100,6 +101,7 @@ class TitleBackdrop {
   private still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   private orbit = { cx: 0, cz: 0, radius: 60, bearing: 0, lookY: 3 };
   private onResize = () => this.r?.resize();
+  private offPower: (() => void)[] = [];
 
   constructor(private onProgress: Progress, private onFrame?: (camera: Camera) => void) {
     this.canvas.id = 'title-backdrop';
@@ -155,6 +157,10 @@ class TitleBackdrop {
     this.reveal();
     this.live = true;
     window.addEventListener('resize', this.onResize);
+    // the power saver turning on while it runs (unplugged on Power = auto, or Power set to performance) ends it
+    const power = () => settings.get().video.power;
+    this.offPower.push(watchBattery((discharging) => { if (discharging && power() === 'auto') releaseTitle('on battery'); }));
+    this.offPower.push(settings.subscribe(() => { if (power() === 'performance') releaseTitle('Power = performance'); }));
     this.raf = requestAnimationFrame(this.loop);
     performance.mark('fi:title-ready');
     try { localStorage.setItem(READY_KEY, String(Math.round(performance.now()))); } catch { /* storage off: no learned hold */ }
@@ -219,6 +225,7 @@ class TitleBackdrop {
     this.live = false;
     cancelAnimationFrame(this.raf);
     window.removeEventListener('resize', this.onResize);
+    for (const off of this.offPower.splice(0)) off();
     document.body.classList.remove('title-scene');
     this.free();
     performance.mark('fi:title-released');
