@@ -87,6 +87,8 @@ import './ui/skin.css';
 
 const app = document.getElementById('app')!;
 const DEBUG = new URLSearchParams(location.search).get('debug') === '1';
+/** LLM commander for PRO bots (bot-cognition P6), opt-in per page load: ?llm=shadow (shown only) or ?llm=live. Off otherwise. */
+const LLM_MODE = ((v) => (v === 'shadow' || v === 'live' ? v : null))(new URLSearchParams(location.search).get('llm'));
 const AIM_RANGE = 120;
 /** Already-sent movement commands repeated in each network input message. */
 const REDUNDANT_CMDS = 2;
@@ -298,7 +300,7 @@ function workerBackend(setupFor: (w: Worker) => { setup: MatchSetup; humanId: nu
       unpeek = peekWhenHidden(worker, () => simTime);
       const s = setupFor(worker);
       humanId = s.humanId;
-      send({ type: 'start', setup: s.setup, humanId: s.humanId, record: { kind: session ? 'host' : 'solo', build: BUILD } });
+      send({ type: 'start', setup: s.setup, humanId: s.humanId, record: { kind: session ? 'host' : 'solo', build: BUILD }, ...(LLM_MODE ? { llm: LLM_MODE } : {}) });
     },
     input: (input, cmds) => send({ type: 'input', input, cmds }),
     preview: (req, key) => send({ type: 'preview', playerId: humanId, req, key }),

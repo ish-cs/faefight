@@ -84,6 +84,8 @@ export type BrainDigest = {
    * the host's sim worker (not the bot), only for bots whose brain panel is open; never followed (shadow).
    */
   search?: { line: string; rule: string | null; agree: boolean; ago: number; ms: number };
+  /** LLM commander (P6, opt-in, host only): its last pick for this bot, "PUSH → @3 — reason"; set by the worker. */
+  llm?: { line: string; mode: 'shadow' | 'live'; ago: number; ms: number; dropped?: string };
   /** Aim turned onto whoever just hit me (aim.hurtSec), for a few seconds. */
   answer?: string;
   /** Weapon it wants in hand and why ("rocket: reload it between fights"); absent when dead or not yet decided. */

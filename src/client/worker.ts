@@ -13,6 +13,7 @@ import { BRAIN_HZ, type BrainDigest } from '../sim/bots/introspect';
 import { loadMatch, packMatch } from '../net/matchCheckpoint';
 import { gunzip } from '../net/checkpoint';
 import { ShadowSearch } from './searchShadow';
+import { LlmCommander, type LlmMode } from './llmCommander';
 
 const post = (m: FromWorker, transfer: Transferable[] = []) => (self as unknown as DedicatedWorkerGlobalScope).postMessage(m, transfer);
 
@@ -72,6 +73,8 @@ type Inspectable = { watch?(on: boolean): void; debugBrain?(): BrainDigest };
 let brainTick = 0;
 /** Macro search shown next to the rule commander's plan for watched bots (P3 shadow: never applied). */
 const shadowSearch = new ShadowSearch();
+/** LLM commander (P6): null unless the page opted in (?llm=shadow|live); host only (this worker runs the sim). */
+let llm: LlmCommander | null = null;
 
 function setBrainWatch(ids: number[]) {
   if (!match) return;
@@ -87,7 +90,8 @@ function postBrains() {
     if (!b?.debugBrain) continue;
     const d = b.debugBrain();
     const sd = shadowSearch.digest(id, d.t);
-    digests.push(sd ? { ...d, search: sd } : d);
+    const ld = llm?.digest(id, d.t);
+    digests.push(sd || ld ? { ...d, ...(sd ? { search: sd } : {}), ...(ld ? { llm: ld } : {}) } : d);
   }
   if (digests.length) post({ type: 'brains', digests });
 }
@@ -110,11 +114,14 @@ function step() {
     const q = moveQueues.get(id);
     if (q) moves.set(id, q.take(input));
   }
+  // LIVE LLM intents enter here, between ticks, recorded like the worker's 'intent' message (replays re-run them).
+  llm?.beforeTick((id, intent) => { match!.setIntent(id, intent); recordOp({ k: 'intent', id, intent }); });
   const snap = runTick(tickInputs, moves);
   lastTick = snap.tick;
   post({ type: 'snapshot', snap });
   postBrains();
   shadowSearch.step(match, snap, brainWatch);
+  llm?.afterTick(match, snap);
 }
 
 function startLoop() {
@@ -131,7 +138,7 @@ function startLoop() {
   loop();
 }
 
-async function start(setup: MatchSetup, localId: number, record: { kind: ReplayKind; build: string } | null) {
+async function start(setup: MatchSetup, localId: number, record: { kind: ReplayKind; build: string } | null, llmMode: LlmMode = 'off') {
   if (match) throw new Error('worker: match already started');
   const m = await Match.create(setup);
   m.cloneSnapshots = false; // postMessage copies each snapshot already
@@ -142,6 +149,7 @@ async function start(setup: MatchSetup, localId: number, record: { kind: ReplayK
   humanId = localId;
   for (const id of ids) { inputs.set(id, new InputAccumulator()); moveQueues.set(id, new MoveQueue()); }
   if (record) recorder = new Recorder(m, { setup, kind: record.kind, localId, build: record.build });
+  if (llmMode !== 'off') { llm = new LlmCommander(llmMode); console.info(`[llm] commander on (${llmMode}) for PRO bots`); }
   groundYFor = (x, z) => m.map.find((i) => Math.hypot(i.center.x - x, i.center.z - z) <= i.radius)?.groundY ?? m.map[0].groundY;
   const snap0 = runTick(new Map());
   const me = snap0.players.find((p) => p.id === humanId);
@@ -194,7 +202,7 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
   try {
     switch (msg.type) {
       case 'start':
-        start(msg.setup, msg.humanId, msg.record ?? null).catch((err) => post({ type: 'error', message: `start failed: ${String(err?.stack ?? err)}` }));
+        start(msg.setup, msg.humanId, msg.record ?? null, msg.llm ?? 'off').catch((err) => post({ type: 'error', message: `start failed: ${String(err?.stack ?? err)}` }));
         break;
       case 'restore':
         restore(msg.match, msg.humanId, msg.botify, msg.toTick, msg.record ?? null).catch((err) => post({ type: 'error', message: `restore failed: ${String(err?.stack ?? err)}` }));

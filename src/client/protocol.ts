@@ -1,4 +1,5 @@
 import type { Placement } from '../sim/building';
+import type { LlmMode } from './llmCommander';
 import type { MapDef } from '../sim/map';
 import type { MoveCmd } from '../sim/movement';
 import type { MatchSetup } from '../sim/matchApi';
@@ -12,7 +13,7 @@ import type { StrategicIntent } from '../sim/bots/intent';
 /** main thread → worker */
 export type ToWorker =
   /** humanId = the local (this browser's) player, 0 = none (spectating host); setup.players[i] becomes player id i + 1. */
-  | { type: 'start'; setup: MatchSetup; humanId: number; record?: { kind: ReplayKind; build: string } | null }
+  | { type: 'start'; setup: MatchSetup; humanId: number; record?: { kind: ReplayKind; build: string } | null; llm?: LlmMode }
   /** Stop recording now (game torn down early) and send what there is; answered by 'replay' (if any) then 'recordingDone'. */
   | { type: 'finishRecording' }
   /** Encode the recording so far WITHOUT stopping it (tab hidden mid-match: upload what there is); answered by 'replay' with partial. */

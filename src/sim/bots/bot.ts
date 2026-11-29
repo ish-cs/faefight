@@ -1906,7 +1906,10 @@ export class Bot {
   /** Command facts as of my last think (the policy dataset: scripts/ci/measure.ts). Recomputes from the stored view. */
   commandFactsNow(): CommandFacts | null {
     if (!this.view || !this.view.self.alive) return null;
-    return this.commandFacts(this.context(this.view));
+    // Read-only from outside the sim (LLM commander, measure dumps): context() may clear a dead target; keep it as is
+    // so the next think() sees exactly the state it would have without this call (replays don't make it).
+    const keep = this.targetId;
+    try { return this.commandFacts(this.context(this.view)); } finally { this.targetId = keep; }
   }
 
   /** An intent from outside the sim (replay op / worker): it drives until it expires or goes stale (intent.stillValid). */
