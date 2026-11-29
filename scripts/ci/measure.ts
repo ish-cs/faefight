@@ -116,6 +116,8 @@ type SeatOut = {
   archetype?: string; traits?: Record<string, number>; damage?: number; seals?: number;
   /** Vault use (read off snapshots, so it works on any ref): deposits, $ banked, shop buys paid from the vault, respawn restocks. */
   deposits?: number; banked?: number; vaultPaid?: number; restocks?: number; interest?: number; vaultLv?: number;
+  /** Grappling hooks: times the carried hook uses rose while alive (a buy or a restock), and uses spent. */
+  grappleBuys?: number; grappleUses?: number;
   /**
    * Frozen bot: longest stretch (s) alive with a rival still in the game without moving > FROZEN_M (2D), before sudden
    * death and from it on; frozenAt: when the longest pre-sudden-death one started. Not counted: a breakout countdown,
@@ -304,8 +306,9 @@ async function runOne(scenario: Scenario, seed0: number, paramsPath: string | nu
     difficulty: d, kills: 0, deaths: 0, aliveSec: 0, attackSec: 0, idleHome: 0, longestHomeIdle: 0, hitDists: [], eliminatedAt: null,
     archetype: brains[i]?.personality?.archetype, traits: brains[i]?.personality?.traits, damage: 0, seals: 0, healsGot: 0, healsUsed: 0, healsUsedFight: 0, lowHpDeaths: 0,
     deposits: 0, banked: 0, vaultPaid: 0, restocks: 0, interest: 0, vaultLv: 1, frozenMax: 0, frozenAt: 0, frozenMaxSd: 0,
-    hits: 0, headshots: 0, rifleHits: 0, elimsBy: 0, inGameSec: 0,
+    hits: 0, headshots: 0, rifleHits: 0, elimsBy: 0, inGameSec: 0, grappleBuys: 0, grappleUses: 0,
   }));
+  const lastGr = new Map<number, number>();
   const still = new Map<number, { x: number; z: number; t: number; note?: string }>();
   let lastAction = 0, deadAir = 0, deadAirAt = 0;
   type HealSeen = { alive: boolean; n: number; healAt: unknown; drinking: { kind: string } | null; lowSince: number | null; hurtAt: number };
@@ -397,6 +400,9 @@ async function runOne(scenario: Scenario, seed0: number, paramsPath: string | nu
         s.vaultLv = Math.max(s.vaultLv ?? 1, (p as { vaultLevel?: number }).vaultLevel ?? 1);
       }
       lastCash.set(p.id, [p.inv.cash, p.vault.cash]);
+      { const gr = (p.inv as { grapples?: number }).grapples ?? 0, pg = lastGr.get(p.id);
+        if (s && pg !== undefined && p.alive) { if (gr > pg) s.grappleBuys!++; else if (gr < pg) s.grappleUses! += pg - gr; }
+        lastGr.set(p.id, gr); }
     }
     if (trackMoves) for (const p of snap.players) {
       const b = brains[p.id - 1], d = p.alive && p.breakoutUntil === null ? b?.moveDir : null;
@@ -624,6 +630,8 @@ export type ScenarioSummary = {
   build?: Record<string, BuildSummary>;
   /** Vault use per game (all seats together). */
   vault: { deposits: number; banked: number; vaultPaid: number; restocks: number; interest: number; upgrades: number };
+  /** Grapple buys and uses per game, by tier (all seats of that tier together). */
+  grapple?: Record<string, { buys: number; uses: number }> & { all: { buys: number; uses: number } };
   shipCheck: { pass: boolean | null; checks: Check[] };
   /**
    * Stalls (absent on old shard files): the longest frozen bot (s) before sudden death, where (seed, seat, start), and
@@ -772,6 +780,14 @@ export function summarize(scenario: Scenario, games: GameOut[]): ScenarioSummary
       const per = (k: 'deposits' | 'banked' | 'vaultPaid' | 'restocks' | 'interest') => seats.reduce((a, x) => a + (x[k] ?? 0), 0) / Math.max(1, games.length);
       const upgrades = seats.reduce((a, x) => a + ((x.vaultLv ?? 1) - 1), 0) / Math.max(1, games.length);
       return { deposits: per('deposits'), banked: per('banked'), vaultPaid: per('vaultPaid'), restocks: per('restocks'), interest: per('interest'), upgrades };
+    })(),
+    grapple: (() => {
+      const g = Math.max(1, games.length), o: Record<string, { buys: number; uses: number }> = {};
+      for (const t of ['all', 'pro', 'hard', 'medium', 'easy']) {
+        const xs = seats.filter((x) => t === 'all' || x.difficulty === t);
+        o[t] = { buys: xs.reduce((a, x) => a + (x.grappleBuys ?? 0), 0) / g, uses: xs.reduce((a, x) => a + (x.grappleUses ?? 0), 0) / g };
+      }
+      return o as never;
     })(),
     shipCheck: { pass: null, checks: [] },
     perGame: (['lateKills', 'elims', 'credited', 'spoils'] as const).reduce((o, k) => ({ ...o, [k]: games.reduce((a, g) => a + (g[k] ?? 0), 0) / Math.max(1, games.length) }),
