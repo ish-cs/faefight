@@ -44,6 +44,12 @@ export class Recorder {
   private seconds: SecondSummary[] = [];
   private header: ReplayHeader;
   private last: Snapshot | null = null;
+  /**
+   * What `boughtItem` compares against: a copy of last tick's buy-relevant state. Not `last` itself: with
+   * Match.cloneSnapshots off (the worker: every browser recording, solo and host) a snapshot's players and
+   * genLevels are the live sim objects, so last tick's snapshot already shows this tick's inventory.
+   */
+  private before: { players: Map<number, BuyView>; genLevels: number[] } | null = null;
   /** A preview was recorded since the last tick (later ones can't change anything: see ReplayOp). */
   private previewed = false;
   private checkpoint: Uint8Array | null = null;
@@ -125,8 +131,9 @@ export class Recorder {
         const seat = this.header.setup.players[p.id - 1];
         return { id: p.id, name: p.name, isBot: p.isBot, ...(seat?.difficulty ? { difficulty: seat.difficulty } : {}), island: p.island };
       });
-    const prev = this.last;
+    const prev = this.before;
     this.last = snap;
+    this.before = { players: new Map(snap.players.map((p) => [p.id, buyView(p)])), genLevels: [...snap.genLevels] };
     const byId = new Map(snap.players.map((p) => [p.id, p]));
     for (const e of snap.events) {
       if (!LOGGED.has(e.type)) continue;
@@ -143,7 +150,7 @@ export class Recorder {
       this.events.push([snap.tick, e.type, d]);
     }
     if (prev) for (const p of snap.players) {
-      const q = prev.players.find((x) => x.id === p.id);
+      const q = prev.players.get(p.id);
       const item = q && boughtItem(q, p, prev, snap);
       if (item) this.events.push([snap.tick, 'bought', { by: p.id, item, cost: q!.inv.cash - p.inv.cash }]);
     }
@@ -180,8 +187,12 @@ function summarize(s: Snapshot): SecondSummary {
   };
 }
 
+/** The part of a player boughtItem reads. */
+export type BuyView = Pick<PlayerState, 'alive' | 'island' | 'inv' | 'locked'> & { vault: { cash: number } };
+const buyView = (p: PlayerState): BuyView => ({ alive: p.alive, island: p.island, inv: structuredClone(p.inv), locked: [...p.locked], vault: { cash: p.vault.cash } });
+
 /** What a player bought this tick, read off the inventory change (cash down, something gained), else null. */
-export function boughtItem(before: PlayerState, after: PlayerState, prevSnap: Snapshot, snap: Snapshot): string | null {
+export function boughtItem(before: BuyView, after: BuyView, prevSnap: Pick<Snapshot, 'genLevels'>, snap: Pick<Snapshot, 'genLevels'>): string | null {
   if (!before.alive || !after.alive || after.inv.cash >= before.inv.cash) return null;
   if (after.vault.cash > before.vault.cash) return null; // a deposit
   const a = after.inv, b = before.inv;
