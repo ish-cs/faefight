@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { cameraPosition, color, cubeTexture, dot, exp, float, fog, If, luminance, max, mix, normalize, pmremTexture, positionView, positionWorld, positionWorldDirection, pow, smoothstep, uniform, vec3, vec4 } from 'three/tsl';
+import { cameraPosition, color, cubeTexture, dot, exp, float, fog, If, luminance, max, mix, normalize, pmremTexture, positionView, positionWorld, positionWorldDirection, pow, renderGroup, smoothstep, uniform, vec3, vec4 } from 'three/tsl';
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
 import { SkyMesh } from 'three/addons/objects/SkyMesh.js';
 import { perfOff } from './perfFlags';
@@ -128,16 +128,23 @@ export class Lighting {
   readonly sky = makeSky(true);
   /** live uniforms (debug-tweakable; setWeather drives them) */
   readonly u = {
-    skyGain: uniform(CLEAR.skyGain),
-    skySaturation: uniform(CLEAR.skySat),
-    hazeColor: uniform(CLEAR.haze.clone()),
-    hazeSunColor: uniform(CLEAR.hazeSun.clone()),
-    hazeDensity: uniform(CLEAR.hazeDensity),
-    hazeHeightFalloff: uniform(0.012),
+    skyGain: uniform(CLEAR.skyGain).setGroup(renderGroup),
+    skySaturation: uniform(CLEAR.skySat).setGroup(renderGroup),
+    hazeColor: uniform(CLEAR.haze.clone()).setGroup(renderGroup),
+    hazeSunColor: uniform(CLEAR.hazeSun.clone()).setGroup(renderGroup),
+    hazeDensity: uniform(CLEAR.hazeDensity).setGroup(renderGroup),
+    hazeHeightFalloff: uniform(0.012).setGroup(renderGroup),
     /** brightness of the bounce hemisphere baked into the environment map (tweak, then buildEnvironment()) */
-    envGround: uniform(12),
+    envGround: uniform(12).setGroup(renderGroup),
     /** overcast: how far the ambient colour goes toward grey (setWeather) */
-    envDesat: uniform(0),
+    envDesat: uniform(0).setGroup(renderGroup),
+    /**
+     * The ambient (IBL) level: what scene.environmentIntensity would be (time of day × weather, storm flashes). Folded
+     * into scene.environmentNode with scene.environmentIntensity pinned at 1, since three keeps that one in every
+     * material's per-object uniforms (materialEnvIntensity), which would stop static meshes skipping their per-pass
+     * refresh (refreshSkip.ts) on every frame of the day cycle.
+     */
+    envI: uniform(1).setGroup(renderGroup),
   };
   /**
    * The scene's IBL: ONE env probe (envMix) whose texels are the time-of-day blend of two day keys, greyed by the
@@ -233,12 +240,12 @@ export class Lighting {
       else {
         this.envPmrem = pmremTexture(this.envMix.texture);
         this.envNode = mix(this.envPmrem, vec3(luminance(this.envPmrem)), this.u.envDesat);
-        this.scene.environmentNode = this.envNode;
+        this.scene.environmentNode = this.envNode.mul(this.u.envI);
       }
       // compile + run the blend once now, synchronously (noon), so no pipeline is built mid-match
       this.envWant = '';
       this.blendEnv(0, 0, Infinity);
-      this.scene.environmentIntensity = this.envIntensity();
+      this.u.envI.value = this.envIntensity();
       pmrem.dispose();
       void this.measureEnvLevels(scenes);
     } catch (err) {
@@ -430,7 +437,7 @@ export class Lighting {
     this.hemi.intensity = L(d.hemi, q.hemi, t);
     C(d.hemiSky, q.hemiSky, this.hemi.color);
     C(d.hemiGround, q.hemiGround, this.hemi.groundColor);
-    this.scene.environmentIntensity = this.envIntensity();
+    this.u.envI.value = this.envIntensity();
     this.u.envDesat.value = 0.5 * t; // overcast: greyer ambient
     // Neutral has no toe lift (ACES had): open up a little more as night falls so the dark stays readable
     this.gpu.toneMappingExposure = L(d.exposure, q.exposure, t) * (1 + NIGHT_LIFT * n);

@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { attribute, cameraPosition, cos, dot, float, max, mix, normalize, positionLocal, sin, smoothstep, step, time, transformNormalToView, uniform, vec2, vec3 } from 'three/tsl';
+import { attribute, cameraPosition, cos, dot, float, max, mix, normalize, positionLocal, renderGroup, sin, smoothstep, step, time, transformNormalToView, uniform, vec2, vec3 } from 'three/tsl';
 import type { IslandLayout } from '../../sim/map';
 import type { Quality } from './sky';
 import { BACKDROP_DECOR, type Ellipse, ISLAND_DECOR } from './decor';
@@ -48,10 +48,10 @@ function ellipseK(e: Ellipse, x: number, z: number, ph: number) {
 export class Grass {
   readonly root = new THREE.Group();
   /** feet positions (xyz) + 1 when active; parked far away otherwise */
-  readonly pushers = Array.from({ length: MAX_PUSHERS }, () => uniform(new THREE.Vector4(1e6, -100, 1e6, 0)));
+  readonly pushers = Array.from({ length: MAX_PUSHERS }, () => uniform(new THREE.Vector4(1e6, -100, 1e6, 0)).setGroup(renderGroup));
   private beds: Bed[] = [];
   private quality: Quality = 'high';
-  private far = uniform(30);
+  private far = uniform(30).setGroup(renderGroup);
   /** Frame-time governor's multiplier on the preset's blade density (1 = full). */
   densityScale = 1;
   private material = this.buildMaterial();

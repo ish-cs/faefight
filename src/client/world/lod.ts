@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { attribute, cameraPosition, float, positionLocal, smoothstep, uniform } from 'three/tsl';
+import { attribute, cameraPosition, float, positionLocal, renderGroup, smoothstep, uniform } from 'three/tsl';
 import { SimplifyModifier } from 'three/addons/modifiers/SimplifyModifier.js';
 import { LOD_QUALITY_SCALE, type QualityName, selectLod } from './lodMath';
 
@@ -38,7 +38,7 @@ export interface LodTarget {
 }
 
 /** The manager's current distance scale, for shaders (updated every frame). */
-export const lodScale = uniform(1);
+export const lodScale = uniform(1).setGroup(renderGroup);
 
 export class LodManager {
   private targets: LodTarget[] = [];
