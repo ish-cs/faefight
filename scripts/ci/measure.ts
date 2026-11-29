@@ -110,12 +110,12 @@ type HookX = {
   casts: number; castMin: number[]; buyMin: number[]; why: Record<string, number>; latch: number; yanks: number; miss: number; snaps: number;
   crossTries: number; crossOk: number; crossToRival: number; crossToCenter: number; climbs: number; crossGap: number; crossDecks: number; crossSec: number; crossDist: number;
   yankKills: number; yankDiedAny: number; yankDrownKills: number; hookDrowns: number; sealsAfterCross: number; sealsAfterCrossAny: number;
-  placed: Record<string, number>; placedMin: number[]; spend: Record<string, number>; buysOf: Record<string, number>; seals: number;
+  placed: Record<string, number>; placedMin: number[]; ends: Record<string, number>; spend: Record<string, number>; buysOf: Record<string, number>; seals: number;
 };
 const newHX = (): HookX => ({ casts: 0, castMin: Array(16).fill(0), buyMin: Array(16).fill(0), why: {}, latch: 0, yanks: 0, miss: 0, snaps: 0,
   crossTries: 0, crossOk: 0, crossToRival: 0, crossToCenter: 0, climbs: 0, crossGap: 0, crossDecks: 0, crossSec: 0, crossDist: 0,
   yankKills: 0, yankDiedAny: 0, yankDrownKills: 0, hookDrowns: 0, sealsAfterCross: 0, sealsAfterCrossAny: 0,
-  placed: {}, placedMin: Array(16).fill(0), spend: {}, buysOf: {}, seals: 0 });
+  placed: {}, placedMin: Array(16).fill(0), ends: {}, spend: {}, buysOf: {}, seals: 0 });
 const minB = (t: number) => Math.min(15, Math.floor(t / 60));
 type SeatOut = {
   difficulty: Difficulty; kills: number; deaths: number; aliveSec: number; attackSec: number;
@@ -326,6 +326,8 @@ async function runOne(scenario: Scenario, seed: number, paramsPath: string | nul
   const yankAt = new Map<number, { by: number; t: number }>();
   const crossOkAt = new Map<number, { t: number; rival: boolean }>();
   const lastFunds = new Map<number, number>();
+  const lastZone = new Map<number, number | 'C'>();
+  const endW = (h: HookX, k: string) => { h.ends[k] = (h.ends[k] ?? 0) + 1; };
   let lastBuyObj: unknown[] = diffs.map(() => null);
   const still = new Map<number, { x: number; z: number; t: number; note?: string }>();
   let lastAction = 0, deadAir = 0, deadAirAt = 0;
@@ -415,15 +417,17 @@ async function runOne(scenario: Scenario, seed: number, paramsPath: string | nul
           if (pb !== lastBuyObj[i]) { h.buysOf[pb.item] = (h.buysOf[pb.item] ?? 0) + 1; lastBuyObj[i] = pb; }
         }
         lastFunds.set(p.id, f);
+        { const z0 = p.alive ? zone(p.pos.x, p.pos.z) : null; if (z0 !== null) lastZone.set(p.id, z0); }
         const c = cast.get(p.id);
         if (c && c.latched) {
           const hk = (p as { hook?: unknown }).hook;
-          if (!p.alive) cast.delete(p.id);
+          if (!p.alive) { endW(h, 'dead'); cast.delete(p.id); }
           else if (hk) c.endAt = null;
           else {
             c.endAt ??= snap.time;
             const zn = zone(p.pos.x, p.pos.z);
             if (zn !== null && zn !== c.zone && c.zone !== null) {
+              endW(h, 'crossed');
               h.crossOk++;
               const rival = zn !== 'C' && zn !== p.island;
               if (rival) h.crossToRival++; else if (zn === 'C') h.crossToCenter++;
@@ -432,7 +436,8 @@ async function runOne(scenario: Scenario, seed: number, paramsPath: string | nul
               h.crossGap += wet; h.crossDecks += Math.ceil(wet / 4); h.crossSec += snap.time - c.t; h.crossDist += L;
               crossOkAt.set(p.id, { t: snap.time, rival });
               cast.delete(p.id);
-            } else if ((zn !== null && snap.time - c.endAt > 1.5) || snap.time - c.endAt > 5) cast.delete(p.id);
+            } else if (zn !== null && snap.time - c.endAt > 1.5) { endW(h, c.zone === null ? 'startNull' : 'sameLand'); cast.delete(p.id); }
+            else if (snap.time - c.endAt > 8) { endW(h, 'noLand'); cast.delete(p.id); }
           }
         } }
     }
@@ -529,9 +534,11 @@ async function runOne(scenario: Scenario, seed: number, paramsPath: string | nul
           h.why[why] = (h.why[why] ?? 0) + 1;
           if (why === 'cross' || why === 'escape') h.crossTries++;
           cast.set(by, { t: e.t, why, x: pl.pos.x, y: pl.pos.y, z: pl.pos.z, zone: zone(pl.pos.x, pl.pos.z), latched: false, endAt: null });
+          const cz = cast.get(by)!; if (cz.zone === null) cz.zone = lastZone.get(by) ?? null;
         } else if (ph === 'latch') {
           h.latch++;
           const c = cast.get(by), hk = (pl as { hook?: { y: number } }).hook;
+          if (!hk) endW(h, 'noHookInSnap');
           if (c) { c.latched = true; if (hk && hk.y - c.y >= 1.5) { h.climbs++; c.ay = hk.y; } }
         } else if (ph === 'yank') {
           h.yanks++; cast.delete(by);
