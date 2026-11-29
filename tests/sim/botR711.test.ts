@@ -58,7 +58,9 @@ describe('fix 2: whoever just hit me takes my aim (aim.hurtSec)', () => {
   });
   test('aim committed on a far rival switches at once to the one who just hit me, even a farther one', () => {
     const me = newPlayer(1, 'me', true, 0, at(0, 0));
-    const human = foe(2, 150), sniper = foe(3, 160);
+    me.inv.weapons.rifle = { mag: 25, spare: 50 } as never;
+    // The replay: the human 150 m off, the PRO sniping it from 88 m (inside its rifle's reach).
+    const human = foe(2, 150), sniper = foe(3, 88);
     const view = { now: 50, self: me, enemies: [human, sniper], others: [{ id: 2, alive: true }, { id: 3, alive: true }] } as unknown as BotView;
     const b = bot('hard');
     expect(b.aimTarget(view, human, 50).id).toBe(2);
@@ -69,6 +71,10 @@ describe('fix 2: whoever just hit me takes my aim (aim.hurtSec)', () => {
     expect(b.answerNote?.text).toContain('@3');
     // And the enemy pick (context) hands the attacker over as the nearest: answering() gates it.
     expect(b.answering(view, 3)).toBe(true);
+    // Out past every gun I have rounds for (a sniper at 200 m vs my 150 m rifle): no pull, the old pick stands.
+    sniper.pos = at(200, 0);
+    expect(b.answering(view, 3)).toBe(false);
+    sniper.pos = at(88, 0);
     view.now = 50.2 + DEFAULT_BOT_PARAMS.aim.hurtSec + 0.1;
     expect(b.answering(view, 3)).toBe(false);
   });
@@ -219,9 +225,13 @@ describe('fix 3b / 4b: no standing still on a bag out of reach, or on a bridge t
     const bagAt = at(3, 24);
     b.nearestLoot = () => bagAt; b.nearestCrate = () => null; b.goTo = () => ({ dir: v3(0, 0, 1) });
     const c = (now: number) => ({ me: { pos: at(3, 13), equipped: 'rifle' }, view: { now } }) as never;
-    expect(b.doLoot(c(100)).dir).not.toBeNull();
-    expect(b.doLoot(c(103)).dir).not.toBeNull();
-    expect(b.doLoot(c(106.5)).dir).toBeNull();
+    // doLoot runs every think while the goal is loot: step it at 0.5 s.
+    const walk = (from: number, to: number) => { for (let t = from; t <= to; t += 0.5) expect(b.doLoot(c(t)).dir).not.toBeNull(); };
+    walk(100, 104);
+    // Off doing something else for 2 s, then back at it: a fresh try (the clock restarts), not an instant ban.
+    walk(106, 111.5);
+    expect(b.lootBans.length).toBe(0);
+    expect(b.doLoot(c(112.5)).dir).toBeNull();
     expect(b.lootBans.length).toBe(1);
   });
   test('idle on a bridge with 0 decks for drive.tipSec: walk back to its island; cut off: swim home unless that death is final', () => {

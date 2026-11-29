@@ -1204,10 +1204,19 @@ export class Bot {
     return cur;
   }
 
-  /** `id` hit me within aim.hurtSec. */
+  /**
+   * `id` hit me within aim.hurtSec, is in sight (view.enemies) and within reach of a gun I have rounds for: someone I
+   * can shoot back at now. Out of my reach (a sniper past my rifle's range) they get no pull: chasing a shot I can't
+   * take froze bots on bridges and raids (mixed ×120: 34 → 41 frozen games with the pull unconditional).
+   */
   private answering(view: BotView, id: number): boolean {
     const s = this.P.aim.hurtSec;
-    return s > 0 && this.mem.lastHurtBy === id && view.now - this.mem.lastHurtAt < s;
+    if (!(s > 0) || this.mem.lastHurtBy !== id || view.now - this.mem.lastHurtAt >= s) return false;
+    const e = view.enemies.find((x) => x.id === id && x.alive);
+    if (!e) return false;
+    const inv = view.self.inv;
+    const reach = GUNS.reduce((r, g) => (hasAmmo(inv, g) ? Math.max(r, WEAPONS[g].range) : r), 0);
+    return dist2D(e.pos, view.self.pos) <= reach;
   }
 
   /** Did the last purchase go through? A buy that keeps failing (e.g. nowhere to carry it) is left alone a while. */
@@ -1588,9 +1597,8 @@ export class Bot {
       // The kill leader is the threat to stop (strength.leaderFocus).
       eff /= 1 + this.leaderFocus(view, e);
       if (this.shutInIgnored(view, e, d)) continue;
-      // Whoever just hit me (aim.hurtSec) ranks like a rival one death from out: answered ahead of anyone I'd only stare
-      // at, but not ahead of a closer sealed rival I'm finishing (eff 0 here cost mixed ×120 12 decided games).
-      if (this.answering(view, e.id)) eff = Math.min(eff, d / this.P.drive.sealedFocus);
+      // Whoever just hit me and is in my guns' reach (answering) is the one I shoot back at, ahead of everyone.
+      if (this.answering(view, e.id)) eff = 0;
       if (e.alive && eff < pickD) { enemy = e; enemyDist = d; pickD = eff; }
     }
     // Off any island (a bridge, a pier): from wherever that walk starts (a dock off a dead rival's island is not home;
