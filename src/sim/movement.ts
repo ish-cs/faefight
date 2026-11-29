@@ -262,7 +262,7 @@ function stepPull(m: Mover, cmd: MoveCmd, moving: boolean, dt: number, body: Mov
   // refuses a step that dips into a flat floor outright (no motion at all), which the stall check below took for a
   // wall (ffa8 seed 1: six refused steps on a bridge burnt the clock and the rope let go 3 m short over the water).
   const down = !pl.yank && mv.grounded && m.vel.y < 0;
-  const r = body.movePlayer({ x: m.vel.x * dt, y: down ? 0 : m.vel.y * dt, z: m.vel.z * dt });
+  const r = body.movePlayer({ x: m.vel.x * dt, y: m.vel.y * dt, z: m.vel.z * dt }); void down;
   m.pos = r.pos;
   mv.grounded = r.grounded;
   if (!pl.yank) {
