@@ -560,8 +560,7 @@ export const DRIVE: DriveParams = {
   stallBanSec: 20,
   fireRangeMult: 2,
   // PRO only (measured: ~80% of 8-PRO FFA hits were drive-by shots across water at ~40 m while bridging/sealing).
-  // Hard too since replay 711c27 (Hard rifles hit 4-6% across the water at ~60 m+, giving their spot away).
-  crossFire: D(Infinity, Infinity, 60, 25),
+  crossFire: D(Infinity, Infinity, Infinity, 25),
   sealBonus: 0.35,
   sealedHunt: 0.6,
   // Easy doesn't think that far ahead (it fights sealed like any other time); 1v1 Medium vs Easy 40 seeds: 78% with

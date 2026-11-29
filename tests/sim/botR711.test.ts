@@ -213,49 +213,6 @@ describe('fix 5: rich bots restock a dry sniper and drink shields mid-fight', ()
   });
 });
 
-describe('fix 6: Hard holds rifle fire across the water past drive.crossFire', () => {
-  const map = buildMap(2);
-  const center = { center: v3(0, 2, 0), radius: 14, groundY: 2, goldGen: v3(0, 2, 5), supplyGen: v3(0, 2, -5), potionShop: v3(5, 2, 0), shieldWell: v3(-5, 2, 0) };
-  const onIsland = (i: number, fwd: number): Vec3 => {
-    const isl = map[i];
-    const p = add(isl.center, scale(forward(isl.bunker.facingYaw), fwd));
-    return v3(p.x, isl.groundY, p.z);
-  };
-  const pulls = (d: Difficulty, meAt: Vec3, foeAt: Vec3) => {
-    const self = newPlayer(0, 'bot', true, 0, meAt);
-    self.inv.weapons.rifle = { mag: 999, spare: 0 };
-    self.equipped = 'rifle';
-    const enemy = newPlayer(1, 'foe', false, 1, foeAt);
-    const exact = lookAt(eyePos(self), v3(enemy.pos.x, enemy.pos.y + 1.2, enemy.pos.z));
-    self.yaw = exact.yaw; self.pitch = exact.pitch;
-    const others = [1, 2].map((id) => ({ id, island: 1, alive: true, eliminated: false, respawnAt: null, kills: 0 }));
-    const view: BotView = {
-      now: 100, self, enemies: [enemy], others, map, pieces: [], generators: [0, 0], sealed: [false, false], hurt: [], shots: [], feed: [], loot: [],
-      waterY: 0, suddenDeath: false, center: { island: center, gold: 0, bags: 0, steel: 0 },
-      groundAt: (x, z) => (Math.hypot(x, z) <= center.radius ? center.groundY : map.some((isl) => dist2D({ x, z }, isl.center) <= isl.radius) ? map[0].groundY : null),
-      canPlace: () => ({ ok: false, reason: 'test' }),
-    } as BotView;
-    const b = new Bot(0, d, mulberry32(5));
-    let n = 0;
-    for (let k = 0; k < 2 * TICK_HZ; k++) {
-      view.now = 100 + k / TICK_HZ;
-      self.pos = { ...meAt };
-      const inp = b.think(view);
-      self.yaw = inp.yaw; self.pitch = inp.pitch;
-      if (inp.fire) n++;
-    }
-    return n;
-  };
-  test('Hard at the centre, a rival on its island 60+ m off and nobody hitting me: no rifle spray', () => {
-    const me = v3(0, 2, -13), foe = onIsland(1, -20);
-    expect(dist2D(me, foe)).toBeGreaterThan(60);
-    expect(pulls('hard', me, foe)).toBe(0);
-  });
-  test('Hard on the same (centre) island still shoots at range', () => {
-    expect(pulls('hard', v3(0, 2, -13), v3(0, 2, 13))).toBeGreaterThan(0);
-  });
-});
-
 describe('fix 3b / 4b: no standing still on a bag out of reach, or on a bridge tip with no decks', () => {
   test('walking at a bag 6 s+ without getting closer: given up a while (a bag on a deck it cannot get onto)', () => {
     const b = bot('pro');
