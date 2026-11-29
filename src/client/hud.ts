@@ -45,7 +45,7 @@ function supplyPrompt(c: Snapshot['center']): string {
  * Shop price; a generator upgrade's depends on your generator's level (0 once maxed); an ammo box costs
  * what the gun it would fill takes (rockets are dearer).
  */
-function priceOf(item: ShopItem, genLevel = 1, me?: PlayerState | null): number {
+export function priceOf(item: ShopItem, genLevel = 1, me?: PlayerState | null): number {
   if (item === 'genUpgrade') return genUpgradePrice(genLevel) ?? 0;
   const locks = lockedGunOf(item);
   if (locks) return lockPrice(locks);
@@ -54,6 +54,7 @@ function priceOf(item: ShopItem, genLevel = 1, me?: PlayerState | null): number 
   if (item === 'ammo') return ammoPrice(me ? ammoTarget(me) : undefined);
   if (item === 'grenade') return GRENADE.price;
   if (item === 'medkit') return MEDKIT.price;
+  if (item === 'grapple') return GRAPPLE.price;
   if (item === 'trap') return TRAP.price;
   if (item === 'smoke') return SMOKE.price;
   if (item === 'flash') return FLASH.price;
