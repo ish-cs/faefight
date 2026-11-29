@@ -883,11 +883,12 @@ export class Bot {
     turned(was, dir, 'rimRescue'); was = dir;
     // A short gap in the floor ahead (a bridge's last metre, nav.crossable): walking, I drop into one wider than
     // WALK_GAP (eased down off the near edge, the far floor's face catches me; ffa8 seed 2, 499 s), so sprint across
-    // it (sights down: aiming rules out a sprint), or wait at the edge for the breath to.
+    // it (sights down: aiming rules out a sprint), or wait at the edge for the breath to. Mid-air over the gap too
+    // (sights up slow the air steer as well; a 1.25 m seam, ci/turret botDrown seed 1): never stop there.
     let gapSprint = false;
-    if (dir && !airborne && this.nav.gapAhead(dir, GAP_LOOK) > WALK_GAP) {
+    if (dir && this.nav.gapAhead(dir, GAP_LOOK) > WALK_GAP) {
       const mv = me.mv;
-      if (mv ? !mv.exhausted && (mv.sprinting || mv.stamina >= STAMINA.startMin) : me.stamina >= STAMINA.startMin) gapSprint = true;
+      if (airborne || (mv ? !mv.exhausted && (mv.sprinting || mv.stamina >= STAMINA.startMin) : me.stamina >= STAMINA.startMin)) gapSprint = true;
       else dir = null;
     }
     turned(was, dir, 'gapSprint');
