@@ -1673,7 +1673,7 @@ export class Bot {
     if (C >= 0 && !centerReach && this.stormPrep(view)) bridgeTo = C;
     // Someone seen on my own island just now: no bridge out (replay 8beb1e: the Hard bot bridged for the user's
     // home while the user stood on its island, plugged its doorway behind it and sealed it). Guard, fight, defend.
-    if (bridgeTo !== null && !view.suddenDeath && !this.stormPrep(view) && view.others.some((o) => {
+    if (false && bridgeTo !== null && !view.suddenDeath && !this.stormPrep(view) && view.others.some((o) => {
       const s = o.alive && !o.eliminated && !view.allies?.some((a) => a.id === o.id) ? this.mem.recent(o.id, view.now, INTRUDER_SEC) : null;
       return !!s && s.island === home.index;
     })) bridgeTo = null;
