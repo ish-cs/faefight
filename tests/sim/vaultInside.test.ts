@@ -5,7 +5,8 @@ import { Match } from '../../src/sim/match';
 import { Physics } from '../../src/sim/physics';
 import { freeSpawnSpot } from '../../src/sim/lifecycle';
 import { atOwnVault } from '../../src/sim/vault';
-import { VAULT } from '../../src/sim/bots/params';
+import { VAULT, withParams } from '../../src/sim/bots/params';
+import { Bot } from '../../src/sim/bots/bot';
 import { NO_INPUT, type Difficulty, type PieceKind, type PlayerInput, type Snapshot } from '../../src/sim/types';
 import { add, dist2D, forward, rotateY, scale, sub, v3 } from '../../src/sim/vec';
 import type { Vec3 } from '../../src/sim/types';
@@ -183,8 +184,11 @@ describe('bots and the vault inside the bunker', () => {
 
   for (const d of ['hard', 'pro'] as Difficulty[]) {
 
+    // This life's stash rolls forced on (Hard rolls 0.85 / 0.8 per life; the tier test below checks the chances):
+    // the test is about the trips, not the dice.
     test(`${d}: rich at home, buys a charge and a medkit and stores them in the vault`, async () => {
-      const m = await Match.create(bots(d));
+      const P = withParams({ [`vault.stashCharge.${d}`]: 1, [`vault.stashMed.${d}`]: 1 });
+      const m = await Match.create(bots(d), { makeBot: (id, diff, rng) => new Bot(id, diff, rng, undefined, P) });
       for (let i = 0; i < 30; i++) m.tick(new Map());
       m.debugGive(1, { cash: 5000 });
       let snap = m.tick(new Map());
