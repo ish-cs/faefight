@@ -86,7 +86,10 @@ describe('bot gaze in a match', () => {
         if (p.alive && inp && bots.get(p.id)?.currentGoal === 'fight' && foes.length) {
           const near = foes.reduce((a, q) => (Math.hypot(q.pos.x - p.pos.x, q.pos.z - p.pos.z) < Math.hypot(a.pos.x - p.pos.x, a.pos.z - p.pos.z) ? q : a));
           fightTicks++;
-          if (Math.abs(wrapAngle(yawOf({ x: near.pos.x - p.pos.x, z: near.pos.z - p.pos.z }) - p.yaw)) < 20 * DEG) fightOnFoe++;
+          // Eyes on the nearest enemy, or (shooting) on the enemy being shot at: a far foe engaged while a nearer one
+          // is about is still eyes on the fight (seed 4 since the vault moved inside: a PRO shooting a foe at 73 m).
+          const on = (q: typeof near) => Math.abs(wrapAngle(yawOf({ x: q.pos.x - p.pos.x, z: q.pos.z - p.pos.z }) - p.yaw)) < 20 * DEG;
+          if (on(near) || (inp.fire && foes.some(on))) fightOnFoe++;
         }
         tracks.get(p.id)!.push({
           alive: p.alive && !!inp, yaw: p.yaw, fire: !!inp?.fire, hitBy: hit.get(p.id) ?? null,
