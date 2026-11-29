@@ -1896,7 +1896,7 @@ export class Bot {
     // A slot to give up for the decks home (deckSlot): the decks are the whole plan (anything else would take the slot;
     // seed 41 planned a sniper into it). Once one is carried the usual plan resumes, the decks in it.
     if (this.deckSlot(c) !== null) {
-      const price = PIECES.scaffold.price, k = this.scaffoldsTo(this.nav.nodeAt(me.pos), c.home.index);
+      const price = PIECES.scaffold.price, k = this.deckSlotNeed(c);
       return { items: Array<ShopItem>(k).fill('scaffold'), covered: false, spent: k * price };
     }
     return shoppingPlan(total, this.needs(c), this.difficulty, this.style);
@@ -3882,16 +3882,27 @@ export class Bot {
    */
   private deckSlot(c: Ctx): number | null {
     const me = c.me;
-    if (c.homeReach || me.hotbar.includes(null) || me.hotbar.includes('scaffold')) return null;
-    const node = this.nav.nodeAt(me.pos);
-    if (node < 0 || node === c.home.index) return null;
-    const need = this.scaffoldsTo(node, c.home.index);
+    const need = this.deckSlotNeed(c);
     if (need <= 0 || funds(me) < need * PIECES.scaffold.price || !this.shopSpot(c)) return null;
     const n = this.needs(c);
     const needed = new Set<HotbarItem>(Object.keys(n.build ?? {}) as PieceKind[]);
     if (n.grapple === 'cross' || this.strandedSince !== null) needed.add('grapple');
     if ((n.traps ?? 0) > 0) needed.add('trap');
     return dropForHeal(me, this.P.heal, needed);
+  }
+
+  /**
+   * Decks deckSlot makes room for (0: none): home from a node I can't walk home from, or, at home with no way to any
+   * rival (no walk, no hook), the next bridge out (ci/turret-r3 mixed seed 254: a PRO with $2.1k banked and 9/9 slots,
+   * an empty smg among them, sat 477 s at its generator, 'bridge' at 0 for "no scaffolds", 'shop' for "nothing to buy").
+   */
+  private deckSlotNeed(c: Ctx): number {
+    const me = c.me;
+    if (me.hotbar.includes(null) || me.hotbar.includes('scaffold')) return 0;
+    const node = this.nav.nodeAt(me.pos);
+    if (node < 0) return 0;
+    if (node !== c.home.index) return c.homeReach ? 0 : this.scaffoldsTo(node, c.home.index);
+    return c.reach || c.hookFrom ? 0 : this.scaffoldsNeeded(c);
   }
 
   /**
