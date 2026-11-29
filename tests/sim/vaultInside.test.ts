@@ -113,18 +113,19 @@ function trappedRespawn(m: Match, id: number, sieger: number): Snapshot {
 }
 
 describe('trapped respawn with a charge stored in the vault', () => {
-  test('a human grabs it, blasts the steel plug in the front doorway and escapes inside the window; no restock', async () => {
+  test('a human grabs it, blasts the steel plug in the front doorway and escapes inside the window', async () => {
     const m = await Match.create({ ...humans, seed: 3 });
     const isl = m.map[0];
     m.debugGive(1, { charges: 1, medkits: 1 });
     m.debugTeleport(1, atVaultSpot(isl));
     m.tick(new Map());
-    m.tick(inputs(1, { vault: { deposit: { charges: 1, medkits: 1 }, loadout: { items: { medkit: 1, charge: 1 }, keep: 0, buy: false } } }));
+    m.tick(inputs(1, { vault: { deposit: { charges: 1, medkits: 1 }, loadout: { items: { medkit: 1 }, keep: 0, buy: false } } }));
     let snap = trappedRespawn(m, 1, 2);
     const me = () => snap.players.find((p) => p.id === 1)!;
     const t0 = snap.time;
-    // No auto-loadout into a sealed bunker: the stored charge and medkit are still in the vault.
-    expect([me().inv.charges, me().vault.charges, me().vault.medkits]).toEqual([0, 1, 1]);
+    // The respawn loadout still restocks into a sealed bunker (the medkit); the charge it doesn't list stays in the
+    // vault: you walk over and take it.
+    expect([me().inv.medkits, me().inv.charges, me().vault.charges, me().vault.medkits]).toEqual([1, 0, 1, 0]);
     // From the spawn spot: take the charge (the vault is in reach), wait out the 1 s busy time, place it on the
     // front plug the spawn faces, step back to the vault, wait for the blast.
     snap = m.tick(inputs(1, { yaw: me().yaw, vault: { withdraw: { charges: 1 } } }));

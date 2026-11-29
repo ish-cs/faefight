@@ -512,6 +512,8 @@ export class Bot {
     this.healRng = mulberry32((base ^ Math.imul(id, 0x85ebca6b) ^ 0x3c6ef372) >>> 0);
     // The calm view's glances and drift: its own stream as well (looking around never shifts other rolls).
     this.gaze = new Gaze(P.gaze.skill[difficulty], P.gaze, mulberry32((base ^ Math.imul(id, 0xc2b2ae35) ^ 0x510e527f) >>> 0));
+    // The vault stash rolls (VaultParams.stashCharge / stashMed, once per life): their own stream too.
+    this.stashRng = mulberry32((base ^ Math.imul(id, 0x27d4eb2f) ^ 0x9b05688c) >>> 0);
     this.wallsOnBridge = rng() < Math.min(1, 0.3 + t.builder);
     this.centerMinded = 0.6 * t.greed + 0.4 * t.opportunism > 0.55;
   }
@@ -1704,6 +1706,8 @@ export class Bot {
         : healStock(total, this.difficulty, this.P.heal)) + (!this.stormPrep(c.view) && this.stashBuy(c.me, 'medkit') ? 1 : 0),
       // One more charge to keep in the vault for a trapped respawn (VaultParams.stashCharge): never saved up for.
       stashCharge: !c.view.suddenDeath && this.stashBuy(c.me, 'charge'),
+      // ...and the medkit to keep beside it (VaultParams.stashMed), bought with it: the hotbar keeps its own heal.
+      stashMed: !c.view.suddenDeath && !this.stormPrep(c.view) && this.stashBuy(c.me, 'medkit'),
       traps: total >= this.P.trap.rich && !c.danger ? Math.max(0, this.P.trap.carry[this.difficulty] - this.myTraps(c.view).length) : 0,
       steel: skilled && total >= this.P.drive.steelRich,
       hardKit: this.P.drive.hardKit[this.difficulty],
@@ -2444,7 +2448,7 @@ export class Bot {
     if (v <= 0 || c.view.suddenDeath || this.stormPrep(c.view) || !c.homeReach || c.me.inv.cash < S.richCarry || this.trapped(c)) return 0;
     if (c.enemy && c.enemyDist < ENGAGE_RANGE) return 0;
     // The more I carry, the more a death costs: up to twice the knob at 2 × richCarry.
-    return v * Math.min(2, c.me.inv.cash / S.richCarry) - dist2D(c.me.pos, yardSpot(c.home)) / 200;
+    return v * Math.min(2, c.me.inv.cash / S.richCarry) - dist2D(c.me.pos, c.home.vault) / 200;
   }
 
   /** With strength.endgameLeft or fewer players still in (me included): the seal pressure bonus, else 0. */
@@ -2540,7 +2544,7 @@ export class Bot {
     // On my island: bank on the way out, not ahead of a shop trip that is due (botHeals: banking first reshuffled the
     // trip and a refilled ramp took the slot kept for the medkit).
     if (c.on === c.home.index) return this.score('shop', c) > 0 ? 0 : v;
-    return c.view.sealed[c.home.index] || this.blockers(c).length > 0 ? v - dist2D(c.me.pos, yardSpot(c.home)) / 400 : 0;
+    return c.view.sealed[c.home.index] || this.blockers(c).length > 0 ? v - dist2D(c.me.pos, c.home.vault) / 400 : 0;
   }
 
   /** Seal kit while camping a rival's respawn window without one (discipline.kitShop): the next camp ends in a seal. */
@@ -2695,8 +2699,9 @@ export class Bot {
       case 'trap': return s * 0.6;
       case 'cut': return this.crossing(c) ? s : s * 0.4;
       // Banking with danger near is protecting the money (a death drops it all); idle banking waits.
-      // Buying the vault level isn't idle banking (halved, it never beat the shop next door before a seal run).
-      case 'bank': return this.insuranceDue(me) > 0 || c.danger || this.wantsVaultUpgrade(me) || this.bankRisk(c) > 0 ? s : s * 0.5;
+      // Buying the vault level isn't idle banking (halved, it never beat the shop next door before a seal run), nor is
+      // storing the breakout charge / medkit (halved, the medkit stash lost to the bridge every time).
+      case 'bank': return this.insuranceDue(me) > 0 || c.danger || this.wantsVaultUpgrade(me) || this.bankRisk(c) > 0 || (this.vaultOpen(c) && this.stashDeposit(c) !== null) ? s : s * 0.5;
       case 'loot': return s * 0.6;
     }
     return s;
@@ -2820,9 +2825,10 @@ export class Bot {
     if (p <= 0) return false;
     if (p >= 1) return true;
     const r = this.stashRoll[kind];
-    if (r?.life !== me.deaths) this.stashRoll[kind] = { life: me.deaths, on: this.rng() < p };
+    if (r?.life !== me.deaths) this.stashRoll[kind] = { life: me.deaths, on: this.stashRng() < p };
     return this.stashRoll[kind]!.on;
   }
+  private readonly stashRng: () => number;
   private stashRoll: { charge?: { life: number; on: boolean }; medkit?: { life: number; on: boolean } } = {};
 
   /**
