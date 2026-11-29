@@ -10,7 +10,7 @@
 // Mixer buses = Settings → Audio: Effects (sfxBus + echo), Interface (uiBus), Ambience (ambBus), Music
 // (musicBus, also on/off), under Master. Music skips the compressor so gunfire doesn't pump it.
 
-import type { DockDef, IslandLayout } from '../../sim/map';
+import type { Box, DockDef, IslandLayout } from '../../sim/map';
 import type { Snapshot, Vec3 } from '../../sim/types';
 import { type Cue, type Env, occlusion, type SoundId, SoundDirector } from './events';
 import { type Mood, MUSIC_TRIM, MusicDirector, MusicPlayer } from './music';
@@ -18,7 +18,7 @@ import { casingClink, clank, critterCall, fireLoop, gull, heartbeat, type Kit, p
 import { registerAudio, type SfxOpts } from './api';
 import {
   audibility, DEFAULT_LIMITS, dist, distanceCutoff, echoSend, heartbeatInterval, MAX_DISTANCE, muffleCutoff,
-  REF_DISTANCE, ROLLOFF, VoiceLimiter, voicePriority, waveLevel, withinHearing,
+  REF_DISTANCE, ROLLOFF, VoiceLimiter, voicePriority, waveLevel, windCutoff, windLevel, windWhistle, withinHearing,
 } from './voices';
 import { isAction } from '../keymap';
 import { settings, type Settings } from '../settings/store';
@@ -70,7 +70,7 @@ export class AudioSystem {
   private daylight = 1;
   private reverbSend!: GainNode;
   private echoIn!: GainNode;
-  private ambient: { bus: GainNode; lp: BiquadFilterNode; waves: GainNode; wind: GainNode; rain: GainNode } | null = null;
+  private ambient: { bus: GainNode; lp: BiquadFilterNode; waves: GainNode; wind: GainNode; wlp: BiquadFilterNode; whistle: GainNode; rain: GainNode } | null = null;
   private pools: Record<Bus, Chain[]> = { sfx: [], amb: [] };
   private voices = new Map<number, GainNode>();
   private limiter = new VoiceLimiter(DEFAULT_LIMITS);
@@ -311,15 +311,27 @@ export class AudioSystem {
     hiss.connect(fhp).connect(foam).connect(waves);
     hiss.start();
 
-    // Wind: band-passed noise with a slowly wandering centre.
-    const wind = ctx.createGain();
-    wind.gain.value = 0.035;
-    lfo(0.05, 0.015, wind.gain);
+    // Wind: band-passed noise with a slowly wandering centre (gusts), then a level + low-pass that follow the
+    // listener's exposure (environment(): louder and brighter high and in the open, dull behind walls), plus a
+    // faint high whistle that only opens up on exposed spots.
+    const gusts = ctx.createGain();
+    gusts.gain.value = 1;
+    lfo(0.05, 0.43, gusts.gain);
     const wbp = ctx.createBiquadFilter();
     wbp.type = 'bandpass'; wbp.frequency.value = 520; wbp.Q.value = 0.8;
     lfo(0.037, 220, wbp.frequency);
+    const windLp = ctx.createBiquadFilter();
+    windLp.type = 'lowpass'; windLp.frequency.value = windCutoff(0.5); windLp.Q.value = 0.5;
+    const wind = ctx.createGain();
+    wind.gain.value = 0.035;
+    const whistle = ctx.createGain();
+    whistle.gain.value = 0;
+    const whp = ctx.createBiquadFilter();
+    whp.type = 'bandpass'; whp.frequency.value = 1900; whp.Q.value = 2.2;
+    lfo(0.023, 350, whp.frequency);
     const air = loop(6, false);
-    air.connect(wbp).connect(wind).connect(bus);
+    air.connect(wbp).connect(gusts).connect(windLp).connect(wind).connect(bus);
+    air.connect(whp).connect(whistle).connect(gusts);
     air.start();
 
     // Rain (sudden-death storm): a hiss of drops plus a low wash; silent until the storm starts.
@@ -339,19 +351,22 @@ export class AudioSystem {
     rain.connect(bus);
     drops.start(); brown2.start();
 
-    this.ambient = { bus, lp, waves, wind, rain };
+    this.ambient = { bus, lp, waves, wind, wlp: windLp, whistle, rain };
     this.nextAmbientAt = ctx.currentTime + 6 + Math.random() * 8;
   }
 
   /** Whose ears: the followed player while spectating, else the local player (viewed.ts). */
   setViewed(id: number) { this.director.setViewed(id); this.musicDir.setViewed(id); }
 
-  setMap(map: IslandLayout[], humanId: number, docks: readonly DockDef[] = []) {
-    this.director.setMap(map, humanId, docks);
+  setMap(map: IslandLayout[], humanId: number, docks: readonly DockDef[] = [], statics: readonly Box[] = [], center?: { center: Vec3; radius: number; groundY: number }) {
+    this.director.setMap(map, humanId, docks, statics, center);
     this.map = map;
     this.musicDir.reset();
     this.musicDir.setViewed(humanId);
   }
+
+  /** Power saver: the ear probe (wind exposure) runs half as often. */
+  set powerSaver(on: boolean) { this.director.saver = on; }
 
   /** Day/night (0 = night, 1 = day): gulls and clanks by day, crickets and owls at night. */
   setDaylight(k: number) { this.daylight = Math.min(1, Math.max(0, k)); }
@@ -547,7 +562,9 @@ export class AudioSystem {
     this.reverbSend.gain.setTargetAtTime(env.inBunker ? 0.5 : 0.06, now, 0.15);
     const a = this.ambient!;
     a.waves.gain.setTargetAtTime(0.5 * waveLevel(env.shoreDist) * (env.inBunker ? 0.35 : 1), now, 0.5);
-    a.wind.gain.setTargetAtTime((env.storm ? 0.11 : 0.035) * (env.inBunker ? 0.35 : 1), now, env.storm ? 2 : 0.5);
+    a.wind.gain.setTargetAtTime((env.storm ? 0.11 : 0.035) * windLevel(env.wind), now, env.storm ? 2 : 0.6);
+    a.wlp.frequency.setTargetAtTime(windCutoff(env.wind), now, 0.6);
+    a.whistle.gain.setTargetAtTime(windWhistle(env.wind), now, 0.8);
     a.rain.gain.setTargetAtTime(env.storm ? (env.inBunker ? 0.03 : 0.12) : 0, now, env.storm ? 2.5 : 0.5);
     a.lp.frequency.setTargetAtTime(env.inBunker ? 500 : 20000, now, 0.15);
 

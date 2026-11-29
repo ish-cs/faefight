@@ -20,7 +20,7 @@ critters (birds, fish, insects), water ripples under bridges, fire, smoke, debri
 | 2 | Directional hit flinch (camera roll + shove away from the shooter) | Damage felt on the body, not just read from the arc | [x] done |
 | 3 | Landing dip (eye sinks and springs back on hard landings) | Weight; pairs with the existing land thud | [x] done |
 | 4 | Landing dust (surface-tinted) + water-entry spray | Bodies touch the world; shared dust pool | [x] done |
-| 5 | Wind bed by exposure (louder/gustier high up and on the open quay edge) | Location-varying ambience | [ ] next |
+| 5 | Wind bed by exposure (louder/gustier high up and on the open quay edge) | Location-varying ambience | [x] done |
 | 6 | Cloth in wind (flags / windsock / tarps vertex sway) | World life; needs a vertex-shader pass on the flag meshes | [ ] later (touches world materials) |
 | 7 | Distant-shot tail by environment (longer tail between containers) | Small gain over the existing echo | [ ] later |
 | 8 | ADS breathing (slow scope drift with a held-breath key) | Gameplay-adjacent: changes aim; needs a design call | [ ] needs user call |
@@ -44,3 +44,15 @@ the existing dust draw (≤ ~25 extra sprites for ~1 s per event).
 Settings: whizz follows the Effects volume. Landing dip: off with Camera bob, scaled by Screen shake. Flinch:
 scaled by Screen shake (0 = off). Dust/spray counts halve in the power saver. Debug toggles:
 `__faefight.camFeel(false)`, `__faefight.renderer.bodyFx.enabled = false`.
+
+## Second batch
+
+| Item | Files | CPU | GPU |
+|------|-------|-----|-----|
+| Wind bed by exposure | audio/acoustics.ts (new: ear probe + `windExposure`), events.ts (`Env.wind`, cached probe), engine.ts (wind graph: gusts → exposure low-pass → level, faint high whistle), voices.ts (curves) | probe 22–28 µs with 99–123 static walls + 300 pieces, run every 6th snapshot or after 0.75 m (≈5 Hz; power saver: every 12th / 1.5 m) → < 5 µs/frame average, < 0.03 ms worst frame | 0 |
+
+Wind exposure: 8 horizontal rays at ear height against built-in cover, bunker walls and built pieces (scaffold
+floors and ramps are open). A wall within 6 m on a side shelters that side; height above the ground or sea below
+(2 → 12 m) and the shoreline nearby open it up. Open ground (≈0.5) keeps the old bed exactly; a bunker (0) is the
+old ×0.35 and dull (600 Hz); high and open (1) is +4 dB, bright (4.8 kHz) with a faint whistle. Changes ease in
+over ~0.6 s, so walking behind a container fades the wind rather than switching it.
