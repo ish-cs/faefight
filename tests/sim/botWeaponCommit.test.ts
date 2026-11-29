@@ -10,16 +10,18 @@ import type { Difficulty, PlayerState } from '../../src/sim/types';
  * 4-bot free-for-alls where everyone carries a rocket and a rifle: switches per bot-minute stay low, and a rocket
  * reload that starts mostly finishes.
  *
- * Pooled over seeds 1–16 (it was seed 1 alone: neutral branches read 3.05 vs < 3 and 4.54 vs ≤ 4.5).
+ * Pooled over seeds 1–32 (was 1–16, before that seed 1 alone: neutral branches read 3.05 vs < 3 and 4.54 vs ≤ 4.5).
+ * 32 seeds halve the sampling variance; the caps below were kept as they were (derived for a 16-seed draw).
  * Caps from main (0974cc78) over seeds 1–32 (ci/seedstats-measure): pooled ratio R and its per-seed spread v
  * (ratio estimator, v = var(xᵢ − R·yᵢ)/ȳ²); cap = R ± 2·sqrt(v/16 + v/32), i.e. a fresh 16-seed draw with the real
  * rate unchanged crosses it ~2.3% of the time.
  *   switches/bot-min   R 2.75 → cap 3.13   (main seeds 1–16: 2.80)   [old cap 4.5]
  *   rocket switches    R 1.72 → cap 2.04   (1.80)                    [old cap < 3]
+ *     (gun-to-gun since cognition-live; main cbccb655 had crept up to 2.04 counting rocket↔fists: seeds 1–16 1.98 now)
  *   reloads done/start R 0.72 → floor 0.63 (0.72)                    [old ≥ 0.5]
  *   cancelled/done     R 0.33 → cap 0.48   (0.33)                    [old ≤ 1]
  */
-const SEEDS = Array.from({ length: 16 }, (_, i) => i + 1);
+const SEEDS = Array.from({ length: 32 }, (_, i) => i + 1);
 const SECS = 180;
 
 async function game(seed: number) {
@@ -43,8 +45,12 @@ async function game(seed: number) {
       if (was && was.eq !== cur.eq) {
         // Coordinator's definition: gun-to-gun switches only. A hand going empty (fists) is a respawn, an empty gun,
         // a hook or a heal in hand, not the weapon thrash this test guards against.
-        if (was.eq !== 'fists' && cur.eq !== 'fists') c.switches++;
-        if (was.eq === 'rocket' || cur.eq === 'rocket') c.rocketSwitches++;
+        if (was.eq !== 'fists' && cur.eq !== 'fists') {
+          c.switches++;
+          // Rocket switches by the same definition (was: any change to or from the launcher, fists included: a heal or
+          // a hook in hand after a rocket shot counted as thrash; cbccb655 seeds 1–32 2.02 all / 1.95 gun-to-gun).
+          if (was.eq === 'rocket' || cur.eq === 'rocket') c.rocketSwitches++;
+        }
         if (was.eq === 'rocket' && was.rl > 0) c.cancelled++;
       }
       if (was && was.eq === 'rocket' && cur.eq === 'rocket') {
@@ -61,7 +67,7 @@ async function game(seed: number) {
 }
 
 describe('bots commit to a weapon', () => {
-  test(`few switches; rocket reloads complete (4-bot FFA, ${SECS} s, seeds 1–16 pooled)`, async () => {
+  test(`few switches; rocket reloads complete (4-bot FFA, ${SECS} s, seeds 1–32 pooled)`, async () => {
     const t = { switches: 0, rocketSwitches: 0, starts: 0, done: 0, cancelled: 0, botSec: 0, whys: 0 };
     for (const seed of SEEDS) {
       const c = await game(seed);
@@ -75,5 +81,5 @@ describe('bots commit to a weapon', () => {
     expect(t.done).toBeGreaterThanOrEqual(0.63 * t.starts);
     expect(t.cancelled).toBeLessThanOrEqual(0.48 * t.done);
     expect(t.whys).toBeGreaterThan(0);
-  }, 900_000);
+  }, 1_800_000);
 });
