@@ -122,3 +122,33 @@ describe('environmental kill credit', () => {
     expect(internal(m, 2).hurtBy).toBeUndefined();
   }, 30_000);
 });
+
+/**
+ * Replay de3d3d: a collapse credited any resulting fall to whoever broke a piece that tick, even an unrelated piece
+ * 40 m away. Only a breaker whose broken piece held up the falling structure gets the credit.
+ */
+describe('collapse kill credit goes only to the breaker who caused it', () => {
+  type Ctx = { onPieceDestroyed: (id: number, by?: number | null) => void };
+  const ctxOf = (m: Match) => (m as unknown as { ctx: Ctx }).ctx;
+
+  test('a bot breaking an unrelated wall the same tick the bridge under you falls gets no credit', async () => {
+    const { m, A, C, y } = await bridge();
+    const W = m.debugPlacePiece('wood', v3(-46, y, 2), 0, 1); // on the island, far from the bridge
+    run(m, 0.2);
+    // Player 1 breaks W (unrelated); A goes with nobody's credit (e.g. burnt out) in the same tick.
+    ctxOf(m).onPieceDestroyed(W, 1);
+    ctxOf(m).onPieceDestroyed(A, null);
+    const events = run(m, 6, () => new Map(), (ev) => ev.some((e) => e.type === 'kill'));
+    expect(events.some((e) => e.type === 'destroyed' && e.data.piece === C && e.data.collapse), 'C fell').toBe(true);
+    const kill = events.find((e) => e.type === 'kill')!;
+    expect(kill.data).toMatchObject({ victim: 2, killer: null });
+  });
+
+  test('breaking the piece that held the bridge up still credits the breaker', async () => {
+    const { m, A, C } = await bridge();
+    ctxOf(m).onPieceDestroyed(A, 1);
+    const events = run(m, 6, () => new Map(), (ev) => ev.some((e) => e.type === 'kill'));
+    expect(events.some((e) => e.type === 'destroyed' && e.data.piece === C && e.data.collapse), 'C fell').toBe(true);
+    expect(events.find((e) => e.type === 'kill')!.data).toMatchObject({ victim: 2, killer: 1 });
+  });
+});

@@ -86,7 +86,7 @@ export async function checkReplay(file: string, replay: Replay, opts: { untilTic
     makeBot: (id, d, rng) => { const b = new Bot(id, d, rng); return { think: (v) => { const i = b.think(v); inputs.set(id, i); return i; } }; },
   });
   // Humans hold keys into walls on purpose; give them far longer before calling it "stuck".
-  const checker = new InvariantChecker({ map: runner.match.map, stuckSec: 20 });
+  const checker = new InvariantChecker({ map: runner.match.map, docks: [...runner.match.dockDefs], stuckSec: 20 });
   const found = new Map<string, SimFinding>();
   try {
     while (!runner.done && (opts.untilTick === undefined || runner.tick < opts.untilTick)) {

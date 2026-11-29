@@ -1,13 +1,13 @@
 import { PIECES } from './constants';
 import type { Physics } from './physics';
-import type { PieceState } from './types';
+import type { PieceKind, PieceState, Vec3 } from './types';
 import { add, rotateY, v3 } from './vec';
 
 /** How close (m) a piece's base must be to the island/bunker to count as resting on it, and how far pieces may be apart to count as touching. */
 const GROUND_EPS = 0.12;
-const TOUCH_EPS = 0.06;
+export const TOUCH_EPS = 0.06;
 
-function grounded(physics: Physics, p: PieceState): boolean {
+function grounded(physics: Physics, p: Pick<PieceState, 'id' | 'kind' | 'pos' | 'rotY'>): boolean {
   const s = PIECES[p.kind];
   const hx = s.w / 2 - 0.05, hz = s.d / 2 - 0.05;
   for (const local of [v3(0, 0, 0), v3(-hx, 0, -hz), v3(hx, 0, -hz), v3(-hx, 0, hz), v3(hx, 0, hz)]) {
@@ -43,4 +43,16 @@ export function unsupportedPieces(physics: Physics, pieces: Map<number, PieceSta
     }
   }
   return [...pieces.keys()].filter((id) => !reached.has(id));
+}
+
+/**
+ * Would a new piece of `kind` resting at `pos` be supported by support.ts's own rule (grounded, or touching a piece
+ * within TOUCH_EPS)? Placement checks this so nothing is ever placed floating: every standing piece is supported
+ * (placement keeps that true, collapseUnsupported restores it after a destruction), so touching any piece is enough.
+ */
+export function supportedAt(physics: Physics, kind: PieceKind, pos: Vec3, rotY: number): boolean {
+  if (grounded(physics, { id: -1, kind, pos, rotY })) return true;
+  const s = PIECES[kind];
+  const center = v3(pos.x, pos.y + s.h / 2, pos.z);
+  return physics.overlapsBox(center, v3(s.w / 2 + TOUCH_EPS, s.h / 2 + TOUCH_EPS, s.d / 2 + TOUCH_EPS), rotY).some((t) => t.type === 'piece');
 }

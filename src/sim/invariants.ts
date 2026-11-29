@@ -339,17 +339,26 @@ export class InvariantChecker {
   private checkFloating(snap: Snapshot, map: IslandLayout[]) {
     if (snap.events.some((e) => e.type === 'destroyed'))
       this.floatCheck = { due: snap.tick + FLOAT_GRACE_TICKS, ids: new Set(snap.pieces.map((p) => p.id)) };
+    else {
+      // A piece is never placed floating either (building.ts checks support.ts's rule): check new ones too.
+      const placed = snap.events.filter((e) => e.type === 'placed').map((e) => e.data.piece as number);
+      if (placed.length) {
+        const fc = this.floatCheck ?? { due: snap.tick + FLOAT_GRACE_TICKS, ids: new Set<number>() };
+        for (const id of placed) fc.ids.add(id);
+        this.floatCheck = fc;
+      }
+    }
     if (!this.floatCheck || snap.tick < this.floatCheck.due) return;
     const { ids } = this.floatCheck;
     this.floatCheck = null;
     const seen = new Set<string>();
     const broken = new Set(snap.docks ?? []);
     for (const id of floatingPieces(map, snap.pieces, this.docks.filter((d) => !broken.has(d.id)))) {
-      if (!ids.has(id)) continue; // placed after the collapse pass ran: validated by placement, not support
+      if (!ids.has(id)) continue; // placed after the check was due: checked by its own 'placed' event
       const pc = snap.pieces.find((p) => p.id === id)!;
       this.record(snap, `floatingPiece:${id}`, {
         kind: 'floatingPiece', sub: pc.kind, pieceId: id,
-        detail: `${pc.kind} ${id} at (${pc.pos.x.toFixed(2)}, ${pc.pos.y.toFixed(2)}, ${pc.pos.z.toFixed(2)}) has no support chain to the ground but survived the collapse pass`,
+        detail: `${pc.kind} ${id} at (${pc.pos.x.toFixed(2)}, ${pc.pos.y.toFixed(2)}, ${pc.pos.z.toFixed(2)}) has no support chain to the ground but survived the collapse pass (or was placed so)`,
       }, seen);
     }
     // Keep floating keys active for the rest of the run so a piece isn't re-reported on the next destruction.
