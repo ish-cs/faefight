@@ -1,4 +1,4 @@
-import { CHARGE, ECONOMY, FLASH, GENERATOR_MAX_LEVEL, GRAPPLE, GRENADE, HEAD, SMOKE, LIFECYCLE, MEDKIT, PIECES, POTIONS, SHIELD_MAX, TRAP, WEAPONS } from '../sim/constants';
+import { CHARGE, ECONOMY, FLASH, GENERATOR_MAX_LEVEL, GRAPPLE, GRENADE, HEAD, SMOKE, LIFECYCLE, MEDKIT, PIECES, POTIONS, SHIELD_MAX, TRAP, TURRET, WEAPONS } from '../sim/constants';
 import { elimView } from './elimBanner';
 import { ammoPerBox, ammoPrice, ammoTarget, generatorSpec, genUpgradePrice, isHomeOnly, lockItem, lockPrice, lockedGunOf } from '../sim/economy';
 import { grappleRange, type CenterIsland, type IslandLayout } from '../sim/map';
@@ -29,7 +29,7 @@ const CARRY_WARN = 150;
 const LABEL: Record<string, string> = {
   fists: 'Fists', pistol: 'Pistol', smg: 'SMG', shotgun: 'Shotgun', rifle: 'Rifle', sniper: 'Sniper rifle', rocket: 'Rocket launcher',
   sandbags: 'Sandbags', wood: 'Wood barricade', metal: 'Sheet metal', steel: 'Steel plate', scaffold: 'Scaffold',
-  ramp: 'Ramp', container: 'Container', ammo: 'Ammo box', grenade: 'Grenade', charge: 'Breach charge', medkit: 'Medkit', trap: 'Spike trap',
+  ramp: 'Ramp', container: 'Container', ammo: 'Ammo box', grenade: 'Grenade', charge: 'Breach charge', medkit: 'Medkit', trap: 'Spike trap', turret: 'Sentry turret',
   smoke: 'Smoke grenade', flash: 'Flashbang',
   shieldSmall: 'Small shield potion', shieldBig: 'Big shield potion', healPotion: 'Heal potion', speedPotion: 'Speed potion',
   grapple: 'Grappling hook',
@@ -56,6 +56,7 @@ export function priceOf(item: ShopItem, genLevel = 1, me?: PlayerState | null): 
   if (item === 'medkit') return MEDKIT.price;
   if (item === 'grapple') return GRAPPLE.price;
   if (item === 'trap') return TRAP.price;
+  if (item === 'turret') return TURRET.price;
   if (item === 'smoke') return SMOKE.price;
   if (item === 'flash') return FLASH.price;
   if (isPotionItem(item)) return POTIONS[item].price;
@@ -102,6 +103,7 @@ function detailsOf(item: ShopItem, price: number, genLevel: number, me: PlayerSt
   if (item === 'charge') return `Breach charge · cracks walls and sealed doors · $${price}`;
   if (item === 'grapple') return `Grappling hook · ${GRAPPLE.uses} uses · ${Math.round(hookRange)} m · hook a wall to swing to it, a player to yank them to you · Space lets go · $${price}`;
   if (item === 'trap') return `Spike trap · set on a floor or wall; ${TRAP.dmg} dmg to enemies who step in, never you · max ${TRAP.maxPerPlayer} out · $${price}`;
+  if (item === 'turret') return `Sentry turret · set on your own island; shoots enemies in sight within ${TURRET.range} m (${TURRET.dmg} dmg) · ${TURRET.hp} hp, wears out in ~${Math.round(TURRET.hp / TURRET.decayPerMin)} min · $${price}`;
   if (item === 'medkit') return `Medkit · heals ${MEDKIT.heal} HP over ${MEDKIT.useSec}s · $${price}`;
   return `${name} · $${price}`;
 }
@@ -1192,7 +1194,7 @@ export class Hud {
       } else {
         section('Weapons', [...GUNS, 'ammo']);
         section('Building', PIECE_ORDER);
-        section('Gear', ['grenade', 'smoke', 'flash', 'charge', 'trap', 'medkit', 'grapple']);
+        section('Gear', ['grenade', 'smoke', 'flash', 'charge', 'trap', 'turret', 'medkit', 'grapple']);
         // Lock cards only show up once you own (or have locked) that gun.
         section('Upgrades', ['genUpgrade', ...GUNS.map(lockItem)]);
       }
@@ -1309,7 +1311,7 @@ export class Hud {
     if (!dep) { this.addFeed('Nothing to bank above your restock loadout'); return false; }
     this.act.vault({ deposit: dep });
     const items = Object.values(dep.pieces ?? {}).reduce((a, n) => a + (n ?? 0), 0) + Object.values(dep.potions ?? {}).reduce((a, n) => a + (n ?? 0), 0) +
-      (dep.grenades ?? 0) + (dep.charges ?? 0) + (dep.medkits ?? 0) + (dep.traps ?? 0);
+      (dep.grenades ?? 0) + (dep.charges ?? 0) + (dep.medkits ?? 0) + (dep.traps ?? 0) + (dep.turrets ?? 0);
     this.addFeed(`Banked${dep.cash ? ` $${dep.cash}` : ''}${dep.cash && items ? ' +' : ''}${items ? ` ${items} item${items === 1 ? '' : 's'}` : ''}`);
     return true;
   }
