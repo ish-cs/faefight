@@ -108,7 +108,7 @@ export function policyFeatures(f: CommandFacts, rule: StrategicIntent, cands: re
  * Packed forest: per node `feat` (−1 = leaf), `thr` (float32 value), `left`/`right` (absolute node index), `leaf`.
  * Trees are rooted at `roots`. Score = base + Σ tree leaves (fixed order).
  */
-function treeScore(M: PolicyModel, x: readonly number[]): number {
+export function policyScore(M: PolicyModel, x: readonly number[]): number {
   let s = M.base;
   const { feat, thr, left, right, leaf, roots } = M;
   for (let t = 0; t < roots.length; t++) {
@@ -132,7 +132,7 @@ export function policyPick(f: CommandFacts, commitSec: number, holdSec: number, 
   const cands = policyCandidates(f, rule);
   const X = policyFeatures(f, rule, cands);
   let best = 0, ruleQ = NaN;
-  const scores = cands.map((c, i) => ({ macro: c.macro, target: c.target, q: treeScore(model, X[i]) }));
+  const scores = cands.map((c, i) => ({ macro: c.macro, target: c.target, q: policyScore(model, X[i]) }));
   for (let i = 0; i < scores.length; i++) {
     if (scores[i].q > scores[best].q) best = i;
     if (scores[i].macro === rule.macro) ruleQ = scores[i].q;

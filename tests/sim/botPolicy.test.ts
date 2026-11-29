@@ -75,3 +75,13 @@ describe('learned macro policy (P4)', () => {
     expect((performance.now() - t0) / 200).toBeLessThan(0.2);
   });
 });
+
+describe('built-in model parity', () => {
+  it('TS inference = the fitter\'s packed inference (tests/fixtures/cognition-policy/parity.json, written with the model)', async () => {
+    if (!MACRO_POLICY) return;
+    const { readFileSync } = await import('node:fs');
+    const { policyScore } = await import('../../src/sim/bots/policy');
+    const p = JSON.parse(readFileSync('tests/fixtures/cognition-policy/parity.json', 'utf8')) as { X: number[][]; y: number[] };
+    for (let i = 0; i < p.X.length; i++) expect(Math.abs(policyScore(MACRO_POLICY, p.X[i]) - p.y[i])).toBeLessThan(1e-12);
+  });
+});
