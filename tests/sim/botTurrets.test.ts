@@ -203,4 +203,26 @@ describe('bots and sentry turrets', { timeout: 120_000 }, () => {
       expect(b.turretSees(c, t.pos, v3(h.x, h.y + 1.2, h.z), I, 0)).toBe(false);
     }
   });
+
+  // ffa8-mixed seeds 1-400: bots owning turrets left the last two sitting on them past sudden death (decided 172 vs main
+  // 182). With endLeft or fewer left of more, a new turret is turtling: PRO never buys or sets one then (Easy, poor
+  // judgement, still may), and every tier above Easy goes harder at enemy ones.
+  test('endgame judgement: no new turret for PRO with few left; counters push harder', async () => {
+    const T = DEFAULT_BOT_PARAMS.turret;
+    expect(T.endBuy.pro).toBe(0);
+    expect(T.endBuy.easy).toBeGreaterThan(T.endBuy.hard);
+    for (const d of ['medium', 'hard', 'pro'] as const) expect(T.endPush[d], d).toBeGreaterThan(0);
+    const run = async (d: Difficulty, eliminate: number) => {
+      const { m } = await game(d, 5, 7);
+      for (let id = 2; id < 2 + eliminate; id++) m.debugEliminate(id);
+      m.debugGive(1, { weapons: { rifle: { mag: WEAPONS.rifle.mag, spare: 100 } }, pieces: { metal: 3, scaffold: 4 }, medkits: 2, turrets: 1, cash: 2500 });
+      let placed = 0;
+      for (let i = 0; i < 60 * 30; i++) for (const e of m.tick(new Map()).events) if (e.type === 'turret' && e.data.what === 'placed' && e.data.by === 1) placed++;
+      m.dispose();
+      return placed;
+    };
+    // 8 players, all in: a carried turret goes down. 3 left of 8: PRO keeps pressing instead.
+    expect(await run('pro', 0)).toBeGreaterThan(0);
+    expect(await run('pro', 5)).toBe(0);
+  });
 });
