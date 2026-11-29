@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import type { Snapshot } from '../../src/sim/types';
 
 /** 'userproxy': the human stand-in seat, labelled apart from the tier it plays on. */
 type Difficulty = 'easy' | 'medium' | 'hard' | 'pro' | 'userproxy';
@@ -166,7 +167,32 @@ export type GameOut = {
   lateKills?: number; elims?: number; credited?: number; spoils?: number;
   /** Longest dead-air stretch (s) and when it started (absent on old shard files). */
   deadAir?: number; deadAirAt?: number;
+  /** Macro search (bot-cognition P3, refs with bots/search.ts), when the params file asks for it: see searchSpec. */
+  search?: SearchOut;
 };
+
+/**
+ * `search` in a params file (bot-cognition P3): run the macro search (src/sim/bots/search.ts) for the seats of `tiers`
+ * every `everySec` (staggered by seat). 'shadow' only records what it would pick next to the rule commander's macro;
+ * 'live' hands the pick to the bot as an outside intent (Match.setIntent, the replay op path). Cost is counted in fork
+ * ticks; its wall time is kept out of msPerTick.
+ */
+export type SearchSpec = { mode: 'shadow' | 'live'; everySec: number; tiers: Difficulty[]; horizonSec: number; iters?: number; commitSec?: number };
+export type SearchOut = {
+  mode: SearchSpec['mode']; decisions: number; agree: number; forkTicks: number; wallSec: number;
+  picks: Record<string, number>; rules: Record<string, number>;
+};
+
+export function searchSpecOf(json: unknown): SearchSpec | null {
+  const j = (json as { search?: unknown } | null)?.search as Partial<SearchSpec> | undefined;
+  if (j === undefined) return null;
+  const tiers: readonly string[] = ['easy', 'medium', 'hard', 'pro'];
+  if (!j || (j.mode !== 'shadow' && j.mode !== 'live') || !(Number(j.everySec) > 0) || !(Number(j.horizonSec) > 0)
+    || !Array.isArray(j.tiers) || !j.tiers.every((t) => tiers.includes(t))) {
+    throw new Error(`measure: params file "search" must be {mode:'shadow'|'live', everySec>0, horizonSec>0, tiers:[...]}, got ${JSON.stringify(j)}`);
+  }
+  return j as SearchSpec;
+}
 
 /** What src/sim/bots/params.ts exports, depending on the ref (the trainer branch adds sanitize/toBotParams). */
 type ParamsModule = {
@@ -205,7 +231,11 @@ async function runOne(scenario: Scenario, seed: number, paramsPath: string | nul
   const { Bot } = await import('../../src/sim/bots/bot');
   const { LIFECYCLE, TICK_HZ } = await import('../../src/sim/constants');
   if (LIFECYCLE.suddenDeathAt !== SD) throw new Error(`measure: sudden death is at ${LIFECYCLE.suddenDeathAt}s, script assumes ${SD}s — update SD`);
-  const params = paramsPath ? await loadParamsFile(paramsPath) : undefined;
+  const rawParams = paramsPath ? JSON.parse(fs.readFileSync(paramsPath, 'utf8')) as Record<string, unknown> : null;
+  const searchSpec = searchSpecOf(rawParams);
+  // A search-only params file ({ search, params: {} }) plays on the defaults exactly like no params file.
+  const noOverrides = !!searchSpec && (!rawParams!.params || Object.keys(rawParams!.params as object).length === 0);
+  const params = paramsPath && !noOverrides ? await loadParamsFile(paramsPath) : undefined;
   const { diffs } = seatsFor(scenario, seed);
   // MEASURE_MAX_SEC: cut games short (smoke tests of this script only; real measurements never set it).
   const maxSec = Number(process.env.MEASURE_MAX_SEC) || seatsFor(scenario, seed).maxSec;
@@ -297,6 +327,31 @@ async function runOne(scenario: Scenario, seed: number, paramsPath: string | nul
   };
   const touch = (i: number, t: number) => { fight[i] ??= { last: t, pieces: 0, kill: false }; fight[i]!.last = t; };
   const maxTicks = Math.round(maxSec * TICK_HZ);
+  // Variable specifier: search.ts exists only on refs from bot-cognition P3 on.
+  const searchModule = '../../src/sim/bots/search';
+  const sm = searchSpec ? await import(/* @vite-ignore */ searchModule) as typeof import('../../src/sim/bots/search') : null;
+  const sOut: SearchOut | undefined = searchSpec ? { mode: searchSpec.mode, decisions: 0, agree: 0, forkTicks: 0, wallSec: 0, picks: {}, rules: {} } : undefined;
+  const sEvery = searchSpec ? Math.max(1, Math.round(searchSpec.everySec * TICK_HZ)) : 0;
+  const sSeats = searchSpec ? diffs.map((d, i) => i).filter((i) => i !== pSeat && searchSpec.tiers.includes(diffs[i])) : [];
+  let searchMs = 0;
+  const runSearch = (snapNow: Snapshot, tick: number) => {
+    for (let k = 0; k < sSeats.length; k++) {
+      const i = sSeats[k];
+      if ((tick + Math.floor(k * sEvery / sSeats.length)) % sEvery !== 0) continue;
+      const p = snapNow.players[i];
+      if (!p || !p.alive || p.eliminated) continue;
+      const t0 = performance.now();
+      const r = sm!.searchNow(m, p.id, snapNow, { horizonTicks: Math.round(searchSpec!.horizonSec * TICK_HZ), iters: searchSpec!.iters ?? 0 },
+        searchSpec!.commitSec ?? searchSpec!.everySec);
+      searchMs += performance.now() - t0;
+      sOut!.decisions++; sOut!.forkTicks += r.forkTicks;
+      sOut!.picks[r.intent.macro] = (sOut!.picks[r.intent.macro] ?? 0) + 1;
+      const rule = r.rule ?? 'none';
+      sOut!.rules[rule] = (sOut!.rules[rule] ?? 0) + 1;
+      if (r.rule === r.intent.macro) sOut!.agree++;
+      if (searchSpec!.mode === 'live') m.setIntent(p.id, r.intent);
+    }
+  };
   const w0 = performance.now();
   let snap = m.tick(new Map());
   let ticks = 0;
@@ -304,6 +359,7 @@ async function runOne(scenario: Scenario, seed: number, paramsPath: string | nul
   const trackMoves = !!ms && brains.some((b) => b && 'moveDir' in b);
   for (; ticks < maxTicks && snap.winner === null; ticks++) {
     snap = m.tick(new Map());
+    if (sm && snap.winner === null) runSearch(snap, ticks);
     for (const p of snap.players) {
       const b = lastCash.get(p.id), s = seats[p.id - 1];
       if (b && s) {
@@ -456,7 +512,8 @@ async function runOne(scenario: Scenario, seed: number, paramsPath: string | nul
   }
   for (let i = 0; i < fight.length; i++) endFight(i, false);
   seats.forEach((s, i) => { s.build = bo[i]; });
-  const msPerTick = (performance.now() - w0) / Math.max(1, ticks);
+  const msPerTick = (performance.now() - w0 - searchMs) / Math.max(1, ticks);
+  if (sOut) sOut.wallSec = searchMs / 1000;
   if (trackMoves) seats.forEach((s, k) => {
     const st = ms!.moveStats(moves[k], 1 / TICK_HZ);
     const count = (ix: number[]) => { const o: Record<string, number> = {}; for (const i of ix) o[srcs[k][i]] = (o[srcs[k][i]] ?? 0) + 1; return o; };
@@ -477,7 +534,7 @@ async function runOne(scenario: Scenario, seed: number, paramsPath: string | nul
   return {
     scenario, seed, winner, winnerDifficulty: winner ? diffs[winner - 1] : null, time: snap.time,
     decisive: winner !== null && snap.time < SD, preSdElims, preSdSeals, lateKills, elims, credited, spoils, firstSeal, msPerTick, wallSec: (performance.now() - w0) / 1000, seats,
-    deadAir, deadAirAt,
+    deadAir, deadAirAt, ...(sOut ? { search: sOut } : {}),
   };
 }
 

@@ -12,6 +12,7 @@ import type { FromWorker, ToWorker } from './protocol';
 import { BRAIN_HZ, type BrainDigest } from '../sim/bots/introspect';
 import { loadMatch, packMatch } from '../net/matchCheckpoint';
 import { gunzip } from '../net/checkpoint';
+import { ShadowSearch } from './searchShadow';
 
 const post = (m: FromWorker, transfer: Transferable[] = []) => (self as unknown as DedicatedWorkerGlobalScope).postMessage(m, transfer);
 
@@ -69,6 +70,8 @@ const moveQueues = new Map<number, MoveQueue>();
 let brainWatch: number[] = [];
 type Inspectable = { watch?(on: boolean): void; debugBrain?(): BrainDigest };
 let brainTick = 0;
+/** Macro search shown next to the rule commander's plan for watched bots (P3 shadow: never applied). */
+const shadowSearch = new ShadowSearch();
 
 function setBrainWatch(ids: number[]) {
   if (!match) return;
@@ -81,7 +84,10 @@ function postBrains() {
   const digests: BrainDigest[] = [];
   for (const id of brainWatch) {
     const b = match.botBrain(id) as Inspectable | null;
-    if (b?.debugBrain) digests.push(b.debugBrain());
+    if (!b?.debugBrain) continue;
+    const d = b.debugBrain();
+    const sd = shadowSearch.digest(id, d.t);
+    digests.push(sd ? { ...d, search: sd } : d);
   }
   if (digests.length) post({ type: 'brains', digests });
 }
@@ -108,6 +114,7 @@ function step() {
   lastTick = snap.tick;
   post({ type: 'snapshot', snap });
   postBrains();
+  shadowSearch.step(match, snap, brainWatch);
 }
 
 function startLoop() {

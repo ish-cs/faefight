@@ -199,8 +199,9 @@ export class BrainInspector {
     const stranded = d.stranded ? el('div', 'bx-build', `Stranded: ${this.text(d.stranded)}`) : null;
     const gaze = d.gaze ? el('div', 'bx-dim', `Looking: ${d.gaze}`) : null;
     const intent = d.intent ? el('div', 'bx-build', `Plan: ${this.text(d.intent.line)} · ${d.intent.left.toFixed(0)} s${d.intent.mode === 'live' ? '' : ` (${d.intent.mode})`}`) : null;
+    const search = d.search ? el('div', 'bx-dim', `Search: ${this.text(d.search.line)} · ${d.search.agree ? 'agrees with' : 'vs'} plan ${d.search.rule ?? 'none'} · ${d.search.ago.toFixed(0)} s ago, ${d.search.ms.toFixed(0)} ms (shadow)`) : null;
     const path = d.path.length > 1 ? el('div', 'bx-dim', `Route: ${d.path.length - 1} waypoint${d.path.length > 2 ? 's' : ''} ahead`) : null;
-    return this.section('Plans', 'plans', intent, ol, shop, build, hook, weapon, heal, util, stranded, gaze, path);
+    return this.section('Plans', 'plans', intent, search, ol, shop, build, hook, weapon, heal, util, stranded, gaze, path);
   }
 
   private state(d: BrainDigest) {
