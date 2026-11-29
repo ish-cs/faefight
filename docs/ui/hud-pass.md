@@ -68,6 +68,14 @@ The HUD stays under its 0.1 ms/frame budget. There are about a third fewer page 
 - Client vitest: 711/713 passed. The two failures were `clusters` (a 64 s timeout) and `migration` (loopback). Neither touches HUD code, and both passed on a rerun (19/19), so they look like flakes under load.
 - Muted e2e: 14/14 passed.
 
+**After rebasing onto main cbccb655 + the lobby pass (2026-11-29)**
+
+- Same perf harness on the rebased build: HUD 0.044 ms/frame (0.088 per call), style 0.094 ms, layout 0.047 ms, 0.62 layouts per frame. That is under budget. The hud.ts diff adds no layout reads.
+- The CSS order is skin → hud → menus. hud.css rules were cut out of skin.css, so they cascade where they did before.
+- main's throw-charge ring (`setThrowCharge`, in style.css) is kept beside the new kill confirm.
+- tsc is clean. Client vitest passes 761/761.
+- Muted e2e: 13/14. The one failure was endOfMatch "host wins → Rematch", from the worker "checkpoint before start" race, which is fixed in the lobby base afa0eec5.
+
 **Screens:** `scratchpad/hudpass/before/` and `after/`, at 1440×900, 1280×720 and 844×390.
 
 **Known and left alone**
