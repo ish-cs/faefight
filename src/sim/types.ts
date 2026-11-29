@@ -26,17 +26,19 @@ export type Inventory = {
   /** Smoke grenades / flashbangs carried (sim/utility.ts); absent = none. */
   smokes?: number;
   flashes?: number;
+  /** Sentry turrets carried (sim/turrets.ts); absent = none. */
+  turrets?: number;
 };
 
 /** Something that occupies a hotbar slot (amounts live in the inventory). */
-export type HotbarItem = Exclude<WeaponKind, 'fists'> | PieceKind | 'grenade' | 'charge' | 'medkit' | PotionKind | 'trap' | 'grapple' | UtilityKind;
+export type HotbarItem = Exclude<WeaponKind, 'fists'> | PieceKind | 'grenade' | 'charge' | 'medkit' | PotionKind | 'trap' | 'grapple' | UtilityKind | 'turret';
 /** Smoke grenade / flashbang (sim/utility.ts). */
 export type UtilityKind = 'smoke' | 'flash';
 
 export type GunKind = Exclude<WeaponKind, 'fists'>;
 /** `genUpgrade`: next level of your own island's generator. `lock:<gun>`: respawn with that gun from now on. */
 export type LockItem = `lock:${GunKind}`;
-export type ShopItem = PieceKind | GunKind | 'ammo' | 'grenade' | 'charge' | 'medkit' | PotionKind | 'genUpgrade' | LockItem | 'trap' | 'grapple' | UtilityKind;
+export type ShopItem = PieceKind | GunKind | 'ammo' | 'grenade' | 'charge' | 'medkit' | PotionKind | 'genUpgrade' | LockItem | 'trap' | 'grapple' | UtilityKind | 'turret';
 export type ShopAction = { buy: ShopItem };
 /**
  * Restock loadout (sim/vault.ts): on respawn the vault refills the hotbar up to these counts (a gun or the
@@ -63,6 +65,8 @@ export type BuildRequest = { kind: PieceKind; pos: Vec3; rotY: number; free: boo
  * spikes pointing along forward(rotY) (out of the wall).
  */
 export type TrapRequest = { pos: Vec3; rotY: number; wall: boolean };
+/** Place a sentry turret on a floor of your own island: `pos` on the surface, `rotY` its starting facing (sim/turrets.ts). */
+export type TurretRequest = { pos: Vec3; rotY: number };
 
 export type PlayerInput = {
   moveX: number;
@@ -104,6 +108,8 @@ export type PlayerInput = {
   viewT?: number;
   /** Place a spike trap from the selected slot (one-shot; absent = none, so old replays decode unchanged). */
   trap?: TrapRequest;
+  /** Place a sentry turret from the selected slot (one-shot; absent = none, so old replays decode unchanged). */
+  turret?: TurretRequest;
   /** Throw a smoke grenade / flashbang (one-shot, like throwGrenade; absent = none, so old replays decode unchanged). */
   throwUtil?: UtilityKind;
   /**
@@ -240,6 +246,11 @@ export type HazardNet = { id: number; st: 0 | 1 | 2; hp: number };
  * else flat on a floor. `fired`: sim time the spikes last sprang (animation; -1 never). `arm`: armed from then.
  */
 export type TrapNet = { id: number; owner: number; pos: Vec3; rotY: number; wall: boolean; hp: number; fired: number; arm: number };
+/**
+ * A sentry turret as the snapshot carries it (sim/turrets.ts). `yaw`: where the head points; `tgt`: player it is
+ * locked on (-1 none); `fired`: sim time of its last shot (-1 never); `arm`: fires from then (placement / warm-up).
+ */
+export type TurretNet = { id: number; owner: number; pos: Vec3; yaw: number; hp: number; tgt: number; fired: number; arm: number };
 
 export type MatchEventType =
   | 'kill' | 'sealed' | 'unsealed' | 'eliminated' | 'win' | 'suddenDeath' | 'trapped' | 'escaped' | 'spawn'
@@ -250,6 +261,8 @@ export type MatchEventType =
   | 'grapple'
   /** Spike trap: data { what: 'placed' | 'fired' | 'broken', id, pos, by / owner } (sim/traps.ts). */
   | 'trap'
+  /** Sentry turret: data { what: 'placed' | 'lock' | 'shot' | 'broken', id, pos, owner / by, target, from, to } (sim/turrets.ts). */
+  | 'turret'
   /** A wooden pier section broke (docks.ts): data { id, island, row, pos, rotY, by, kind }. */
   | 'dockBroken'
   /** Respawn restock from the vault (sim/vault.ts): data { player, moved, bought, cash }. */
@@ -295,6 +308,8 @@ export type Snapshot = {
   hz?: HazardNet[];
   /** Spike traps placed (absent when there are none). */
   traps?: TrapNet[];
+  /** Sentry turrets standing (absent when there are none). */
+  turrets?: TurretNet[];
   /** Smoke clouds hanging now (absent when none). */
   smokes?: SmokeCloud[];
   /** Ids of broken pier sections (MapDef.docks), in the order they broke; absent while every one stands. */

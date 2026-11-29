@@ -2,7 +2,7 @@ import type { MoveCmd } from '../sim/movement';
 import { PIECES, WEAPONS } from '../sim/constants';
 import { POTION_KINDS, validSlot } from '../sim/hotbar';
 import { sanitizeLoadout } from '../sim/vault';
-import type { BuildRequest, GunKind, Inventory, PieceKind, PlayerInput, ShopItem, TrapRequest, VaultAction, Vec3, WeaponKind } from '../sim/types';
+import type { BuildRequest, GunKind, Inventory, PieceKind, PlayerInput, ShopItem, TrapRequest, TurretRequest, VaultAction, Vec3, WeaponKind } from '../sim/types';
 import { clampSettings, isColor, type GameSettings } from '../sim/settings';
 import { CHAT_MAX_LEN, type ClientMsg, type ViewExtras } from './protocol';
 import { isWheelId } from '../sim/emotes';
@@ -20,7 +20,7 @@ const PIECE_KINDS = Object.keys(PIECES) as PieceKind[];
 const WEAPON_KINDS = Object.keys(WEAPONS) as WeaponKind[];
 const GUN_KINDS = WEAPON_KINDS.filter((k): k is GunKind => k !== 'fists');
 const SHOP_ITEMS: ShopItem[] = [
-  ...PIECE_KINDS, ...GUN_KINDS, 'ammo', 'grenade', 'charge', 'medkit', 'trap', ...POTION_KINDS, 'grapple', 'smoke', 'flash',
+  ...PIECE_KINDS, ...GUN_KINDS, 'ammo', 'grenade', 'charge', 'medkit', 'trap', ...POTION_KINDS, 'grapple', 'smoke', 'flash', 'turret',
   'genUpgrade', ...GUN_KINDS.map((g) => `lock:${g}` as const),
 ];
 const oneOf = <T extends string>(list: readonly T[], x: unknown): T | null => (list.includes(x as T) ? (x as T) : null);
@@ -65,10 +65,17 @@ function trapReq(x: unknown): TrapRequest | undefined {
   return { pos, rotY: x.rotY, wall: bool(x.wall) };
 }
 
+function turretReq(x: unknown): TurretRequest | undefined {
+  if (!isObj(x)) return undefined;
+  const pos = vec(x.pos);
+  if (!pos || typeof x.rotY !== 'number' || !Number.isFinite(x.rotY)) return undefined;
+  return { pos, rotY: x.rotY };
+}
+
 function partialInv(x: unknown): Partial<Inventory> | null {
   if (!isObj(x)) return null;
   const out: Partial<Inventory> = {};
-  for (const k of ['cash', 'grenades', 'charges', 'medkits', 'traps', 'grapples', 'smokes', 'flashes'] as const) {
+  for (const k of ['cash', 'grenades', 'charges', 'medkits', 'traps', 'turrets', 'grapples', 'smokes', 'flashes'] as const) {
     if (x[k] === undefined) continue;
     const n = count(x[k]);
     if (n === null) return null;
@@ -148,6 +155,7 @@ export function sanitizeInput(x: unknown): PlayerInput | null {
     ...(x.view === 0 || x.view === 1 ? { view: x.view } : {}),
     ...(typeof x.viewT === 'number' && Number.isFinite(x.viewT) ? { viewT: x.viewT } : {}),
     ...(x.trap != null && trapReq(x.trap) ? { trap: trapReq(x.trap) } : {}),
+    ...(x.turret != null && turretReq(x.turret) ? { turret: turretReq(x.turret) } : {}),
     ...(x.throwUtil === 'smoke' || x.throwUtil === 'flash' ? { throwUtil: x.throwUtil } : {}),
     ...(typeof x.throwPower === 'number' && Number.isFinite(x.throwPower) ? { throwPower: clamp(x.throwPower, 0, 1) } : {}),
   };
