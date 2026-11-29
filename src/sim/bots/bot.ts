@@ -1718,6 +1718,22 @@ export class Bot {
   }
 
   /**
+   * Spare cash: spendable (spendCash) minus what my other needs still cost (decks to my target, the heal-stock
+   * shortfall, the seal kit, a wanted rifle/sniper, an ammo box, a charge) minus hook.spareKeep by skill (Easy keeps
+   * the most back). Heals come first: their shortfall is always reserved. Shared gate for luxury spending.
+   */
+  spareCash(c: Ctx, n: Needs): number {
+    const d = this.difficulty, me = c.me, inv = me.inv;
+    const skilled = d === 'hard' || d === 'pro';
+    const decks = Math.max(0, n.scaffolds + (n.build?.scaffold ?? 0) - (inv.pieces.scaffold ?? 0)) * PIECES.scaffold.price;
+    const heals = Math.max(0, (n.medkits ?? 0) - hpHealsHeld(me)) * MEDKIT.price;
+    const kit = Math.max(0, n.kit - sealKit(inv)) * (skilled ? PIECES.metal.price : PIECES.wood.price);
+    const gun = n.rifle && !inv.weapons.rifle ? WEAPONS.rifle.price : n.sniper && !inv.weapons.sniper ? WEAPONS.sniper.price : 0;
+    const reserve = decks + heals + kit + gun + AMMO_BOX.price + (n.charge && !inv.charges ? CHARGE.price : 0) + this.P.hook.spareKeep[d];
+    return this.spendCash(me) - reserve;
+  }
+
+  /**
    * A grappling hook by wealth, never saved up for: bought only out of spare cash (spendable minus everything the
    * other needs still call for, minus hook.spareKeep), so early and cash-tight I bridge, and rich I carry one instead
    * of sitting on the cash. 'cross' (bought before the decks) with a crossing to make (one already carried: bridge it
@@ -1728,13 +1744,7 @@ export class Bot {
     const H = this.P.hook, d = this.difficulty, me = c.me, inv = me.inv;
     const skilled = d === 'hard' || d === 'pro';
     const cash = this.spendCash(me);
-    // What the other needs still cost (plans.ts nextPurchase buys them first or alongside).
-    const decks = Math.max(0, n.scaffolds + (n.build?.scaffold ?? 0) - (inv.pieces.scaffold ?? 0)) * PIECES.scaffold.price;
-    const heals = Math.max(0, (n.medkits ?? 0) - hpHealsHeld(me)) * MEDKIT.price;
-    const kit = Math.max(0, n.kit - sealKit(inv)) * (skilled ? PIECES.metal.price : PIECES.wood.price);
-    const gun = n.rifle && !inv.weapons.rifle ? WEAPONS.rifle.price : n.sniper && !inv.weapons.sniper ? WEAPONS.sniper.price : 0;
-    const reserve = decks + heals + kit + gun + AMMO_BOX.price + (n.charge && !inv.charges ? CHARGE.price : 0) + H.spareKeep[d];
-    const spare = cash - reserve;
+    const spare = this.spareCash(c, n);
     const missing = this.scaffoldsNeeded(c) - (inv.pieces.scaffold ?? 0);
     if (c.bridgeTo !== null && missing > 0 && total >= H.crossBuyAt[d]) {
       const from = this.nav.nodes[c.bridgeFrom], to = this.nav.nodes[c.bridgeTo];
