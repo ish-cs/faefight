@@ -52,7 +52,9 @@ export function titleHoldUntil(maxMs: number): number {
 /** Why the backdrop won't run here (null = it can). */
 export async function titleSkipReason(): Promise<string | null> {
   if (new URLSearchParams(location.search).get('title') === '0') return '?title=0';
-  if (!('gpu' in navigator)) return 'no WebGPU';
+  const gpu = (navigator as unknown as { gpu?: { requestAdapter(): Promise<unknown> } }).gpu;
+  // no adapter = the game would run on its WebGL2 fallback: too slow to spend on a backdrop
+  if (!gpu || !(await gpu.requestAdapter().catch(() => null))) return 'no WebGPU adapter';
   const power = new PowerState();
   power.mode = settings.get().video.power;
   if (power.mode === 'performance') return 'power saver (Power = performance)';
