@@ -137,6 +137,15 @@ const setScale = (e: HTMLElement, k: number) => {
 const chips = new WeakMap<HTMLElement, { k: number; from: number; until: number }>();
 const CHIP_MS = 950, CHIP_HOLD = 0.45;
 const REDUCED_MOTION = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+/**
+ * Start a one-shot animation on `e`, cancelling the one it replaces: rapid hits (a sentry turret) otherwise stacked
+ * half a dozen live animations on one node, each ticked every frame though only the newest shows.
+ */
+const lastAnim = new WeakMap<HTMLElement, Animation>();
+const restart = (e: HTMLElement, kf: Keyframe[], o: KeyframeAnimationOptions) => {
+  lastAnim.get(e)?.cancel();
+  lastAnim.set(e, e.animate(kf, o));
+};
 const setChip = (e: HTMLElement, k: number) => {
   const c = chips.get(e);
   const now = performance.now();
@@ -144,7 +153,7 @@ const setChip = (e: HTMLElement, k: number) => {
     const from = now < c.until ? c.from : c.k;
     chips.set(e, { k, from, until: now + CHIP_MS });
     setScale(e, k);
-    if (!REDUCED_MOTION) e.animate([{ transform: `scaleX(${from.toFixed(3)})` }, { transform: `scaleX(${from.toFixed(3)})`, offset: CHIP_HOLD }, { transform: `scaleX(${k.toFixed(3)})` }],
+    if (!REDUCED_MOTION) restart(e, [{ transform: `scaleX(${from.toFixed(3)})` }, { transform: `scaleX(${from.toFixed(3)})`, offset: CHIP_HOLD }, { transform: `scaleX(${k.toFixed(3)})` }],
       { duration: CHIP_MS, easing: 'cubic-bezier(.5,0,.75,0)' });
   } else if (!c || k !== c.k) {
     chips.set(e, { k, from: c?.from ?? k, until: c?.until ?? 0 });
@@ -998,7 +1007,7 @@ export class Hud {
 
   private flash(node: HTMLElement, kind: keyof typeof HUD_FX) {
     const f = HUD_FX[kind];
-    node.animate(f.kf, f.o);
+    restart(node, f.kf, f.o);
     // Can't afford: the cash also blinks red (its ::after tint).
     if (kind === 'deny' && node === this.cash) node.animate([{ opacity: 0.55 }, { opacity: 0.55, offset: 0.3 }, { opacity: 0 }], { duration: 600, easing: 'ease-out', pseudoElement: '::after' });
   }
