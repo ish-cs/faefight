@@ -170,6 +170,8 @@ export type GameOut = {
   /** Macro search (bot-cognition P3, refs with bots/search.ts), when the params file asks for it: see searchSpec. */
   search?: SearchOut;
   dump?: DumpRow[];
+  /** Seats that played the params file's patch (params file `"h2h": true`); the others played the defaults. */
+  h2h?: number[];
 };
 
 /**
@@ -247,6 +249,10 @@ async function runOne(scenario: Scenario, seed0: number, paramsPath: string | nu
   const noOverrides = !!searchSpec && (!rawParams!.params || Object.keys(rawParams!.params as object).length === 0);
   const params = paramsPath && !noOverrides ? await loadParamsFile(paramsPath) : undefined;
   const { diffs } = seatsFor(scenario, seed);
+  // `"h2h": true` in a params file (LLM brain v2 PoC): the params apply to half the seats only, (i + seed) odd (1v1:
+  // seat 0 on odd seeds, seat 1 on even), the rest play the defaults, so a candidate patch plays its own baseline.
+  const h2h = rawParams?.h2h === true && !!params;
+  const patched = (i: number) => !h2h || (i + seed) % 2 === 1;
   // MEASURE_MAX_SEC: cut games short (smoke tests of this script only; real measurements never set it).
   const maxSec = Number(process.env.MEASURE_MAX_SEC) || seatsFor(scenario, seed).maxSec;
   type Brain = { currentGoal?: string; personality?: { archetype: string; traits: Record<string, number> }; moveDir?: { x: number; z: number } | null; moveSrc?: string };
@@ -297,7 +303,7 @@ async function runOne(scenario: Scenario, seed0: number, paramsPath: string | nu
         b.goalBias = proxy.up.goalBiasFor(proxy.model);
         brains[id - 1] = b; return b as never;
       }
-      const b = new BotCtor(id, d, rng, personalityFor(id - 1, rng), ...(params ? [params] : [])); brains[id - 1] = b; return b as never;
+      const b = new BotCtor(id, d, rng, personalityFor(id - 1, rng), ...(params && patched(id - 1) ? [params] : [])); brains[id - 1] = b; return b as never;
     } },
   );
   const seats: SeatOut[] = diffs.map((d, i) => ({
@@ -559,6 +565,7 @@ async function runOne(scenario: Scenario, seed0: number, paramsPath: string | nu
     scenario, seed, winner, winnerDifficulty: winner ? diffs[winner - 1] : null, time: snap.time,
     decisive: winner !== null && snap.time < SD, preSdElims, preSdSeals, lateKills, elims, credited, spoils, firstSeal, msPerTick, wallSec: (performance.now() - w0) / 1000, seats,
     deadAir, deadAirAt, ...(sOut ? { search: sOut } : {}), ...(dump ? { dump } : {}),
+    ...(h2h ? { h2h: diffs.map((_, i) => i).filter(patched) } : {}),
   };
 }
 
