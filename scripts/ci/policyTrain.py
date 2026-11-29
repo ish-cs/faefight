@@ -52,12 +52,20 @@ def report(df, pred, name):
             'labelBest': round(float(best.adv.mean()), 4),
             'agreeRule': round(float((pick.isRule == 1).mean()), 3),
         }
+        # With a margin: leave the rule's macro only when the best beats it by more than m (h units).
+        rq = rule.set_index('gkey')
+        pk = pick.set_index('gkey')
+        common = pk.index.intersection(rq.index)
+        for mg in (0.02, 0.05, 0.1, 0.2):
+            dev = (pk.loc[common, 'pred'] - rq.loc[common, 'pred']) > mg
+            adv = np.where(dev, pk.loc[common, 'adv'], rq.loc[common, 'adv'])
+            out[label][f'm{mg}'] = [round(float(adv.mean()), 4), round(float(dev.mean()), 3)]
     print(name, json.dumps(out))
     return out
 
 
 def fit(X, y, a):
-    m = GradientBoostingRegressor(loss='huber', n_estimators=a.trees, max_depth=a.depth, learning_rate=a.lr,
+    m = GradientBoostingRegressor(loss=a.loss, n_estimators=a.trees, max_depth=a.depth, learning_rate=a.lr,
                                   min_samples_leaf=a.leaf, subsample=0.8, random_state=7)
     m.fit(X, y)
     return m
@@ -126,6 +134,7 @@ def main():
     ap.add_argument('--holdout', type=float, default=0.2)
     ap.add_argument('--tag', default='')
     ap.add_argument('--all', action='store_true')
+    ap.add_argument('--loss', default='huber')
     ap.add_argument('--parity', default='', help='write held-out X and packed predictions here (JSON) for the TS parity check')
     a = ap.parse_args()
     df = load(a.data)
