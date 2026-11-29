@@ -67,8 +67,8 @@ export function feedEntries(events: readonly MatchEvent[], ctx: FeedCtx): FeedEn
       else if (d.inWater === true) { markers.push('water'); weapon = null; }
       // Environmental kill credit (sim envKiller): "X via water / fall / storm / lightning".
       const world = d.via === 'water' || d.via === 'fall' || d.via === 'storm' || d.via === 'lightning';
-      const via = d.via === 'barrel' || d.via === 'propane' || d.via === 'grapple' || world ? d.via as string : d.via === 'trap' ? 'spike trap' : undefined;
-      if (via && via !== 'grapple' && via !== 'spike trap' && !world && !markers.includes('explosion')) markers.push('explosion');
+      const via = d.via === 'barrel' || d.via === 'propane' || d.via === 'grapple' || world ? d.via as string : d.via === 'trap' ? 'spike trap' : d.via === 'turret' ? 'turret' : undefined;
+      if (via && via !== 'grapple' && via !== 'spike trap' && via !== 'turret' && !world && !markers.includes('explosion')) markers.push('explosion');
       if (self && !weapon && !markers.length) markers.push('explosion');
       out.push({
         kind: 'kill', killer, victim, weapon, markers, ...(via ? { via } : {}),
