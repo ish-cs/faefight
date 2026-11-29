@@ -37,17 +37,19 @@ describe('1v1 stall: stuck on a stale bridge stub one step off my island', () =>
 });
 
 describe('no rifle plinking across islands', () => {
-  test('Hard holds fire across the water past crossFire, and past crossMax whatever the excuse', () => {
+  test('Hard holds fire across the water past crossMax whatever the excuse', () => {
     expect(PARAM_RANGES['drive.crossMax.hard']).toBeDefined();
     const X = DEFAULT_BOT_PARAMS.drive.crossFire.hard, M = DEFAULT_BOT_PARAMS.drive.crossMax.hard;
-    expect(X).toBeLessThan(Infinity);
     expect(M).toBeLessThanOrEqual(60);
-    expect(holdCrossFire(X - 5, X, M, false, true)).toBe(false);
-    expect(holdCrossFire(X + 5, X, M, false, true)).toBe(true);
-    // Hitting me, or my last rival: answered within crossMax, not past it (the 1v1 rifle duel at 70-120 m).
-    expect(holdCrossFire(X + 5, X, M, true, true)).toBe(false);
-    expect(holdCrossFire(X + 5, X, M, false, false)).toBe(false);
+    // Within crossMax: as before (Hard has no crossFire limit). Past it: held, hit or 1v1 (the rifle duel at 70-120 m).
+    expect(holdCrossFire(M - 5, X, M, false, true)).toBe(false);
     expect(holdCrossFire(M + 10, X, M, true, false)).toBe(true);
+    expect(holdCrossFire(M + 10, X, M, false, true)).toBe(true);
+    // PRO: crossFire 25 with its excuses, unchanged.
+    const P = DEFAULT_BOT_PARAMS.drive.crossFire.pro, PM = DEFAULT_BOT_PARAMS.drive.crossMax.pro;
+    expect(holdCrossFire(P + 5, P, PM, false, true)).toBe(true);
+    expect(holdCrossFire(P + 5, P, PM, true, true)).toBe(false);
+    expect(holdCrossFire(P + 5, P, PM, false, false)).toBe(false);
     // Easy/Medium unchanged.
     expect(holdCrossFire(200, DEFAULT_BOT_PARAMS.drive.crossFire.medium, DEFAULT_BOT_PARAMS.drive.crossMax.medium, false, true)).toBe(false);
   });
