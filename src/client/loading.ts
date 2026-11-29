@@ -212,7 +212,8 @@ export class LoadingScreen {
 
   private log(e: Omit<LoadEvent, 't' | 'total'>) {
     this.events.push({ ...e, total: this.target, t: Math.round(performance.now()) });
-    if (this.events.length > 500) this.events.splice(0, this.events.length - 500);
+    // Room for one full match load: the shader warm-up logs a progress event per pipeline (~500+ with the throwables).
+    if (this.events.length > 2000) this.events.splice(0, this.events.length - 2000);
   }
 }
 
