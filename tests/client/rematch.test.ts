@@ -138,6 +138,34 @@ describe('HostSession rematch', () => {
     expect(next.setup.players.map((p) => p.name)).toEqual(['Alice', 'Bob', expect.any(String), 'Carol']);
   });
 
+  // Regression: the 1 Hz ping tick asked the new worker for a migration checkpoint while its async
+  // match start (Match.create) was still running → worker error "checkpoint before start". A worker
+  // only has a match once it has sent 'map' (onMap), so no checkpoint may be asked of it before then.
+  test('no migration checkpoint is asked of a worker before its match has started (first start and rematch)', async () => {
+    const t = new LoopbackTransport();
+    const host = await HostSession.create(t, 'Alice', { lobby: () => {}, chat: () => {} });
+    await join(t, host.code, 'Bob');
+    const ping = () => (host as any).pingTick();
+    const asked = (w: { posted: any[] }) => w.posted.filter((m) => m.type === 'checkpoint').length;
+
+    const w1 = fakeWorker();
+    host.start(w1);
+    ping(); ping(); // Match.create still running (slow start, loaded machine)
+    expect(asked(w1)).toBe(0);
+    host.onMap(MAP, [0, 1]);
+    ping();
+    expect(asked(w1)).toBe(1);
+
+    const w2 = fakeWorker();
+    host.restart(w2);
+    ping(); ping();
+    expect(asked(w2)).toBe(0);
+    host.onMap(MAP, [0, 1]);
+    ping();
+    expect(asked(w2)).toBe(1);
+    host.close();
+  });
+
   test('back to lobby frees the seat of a friend who left', async () => {
     const { host, bob } = await startedMatch();
     bob.link.close();

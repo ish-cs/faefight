@@ -54,6 +54,8 @@ export class HostSession {
   readonly lobby: Lobby;
   private links = new Map<string, Link>(); // seated peers only
   private started = false;
+  /** The current worker has a running match (it sent 'map', or was restored): only then may it be asked for a checkpoint. */
+  private simReady = false;
   private worker: { postMessage(m: ToWorker): void } | null = null;
   private encoder = new SnapshotEncoder();
   private tickNo = 0;
@@ -122,6 +124,7 @@ export class HostSession {
     });
     const s = new HostSession(room, hostName, ev, Lobby.fromSlots(slots));
     s.started = true;
+    s.simReady = true; // takeOver resolves once the worker has restored the match
     s.worker = a.worker;
     s.seatIds = a.meta.seatIds;
     s.hostPlayerId = a.meta.seatIds[a.seat] ?? null;
@@ -454,7 +457,8 @@ export class HostSession {
   private pingTick() {
     const now = performance.now();
     for (const [peerId, link] of this.links) this.send(link, { t: 'ping', n: this.pings.ping(peerId, now) });
-    if (this.started) this.migrator.tick();
+    // Not before the worker's async match start has finished: it has no match to checkpoint yet.
+    if (this.started && this.simReady) this.migrator.tick();
     if (this.pingRound++ % 2 !== 0 || !this.started) return;
     // Indexed by player id - 1 (the host's own player, if it has one, is 0 ms).
     const rtt: (number | null)[] = this.seatIds.map(() => null);
@@ -517,6 +521,7 @@ export class HostSession {
   start(worker: { postMessage(m: ToWorker): void }): { setup: MatchSetup; humanId: number } {
     if (!this.canStart()) throw new Error('HostSession.start: lobby not ready');
     this.started = true;
+    this.simReady = false;
     this.worker = worker;
     this.ticks = new TickMonitor();
     return this.freezeSeats();
@@ -548,6 +553,7 @@ export class HostSession {
       this.lobby.setHostSpectator(false);
     }
     this.resetStream(worker);
+    this.simReady = false;
     this.migrator.reset();
     this.ticks = new TickMonitor();
     console.info('[host] rematch');
@@ -562,6 +568,7 @@ export class HostSession {
       if (slot.kind === 'human') this.lobby.removePeer(slot.peerId);
     }
     this.started = false;
+    this.simReady = false;
     this.lobby.resetReady();
     this.seatIds = [];
     this.hostPlayerId = null;
@@ -593,6 +600,7 @@ export class HostSession {
   onMap(map: MapDef, islands: number[]) {
     this.interest = new InterestManager(map.islands, map.statics);
     this.startInfo = { map, islands };
+    this.simReady = true;
     for (const [peerId, link] of this.links) {
       const seat = this.lobby.seatOf(peerId);
       const id = seat === null ? null : this.idOf(seat);
