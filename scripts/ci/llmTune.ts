@@ -153,7 +153,7 @@ function prompt(dg: unknown, history: unknown[], n: number): string {
     `Digest of headless games on the current defaults (means; 1v1-hard = Hard vs Hard, ffa8-mixed = 2 of each tier; place 1 = best):`,
     JSON.stringify(dg),
     `Weaknesses diagnosed in replays of the bots vs the human:\n- ${REPLAY_WEAKNESSES.join('\n- ')}`,
-    history.length ? `Earlier candidates and their measured head-to-head win share vs defaults (0.5 = no change; ±0.08 is noise):\n${JSON.stringify(history)}` : '',
+    history.length ? `Earlier candidates, best first, with their measured head-to-head win share vs defaults (0.5 = no change; ±0.1 is noise) and what their patched bots' stats did vs the defaults' (moved = whether the targeted stat moved as hypothesised):\n${JSON.stringify(history)}\nLearn from this: random probes are real evidence too. Spend half the candidates refining the best patches so far (any arm: combine them, push their values further), half on new mechanisms. Never repeat a patch.` : '',
     `Tunable parameters (key=default [lo,hi] meaning):\n${rows}`,
     `Propose ${n} candidates. For each: label (short id), why (<=200 chars: weakness → mechanism → expected effect), target (the digest stat you expect to move), patch.`,
   ].filter(Boolean).join('\n\n');
@@ -203,7 +203,10 @@ async function propose() {
   const cands: Candidate[] = [];
   raw.candidates.slice(0, n).forEach((c, i) => {
     try {
-      cands.push({ label: `g${gen}-llm${i + 1}`, why: `${c.label}: ${c.why}`.slice(0, 260), target: c.target, patch: validate(Object.fromEntries(c.patch.map((p) => [p.key, p.value])), space) });
+      const patch = validate(Object.fromEntries(c.patch.map((p) => [p.key, p.value])), space);
+      const seen = history.some((h) => JSON.stringify((h as { patch?: unknown }).patch) === JSON.stringify(patch));
+      if (seen) throw new Error(`repeats an earlier patch ${JSON.stringify(patch)}`);
+      cands.push({ label: `g${gen}-llm${i + 1}`, why: `${c.label}: ${c.why}`.slice(0, 260), target: c.target, patch });
     } catch (e) { console.log(`llmTune: dropped candidate ${i + 1} (${(e as Error).message})`); }
   });
   if (!cands.length) throw new Error('llmTune: no valid candidate');
