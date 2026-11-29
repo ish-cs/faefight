@@ -275,6 +275,7 @@ async function runOne(scenario: Scenario, seed0: number, paramsPath: string | nu
   // *-userproxy: the fitted UserProxy model.
   type UP = { isUserProxyModel: (v: unknown) => boolean; proxyPersonality: (m: unknown) => unknown; goalBiasFor: (m: unknown) => unknown };
   let proxy: { model: { difficulty: Exclude<Difficulty, 'userproxy'> }; up: UP } | null = null;
+  let proxyOwnParams: unknown;
   if (pSeat >= 0 && !standIn) {
     // Variable specifier: userProxy.ts exists only on refs from bot-cognition P0 on.
     const upModule = '../../src/sim/bots/userProxy';
@@ -282,6 +283,14 @@ async function runOne(scenario: Scenario, seed0: number, paramsPath: string | nu
     const model = proxyModelJson();
     if (!up.isUserProxyModel(model)) throw new Error('measure: the UserProxy model is malformed');
     proxy = { model: model as { difficulty: Exclude<Difficulty, 'userproxy'> }, up };
+    // The proxy stands in for the user, so it keeps the shadow commander even on refs where the planner is live by
+    // default (bot-cognition live): the benchmark opponent stays the same across refs.
+    const pm = await import(/* @vite-ignore */ '../../src/sim/bots/params') as ParamsModule & { COGNITION?: { live?: Record<string, number> } };
+    const tier = proxy.model.difficulty;
+    if ((pm.COGNITION?.live?.[tier] ?? 0) >= 0.5) {
+      if (!pm.withParams) throw new Error('measure: the planner is live by default but params.ts has no withParams to pin the UserProxy to shadow');
+      proxyOwnParams = pm.withParams({ [`cognition.live.${tier}`]: 0 });
+    }
   }
   const proxyTier = (): Exclude<Difficulty, 'userproxy'> => (proxy ? proxy.model.difficulty : 'pro');
   const m = await Match.create(
@@ -292,8 +301,8 @@ async function runOne(scenario: Scenario, seed0: number, paramsPath: string | nu
         brains[id - 1] = b; return b as never;
       }
       if (id - 1 === pSeat && proxy) {
-        // The proxy plays on its own params (defaults), never the --params under test.
-        const b = new BotCtor(id, proxy.model.difficulty, rng, proxy.up.proxyPersonality(proxy.model)) as Brain & { goalBias?: unknown };
+        // The proxy plays on its own params (defaults, planner pinned to shadow), never the --params under test.
+        const b = new BotCtor(id, proxy.model.difficulty, rng, proxy.up.proxyPersonality(proxy.model), ...(proxyOwnParams ? [proxyOwnParams] : [])) as Brain & { goalBias?: unknown };
         b.goalBias = proxy.up.goalBiasFor(proxy.model);
         brains[id - 1] = b; return b as never;
       }

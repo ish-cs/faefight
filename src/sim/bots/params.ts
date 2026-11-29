@@ -736,21 +736,22 @@ export const DISCIPLINE: DisciplineParams = {
   kitShop: D(0, 0, 0, 0.95),
 };
 
-// Strategic intent (intent.ts, bot-cognition P2). Shadow on every tier by default: the commander decides and shows its
-// plan in the brain panel, play is bit-identical to the brain without it. live ≥ 0.5 lets the plan bias the goal pick.
+// Strategic intent (intent.ts, bot-cognition P2). Live on every tier (P2b config A, gated on main cbccb655): the plan
+// biases the goal pick and names the rival. No bridge bias: a plan never pulls a bot onto a bridge (P2b: PROs bridged
+// out short of decks and stranded). live < 0.5 = shadow (shown in the brain panel only, bit-identical to the old brain).
 export const COGNITION: CognitionParams = {
-  live: D(0, 0, 0, 0),
+  live: D(1, 1, 1, 1),
   commitSec: D(8, 6, 4, 3),
   bias: {
-    push: { bridge: 0.1, attack: 0.1, seal: 0.1 },
-    sealNow: { seal: 0.35, attack: 0.2, bridge: 0.15 },
+    push: { bridge: 0, attack: 0.1, seal: 0.1 },
+    sealNow: { seal: 0.35, attack: 0.2, bridge: 0 },
     bankThenPush: { bank: 0.3, shop: 0.1 },
     disengageHeal: { heal: 0.3, disengage: 0.2 },
-    flank: { bridge: 0.2, attack: 0.1 },
+    flank: { bridge: 0, attack: 0.1 },
     rotate: { storm: 0.3, contest: 0.1 },
     regear: { shop: 0.3 },
     hold: { defend: 0.15 },
-    hunt: { attack: 0.3, bridge: 0.15, fight: 0.1 },
+    hunt: { attack: 0.3, bridge: 0, fight: 0.1 },
     thirdParty: { attack: 0.2, fight: 0.1 },
   },
   // Learned macro policy (policy.ts, bot-cognition P4): shadow on every tier by default (picked, never followed).
