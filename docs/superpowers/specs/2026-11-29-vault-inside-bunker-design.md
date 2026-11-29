@@ -18,19 +18,23 @@ loss, but a fast, prepared one can grab a stored charge and blow the seal inside
 - **"At the vault"** = within ECONOMY.interactRadius, within 2 m of its height, and within the bunker walls (no use
   through the back wall from outside).
 - **Remote deposits** are cash only (they used to take items too).
-- **Sealed respawn:** the restock loadout does not run when you respawn into a sealed bunker (decision 2 read
-  literally); normal respawns restock as before.
-- **Stored items on elimination:** they vanish with the player (simplest; the vault is never touched by a death, and an
-  eliminated player's vault is never opened again). Cash spoils unchanged.
+- **Sealed respawn (coordinator 2026-11-29):** the respawn loadout runs unchanged, sealed or not. "No auto-loadout"
+  means only that a stored breakout charge the loadout doesn't list is never pulled automatically: you walk to the
+  vault and take it.
+- **Stored items on elimination (confirmed by the coordinator):** they vanish with the player (the vault is never touched
+  by a death, and an eliminated player's vault is never opened again). Vault cash goes to the eliminator, unchanged.
 - **Seal rules unchanged:** the safe is not in the seal grid (it only covers dead-end floor at the back).
 - **Old vault spot** (8 m in front of the island centre) becomes the "yard spot": the bots' heal walk and their econ
-  sandbag cover keep using it, to keep bot behaviour drift small.
+  sandbag cover keep using it, to keep bot behaviour drift small (coordinator: OK as long as it keeps bots close to
+  main). Bank trips (bankAway / bankRisk) measure the walk to the real vault inside the bunker.
 - **Bots (user correction 2026-11-29: all tiers):** every tier may keep one charge and one medkit stored when it can
   afford it; tiers differ in judgement: a per-life chance of thinking ahead (VaultParams.stashCharge Easy 0.15 /
   Medium 0.45 / Hard 0.85 / PRO 1; stashMed similar; stashAt by tier) and reaction time on a trapped respawn
   (grabSec 2.5 / 1.2 / 0.4 / 0 s); vault trips walk into the bunker; a bank/stash trip is off while the home bunker is sealed (cash
   only remotely); trapped with a stored charge and none carried → withdraw it (plus a medkit) at once, then the usual
-  escape (blast the plug, hide on the far side).
+  escape (blast the plug, hide on the far side). The stash medkit is bought right after the stash charge, and a stash
+  trip is not "idle banking" (not halved), so it isn't lost to the bridge. The per-life rolls use their own rng stream
+  (like aim / heal / gaze), so the stash never shifts the bot's other random rolls.
 - Old replays play back on their own build (the replay header carries `build`, same as every earlier map change).
 
 ## Approaches considered

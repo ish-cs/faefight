@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { buildMap, bunkerWallBoxes } from '../../src/sim/map';
+import { VAULT_BACK_M, buildMap, bunkerWallBoxes } from '../../src/sim/map';
 import { MAP } from '../../src/sim/constants';
 import { dist2D, forward } from '../../src/sim/vec';
 
@@ -38,8 +38,13 @@ describe('buildMap', () => {
     for (const isl of buildMap(3)) {
       const pts = [isl.spawn, isl.generator, isl.vault, isl.shop];
       for (const p of pts) expect(dist2D(p, isl.center)).toBeLessThan(MAP.islandRadius - 2);
+      // The vault sits on the bunker floor beside the spawn by design (user 2026-11-29): that pair is VAULT_BACK_M
+      // apart (clear of the spawn spot); every other pair stays 3 m+ apart.
       for (let i = 0; i < pts.length; i++)
-        for (let j = i + 1; j < pts.length; j++) expect(dist2D(pts[i], pts[j])).toBeGreaterThanOrEqual(3);
+        for (let j = i + 1; j < pts.length; j++) {
+          const spawnVault = i === 0 && j === 2;
+          expect(dist2D(pts[i], pts[j])).toBeGreaterThanOrEqual(spawnVault ? VAULT_BACK_M - 1e-6 : 3);
+        }
     }
   });
 

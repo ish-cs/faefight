@@ -16,17 +16,21 @@ describe('stranded off home with no decks', () => {
     const br = m.botBrain(1) as unknown as { watch(on: boolean): void; debugBrain(): { scores?: [string, number, number, [string, number][], string?][] } };
     br.watch(true);
     const whys = new Set<string>();
-    let urgent = 0;
+    let urgent = 0, decks = 0;
     for (let i = 0; i < 30 * 40; i++) {
-      m.tick(new Map());
+      const snap = m.tick(new Map());
       if (i % 30) continue;
       const shop = br.debugBrain().scores?.find((r) => r[0] === 'shop');
       if (!shop) continue;
       whys.add(shop[4] ?? shop[3].map(([k]) => k).join('+'));
       if (shop[3].some(([k]) => k === 'urgent buy')) urgent++;
+      decks = Math.max(decks, snap.players.find((p) => p.id === 1)!.inv.pieces.scaffold ?? 0);
     }
     if (process.env.DH_TRACE) console.log('whys', [...whys].join(' | '), 'urgent', urgent);
     m.dispose();
-    expect(urgent).toBeGreaterThan(5);
+    // Urgent, and either it stays urgent (no walk to a shop yet) or the bot acts on it: the decks get bought (vault
+    // inside the bunker, 2026-11-29: this seed's bot now makes the trip within the 40 s, which ends the urgency).
+    expect(urgent).toBeGreaterThan(0);
+    expect(urgent > 5 || decks >= 2).toBe(true);
   }, 120_000);
 });
