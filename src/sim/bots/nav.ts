@@ -704,7 +704,10 @@ export class Nav {
         }
       }
     } else {
-      l = this.nearestLane(dest);
+      // (Preferring a lane out of my island: a far island's lane runs right over the center island's own, and its tip
+      // past the center read as the center's lane left me with no way there (ci/turret-r2 mixed seed 267: a PRO
+      // bridging to the far island stood at home 70 s, its 'bridge' goal walking nowhere).)
+      l = this.nearestLane(dest, a);
       if (!l || (l.from !== a && l.to !== a)) return null;
       sTarget = laneS(l, dest);
     }
