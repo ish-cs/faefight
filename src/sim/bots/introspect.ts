@@ -84,6 +84,8 @@ export type BrainDigest = {
    * the host's sim worker (not the bot), only for bots whose brain panel is open; never followed (shadow).
    */
   search?: { line: string; rule: string | null; agree: boolean; ago: number; ms: number };
+  /** Aim turned onto whoever just hit me (aim.hurtSec), for a few seconds. */
+  answer?: string;
   /** Weapon it wants in hand and why ("rocket: reload it between fights"); absent when dead or not yet decided. */
   weapon?: string;
   /** Route ahead: [x, y, z] points from its feet. */
@@ -138,7 +140,7 @@ type Internals = {
   intruder(c: Ctx): Sighting | null; nearestLoot(c: Ctx): Vec3 | null; raidIsland(c: Ctx): IslandLayout | null;
   incomingDeck(c: Ctx): PieceState | null; plan(c: Ctx): { items: ShopItem[]; covered: boolean; spent: number };
   needs(c: Ctx): Needs; trapped(c: Ctx): boolean; finalHunt(c: Ctx): boolean; sealedHomeCalm(c: Ctx): boolean; sealedCaution(c: Ctx): number; lowHpFarOff(c: Ctx): boolean; kitlessAttack(c: Ctx): number; outrangedBy(c: Ctx): PlayerState | null; outrangedScore(c: Ctx): number; glintNote: { t: number; id: number } | null; outrangedLately(now: number): boolean; bankAway(c: Ctx): number; endgameSeal(c: Ctx): number; endgameKit(c: Ctx, items: ShopItem[]): number; richRifle(c: Ctx, items: ShopItem[]): number; leaderFocusId(view: BotView, id: number): number; blockers(c: Ctx): PieceState[]; canClear(c: Ctx, p: PieceState): boolean; homeDebt(c: Ctx): 'sealed' | 'plugged' | null; chargeTrip(c: Ctx): number; bankRisk(c: Ctx): number; campKit(c: Ctx, items: ShopItem[]): number; shortDecks(c: Ctx, have: number, need: number): boolean;
-  crossing(c: Ctx): boolean; stormSafeR(st: NonNullable<BotView['storm']>): number; needCenterBridge(c: Ctx): boolean;
+  crossing(c: Ctx): boolean; stormSafeR(st: NonNullable<BotView['storm']>): number; needCenterBridge(c: Ctx): boolean; centerBridgeShort(c: Ctx): boolean; sdHoldNote: string;
   stormLeave(c: Ctx): { sec: number; to: Vec3; slack: number } | null;
   stormPrep(view: BotView): boolean; sealingSoon(view: BotView): boolean; leaveBeforeBarriers(c: Ctx): boolean; rivalShutIn(c: Ctx): boolean; scaffoldsNeeded(c: Ctx): number; insuranceDue(me: PlayerState): number; wantsVaultUpgrade(me: PlayerState): boolean; bankKeep(c: Ctx): number;
   spendable(me: PlayerState): number; rivalFacts(view: BotView): RivalFacts[];
@@ -147,6 +149,7 @@ type Internals = {
   pushLead(view: BotView): { id: number; target: number | null } | null; allyIsland(view: BotView, i: number): boolean;
   sieging(c: Ctx): boolean; nearestCrate(c: Ctx): { pos: Vec3; center: Vec3 } | null;
   hookNote: { t: number; text: string } | null;
+  answerNote: { t: number; text: string } | null;
   strandedSince: number | null;
   healNote: { t: number; text: string } | null; healWant: number;
   utilNote: { t: number; text: string } | null;
@@ -214,6 +217,7 @@ function explain(g: Goal, I: Internals, c: Ctx): Explained {
       const go = I.stormLeave(c);
       if (go) return { f: [['long way in', 1.5]], why: `The walk to the centre island takes ${Math.round(go.sec)} s and the ring is ${Math.round(go.sec + go.slack)} s from me: leaving now` };
       if (I.needCenterBridge(c)) return { f: [['no center bridge', 1.2]], why: 'The storm ends on the centre island and I have no way onto it: bridging there' };
+      if (I.centerBridgeShort(c)) return { f: [['no bridge I can finish', I.P.drive.sdHold[I.difficulty]]], why: `No way onto the centre island and too few decks or cash to bridge there: holding out ${I.sdHoldNote || 'out of sight'}` };
       if (I.finalHunt(c)) return { f: [['final circle, nobody in sight', 0.6]], why: 'Final circle and nobody in sight: closing in on its centre and circling it to find the last rivals' };
       return zero('safe inside the ring');
     }
@@ -407,6 +411,7 @@ function explain(g: Goal, I: Internals, c: Ctx): Explained {
       if (c.bridgeTo === null) return zero('nothing to bridge to');
       if (have === 0) return zero('no scaffolds');
       if (now < ((I as unknown as { bridgeHoldUntil?: number }).bridgeHoldUntil ?? -Infinity)) return zero('holding off the bridge');
+      if (I.centerBridgeShort(c)) return zero('sudden death: too few decks or cash to finish the bridge to the centre');
       const need = I.scaffoldsNeeded(c);
       const toRival = c.bridgeTo !== I.nav.centerNode && !I.allyIsland(view, c.bridgeTo);
       if (toRival && need <= 1 && sealKit(me.inv) < c.openDoors.length) return zero('need a seal kit before landing');
@@ -840,7 +845,8 @@ export function debugBrain(bot: Bot): BrainDigest {
     ...(me?.alive && I.strandedSince !== null ? { stranded: `Cut off from home ${Math.round(now - I.strandedSince)} s: swims home at ${I.P.drive.strandedSec} s unless a hook or a seller gets me there` } : {}),
     ...healLine(I, me, now),
     ...utilLine(I, me, now),
-    ...(me?.alive ? { gaze: I.gaze.note() } : {}),
+    // (Aim turned onto whoever just hit me, aim.hurtSec: shown as the gaze line a few seconds, no extra digest bytes.)
+    ...(me?.alive ? { gaze: I.answerNote && now - I.answerNote.t < 3 ? I.answerNote.text : I.gaze.note() } : {}),
     ...intentDigest(bot, me, now),
     ...(me?.alive && I.weaponIntent ? { weapon: I.weaponIntent.why } : {}),
     path: me ? pathOf(I, p, me) : [],
@@ -916,7 +922,8 @@ export function fitDigest(d: BrainDigest): BrainDigest {
     () => d.seen.length > 4 && (d.seen = d.seen.slice(0, 4), true),
     () => { const z = d.scores.filter((s) => s[2] <= 0 && s[4]); for (const s of z) s.length = 4; return z.length > 0; },
     () => { d.scores = d.scores.filter((s) => s[2] > 0 || s[1] > 0); return true; },
-    () => { for (const s of d.scores) s[3] = s[3].slice(0, 3); return true; },
+    // (The rest folded into one 'other' factor: the breakdown still adds up to the score.)
+    () => { for (const s of d.scores) if (s[3].length > 3) s[3] = [...s[3].slice(0, 2), ['other', r2(s[3].slice(2).reduce((a, [, v]) => a + v, 0))]]; return true; },
     () => d.log.length > 2 && (d.log = d.log.slice(0, 2), true),
     () => { d.why = d.why.slice(0, 80); if (d.shop) d.shop.why = d.shop.why.slice(0, 40); return true; },
   ];

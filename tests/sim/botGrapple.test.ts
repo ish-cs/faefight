@@ -5,9 +5,14 @@ import { Match } from '../../src/sim/match';
 import { NO_INPUT } from '../../src/sim/types';
 import type { Difficulty, Snapshot } from '../../src/sim/types';
 
-const LIMIT = 25 * 60 * 30;
-/** Games at least this long (minutes) count; at least QUALIFY of them, seeds 1..MAX_SEED at most. */
-const LONG_MIN = 5, QUALIFY = 5, MAX_SEED = 40;
+/**
+ * Games at least this long (minutes) count; at least QUALIFY of them, seeds 1..MAX_SEED at most. QUALIFY was 5, a seed
+ * lottery: over the first 20 qualifying games main (5c63b442) used a hook in 16, the r711 branch in 15, yet the
+ * branch's first 5 held only 2 (3 needed). At 10 games the 60% bar (6) fails a true 80% rate ~3% of the time.
+ * To pay for the extra games: a game stops at USE_MIN, or once it is past LONG_MIN with a hook bought and used (its
+ * verdict is in). In those 40 games no first hook use came after 10:00, on either ref.
+ */
+const LONG_MIN = 5, QUALIFY = 10, MAX_SEED = 80, USE_MIN = 10;
 
 type Use = { buys: number; fire: number; latch: number; yank: number; miss: number };
 
@@ -17,7 +22,8 @@ async function play(diffs: Difficulty[], seed: number) {
   const use: Use = { buys: 0, fire: 0, latch: 0, yank: 0, miss: 0 };
   let snap: Snapshot = m.tick(new Map());
   const had = new Map<number, number>();
-  for (let i = 0; i < LIMIT && snap.winner === null; i++) {
+  const done = () => snap.time >= LONG_MIN * 60 && use.buys > 0 && use.latch + use.yank > 0;
+  for (let i = 0; i < USE_MIN * 60 * 30 && snap.winner === null && !done(); i++) {
     snap = m.tick(new Map());
     for (const e of snap.events) if (e.type === 'grapple' && String(e.data.phase) in use) use[String(e.data.phase) as keyof Use]++;
     for (const p of snap.players) {

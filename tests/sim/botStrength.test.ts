@@ -69,7 +69,8 @@ describe('strength.rifleAt / outranged: the rifle comes early', () => {
     expect(b.outrangedBy(ctx())).toBe(enemy);
     expect(b.outrangedBy(ctx({ now: 100 + STRENGTH.outrangedSec + 0.1 }))).toBeNull();
     expect(b.outrangedBy(ctx({ rifle: true }))).toBeNull();
-    expect(b.outrangedBy(ctx({ sd: true }))).toBeNull();
+    // Sudden death too (replay 711c27: the glint was ignored there and a PRO died in a sniper's sight).
+    expect(b.outrangedBy(ctx({ sd: true }))).toBe(enemy);
     // On the same ground I close in instead (the fight step rushes the gap).
     b.sameGround = () => true;
     expect(b.outrangedBy(ctx())).toBeNull();

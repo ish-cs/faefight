@@ -122,6 +122,18 @@ export type DriveParams = {
    */
   stormLead: Record<Difficulty, number>;
   /**
+   * Sudden death, no walk onto the center island, and the decks I carry plus all I can buy fall short of the bridge
+   * there (generators are off: it never finishes): the storm goal holds a defensive spot instead (cover from whoever I
+   * saw last, else the lee of my bunker away from the centre) at this score, and the dead-end bridge scores 0 (replay
+   * 711c27: a broke Hard paced a bridge with 1 of 14 decks for a minute in the open). 0 = the old bridging.
+   */
+  sdHold: Record<Difficulty, number>;
+  /**
+   * Out on a bridge (off every island) with no decks, nobody in sight and my goal standing still this long (s): walk
+   * back to the island it hangs off (no walk back: swim home unless a death there would be final). 0 = off.
+   */
+  tipSec: number;
+  /**
    * Sudden death drops unbreakable concrete slabs over every bunker doorway (barriers.ts): whoever is inside then stays
    * inside until the storm gets them. From this many seconds before sudden death, get out of any bunker and don't step
    * into one. By skill (0 = unaware).
@@ -314,8 +326,12 @@ export type AimFeel = { spring: number; damping: number; maxAccel: number; drift
  * Aim at one enemy at a time: feel per skill, plus target hysteresis.
  * - commitSec: stay on the enemy I'm aiming at at least this long while I can still see them.
  * - switchRatio: after that, switch only to an enemy closer than this × the current one's distance.
+ * - hurtSec: whoever hit me in the last hurtSec s, while in sight and within reach of a gun I have rounds for, is the
+ *   enemy my gun goes to, past the nearest / sealed / kill-leader pick and the commitSec stickiness (replay 711c27: a
+ *   Hard kept its rifle on a human 150 m off, a shot it wouldn't take, while a PRO sniped it from 88 m). The gun only:
+ *   the pick that drives where I walk stays. Out of reach they get no pull. 0 = off.
  */
-export type AimParams = { feel: Record<Difficulty, AimFeel>; commitSec: number; switchRatio: number };
+export type AimParams = { feel: Record<Difficulty, AimFeel>; commitSec: number; switchRatio: number; hurtSec: number };
 
 /**
  * Where a bot looks when it isn't shooting (gaze.ts): like a person, along the way it walks, drifting a little, with
@@ -377,6 +393,9 @@ export type GunSkill = { recoilComp: number; burstShots: number; burstPause: num
  * - restock: >= 0.5: retreating on low hp with no heal held, the cash for a medkit and my shop in reach: run to the shop,
  *   buy one and heal instead of backing off for minutes (PRO; a strong player's reflex).
  * - slotValue / keep: a full hotbar drops its least-wanted item (keep weight under slotValue) to make room for a heal.
+ * - fightShield: mid-fight, shield at or under this with a shield potion held and nobody close (none in sight, behind
+ *   cover, or the one in sight openDist+ off): drink it (replay 711c27: a PRO traded sniper shots with 6 big shield
+ *   potions undrunk). -1 = off.
  */
 export type HealParams = {
   stock: Record<Difficulty, number>; stockAt: Record<Difficulty, number>; stockPer: number; stockMax: number;
@@ -386,7 +405,7 @@ export type HealParams = {
   coverFirst: Record<Difficulty, number>; hideSec: number;
   reHealSec: number; pressLead: number; punishHp: number; hideM: number;
   detourM: number; restock: Record<Difficulty, number>;
-  slotValue: number;
+  slotValue: number; fightShield: Record<Difficulty, number>;
   keep: { pistol: number; trap: number; ramp: number; speedPotion: number; grapple: number; sandbags: number; grenade: number };
 };
 
@@ -454,10 +473,13 @@ export type StrengthParams = {
  * - crossShots: >= 0.5 lets it take the across-the-water shots other guns hold back (drive.crossFire).
  * - glint: score of breaking line of sight when a rival's scope glints at me from past strength.outrangedM (before the
  *   shot lands), via the same strength.outranged break-LOS goal; 0 = ignores glints.
+ * - restock: >= 0.5: a dry sniper (no rounds at all) gets a box at the shop like the gun in hand: drawn at the counter so
+ *   the box goes into it (replay 711c27: a PRO carried $9.7k and a 0/0 sniper).
  */
 export type SniperParams = {
   taste: Record<Difficulty, number>; buyAt: Record<Difficulty, number>; longM: number; useM: number; hystM: number;
   steadySec: Record<Difficulty, number>; scopeAim: Record<Difficulty, number>; settleDeg: Record<Difficulty, number>; crossShots: Record<Difficulty, number>; glint: Record<Difficulty, number>;
+  restock: Record<Difficulty, number>;
 };
 
 /**
@@ -564,6 +586,8 @@ export const DRIVE: DriveParams = {
   dockMinRange: 6,
   dockRollSec: 1,
   stormLead: D(0, 8, 12, 15),
+  sdHold: D(0, 0.6, 0.6, 0.6),
+  tipSec: 8,
   barrierLead: D(0, 12, 20, 25),
   shutInRange: D(0, 14, 10, 8),
   // User replay 8e57e4: a Hard sealed the user three times and only ever hit them after they broke out at the door.
@@ -636,6 +660,7 @@ export const AIM_PARAMS: AimParams = {
   },
   commitSec: 0.6,
   switchRatio: 0.6,
+  hurtSec: 3,
 };
 
 export const GAZE: GazeParams = {
@@ -664,7 +689,7 @@ export const HEAL: HealParams = {
   coverFirst: D(0, 0, 0, 0.5), hideSec: 2.5,
   reHealSec: 8, pressLead: 25, punishHp: 40, hideM: 4,
   detourM: 18, restock: D(0, 0, 0, 1),
-  slotValue: 0.5,
+  slotValue: 0.5, fightShield: D(-1, -1, 25, 25),
   keep: { pistol: 0.25, trap: 0.3, ramp: 0.35, speedPotion: 0.15, grapple: 0.8, sandbags: 0.4, grenade: 0.6 },
 };
 
@@ -687,7 +712,7 @@ export const STRENGTH: StrengthParams = {
 
 export const SNIPER: SniperParams = {
   taste: D(1.05, 0.9, 0.7, 0.6), buyAt: D(1350, 1250, 1100, 1050), longM: 70, useM: 40, hystM: 8,
-  steadySec: D(0.9, 0.7, 0.7, 0.55), scopeAim: D(0.8, 0.6, 0.5, 0.4), settleDeg: D(9, 1.5, 0.5, 0.25), crossShots: D(0, 0, 1, 1), glint: D(0, 0, 0.8, 0.9),
+  steadySec: D(0.9, 0.7, 0.7, 0.55), scopeAim: D(0.8, 0.6, 0.5, 0.4), settleDeg: D(9, 1.5, 0.5, 0.25), crossShots: D(0, 0, 1, 1), glint: D(0, 0, 0.8, 0.9), restock: D(0, 0, 1, 1),
 };
 
 // PRO only by default: on Hard too, the 1v1 PRO > Hard step fell to 70-90% (main 100%) and Hard sat at home up to
@@ -802,7 +827,7 @@ const RANGE_RULES: [string, [number, number]][] = [
   ['drive.siegeScore', [0.3, 1.2]], ['drive.huntSeenSec', [5, 90]], ['drive.strandedSec', [10, 120]], ['drive.stallSec', [5, 25]], ['drive.stallDist', [1, 5]], ['drive.stallBanSec', [5, 60]], ['drive.fireRangeMult', [0.5, 2]], ['drive.crossFire.*', [15, 60]],
   ['drive.sealBonus', [0, 1.2]], ['drive.sealedHunt', [0, 1.5]], ['drive.sealedHome.*', [0, 1.2]], ['drive.sealedCaution.*', [0, 0.5]], ['drive.sealedFocus', [1, 3]], ['drive.kitlessAttack.*', [0, 0.8]], ['drive.hardKit.*', [0, 4]], ['drive.reinforceHp.*', [0, 1000]],
   ['drive.spoilsTarget.*', [0, 1.5]], ['drive.finishTrapped', [0, 2]],
-  ['drive.dockShot.*', [0, 1]], ['drive.dockDefend', [0, 0.8]], ['drive.dockMinRange', [4.5, 12]], ['drive.dockRollSec', [0.3, 4]], ['drive.stormLead.*', [0, 40]], ['drive.barrierLead.*', [0, 60]], ['drive.shutInRange.*', [0, 40]],
+  ['drive.dockShot.*', [0, 1]], ['drive.dockDefend', [0, 0.8]], ['drive.dockMinRange', [4.5, 12]], ['drive.dockRollSec', [0.3, 4]], ['drive.stormLead.*', [0, 40]], ['drive.sdHold.*', [0, 1.5]], ['drive.tipSec', [0, 60]], ['drive.barrierLead.*', [0, 60]], ['drive.shutInRange.*', [0, 40]],
   ['drive.slitShoot.*', [0, 1]], ['drive.slitSearchM', [4, 30]], ['drive.slitMaxAngle', [0.3, 1]], ['drive.slitOut.*', [0, 1]], ['drive.slitOutReserve', [0, 9]],
   ['buildSkill.*.coverChance', [0, 1]], ['buildSkill.*.coverDelay', [0.1, 2]], ['buildSkill.*.gap', [0, 2]],
   ['buildSkill.*.misplace', [0, 0.5]], ['buildSkill.*.fort', [0, 1]], ['buildSkill.*.peekHide', [0.3, 3]],
@@ -826,7 +851,7 @@ const RANGE_RULES: [string, [number, number]][] = [
   ['hook.yankRate', [0, 3]], ['hook.keepForTravel', [0, 2]], ['hook.releaseDist', [0, 8]],
   ['trap.carry.*', [0, 3]], ['trap.rich', [100, 1200]], ['trap.setScore', [0.1, 1]], ['trap.avoidPad', [0, 1.5]], ['trap.shootRange', [3, 20]],
   ['aim.feel.*.spring', [6, 45]], ['aim.feel.*.damping', [0.55, 1.2]], ['aim.feel.*.maxAccel', [40, 600]],
-  ['aim.feel.*.driftHz', [0.5, 8]], ['aim.feel.*.holdSec', [0, 2]], ['aim.commitSec', [0, 2]], ['aim.switchRatio', [0.3, 1]],
+  ['aim.feel.*.driftHz', [0.5, 8]], ['aim.feel.*.holdSec', [0, 2]], ['aim.commitSec', [0, 2]], ['aim.switchRatio', [0.3, 1]], ['aim.hurtSec', [0, 6]],
   ['gaze.skill.*.firstLookSec', [0.1, 2.5]], ['gaze.skill.*.glanceRate', [0, 0.6]], ['gaze.skill.*.glanceSec', [0.2, 2.5]], ['gaze.skill.*.threatShare', [0, 1]],
   ['gaze.skill.*.driftDeg', [0, 25]], ['gaze.skill.*.turnRate', [2, 12]], ['gaze.skill.*.engageLeadM', [0, 25]], ['gaze.engageHoldSec', [0.2, 4]], ['gaze.threatSec', [0.5, 6]], ['gaze.aimedAtDeg', [0, 20]], ['gaze.aimedAtM', [0, 80]], ['gaze.resightSec', [1, 30]], ['gaze.firstLookM', [10, 120]],
   ['gunSkill.*.recoilComp', [0, 1]], ['gunSkill.*.burstShots', [2, 30]], ['gunSkill.*.burstPause', [0.1, 0.8]], ['gunSkill.*.sprayRange', [5, 40]],
@@ -834,7 +859,7 @@ const RANGE_RULES: [string, [number, number]][] = [
   ['team.assistScore', [0.3, 1.5]], ['team.regroupM', [6, 30]], ['team.regroupScore', [0.3, 1.6]], ['team.defendMin', [2, 5]], ['team.defendBias', [0, 1]],
   ['heal.stock.*', [0, 3]], ['heal.stockAt.*', [100, 1200]], ['heal.stockPer', [150, 1000]], ['heal.stockMax', [1, 4]],
   ['heal.safeHp.*', [30, 95]], ['heal.quietSec', [0.5, 6]], ['heal.midFight.*', [0, 1]], ['heal.fightHp.*', [15, 90]], ['heal.burst', [15, 80]],
-  ['heal.burstHp', [0, 50]], ['heal.pressHp', [0, 80]], ['heal.openDist', [15, 70]], ['heal.reloadWeight.*', [0, 1]],
+  ['heal.burstHp', [0, 50]], ['heal.pressHp', [0, 80]], ['heal.openDist', [15, 70]], ['heal.fightShield.*', [-1, 60]], ['heal.reloadWeight.*', [0, 1]],
   ['heal.reloadSlack', [-0.5, 1]], ['heal.coverFirst.*', [0, 1]], ['heal.hideSec', [0.5, 6]], ['heal.reHealSec', [0, 20]], ['heal.pressLead', [0, 80]], ['heal.punishHp', [0, 100]], ['heal.hideM', [1, 10]], ['heal.detourM', [0, 40]], ['heal.restock.*', [0, 1]],
   ['heal.slotValue', [0, 1]], ['heal.keep.*', [0, 1]],
   ['weapon.holdSec', [0, 2]], ['weapon.rocketHoldSec', [0.5, 5]], ['weapon.threatM', [4, 30]], ['weapon.hurtSec', [0, 3]], ['weapon.shotgunHyst', [0, 5]],
@@ -850,7 +875,7 @@ const RANGE_RULES: [string, [number, number]][] = [
   ['strength.endgameLeft', [2, 4]], ['strength.leaderFocus.*', [0, 1.5]],
   ...UTIL_RANGES,
   ['sniper.taste.*', [0.3, 1.1]], ['sniper.buyAt.*', [700, 2500]], ['sniper.longM', [30, 150]], ['sniper.useM', [25, 80]], ['sniper.hystM', [0, 20]],
-  ['sniper.steadySec.*', [0, 2]], ['sniper.scopeAim.*', [0.1, 1]], ['sniper.settleDeg.*', [0.1, 9]], ['sniper.crossShots.*', [0, 1]], ['sniper.glint.*', [0, 1.5]],
+  ['sniper.steadySec.*', [0, 2]], ['sniper.scopeAim.*', [0.1, 1]], ['sniper.settleDeg.*', [0.1, 9]], ['sniper.crossShots.*', [0, 1]], ['sniper.glint.*', [0, 1.5]], ['sniper.restock.*', [0, 1]],
   ['team.follow', [0, 2]], ['team.assistLowHp', [0, 1]], ['team.focusFire', [1, 3]], ['team.waitM', [8, 60]], ['team.waitSec', [0, 20]],
 ];
 const ruleMatch = (pattern: string, key: string) => {

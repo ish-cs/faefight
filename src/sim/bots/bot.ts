@@ -28,7 +28,7 @@ import { Memory, commitment, rivalScore, type RivalFacts, type Sighting } from '
 import { HOP_UP, Nav, insideBunker, islandAt, landEdge, lane, laneAt, laneS, type Lane } from './nav';
 import { rollPersonality, type Personality, type Traits } from './personality';
 import {
-  GUNS, TALL, bestGun, doorBlocked, doorPieces, hasAmmo, isHard, nextPurchase, ownsGun, plugFor, plugSpot, potionAction, sealKit,
+  GUNS, TALL, bestGun, doorBlocked, doorPieces, dryGun, hasAmmo, isHard, nextPurchase, ownsGun, plugFor, plugSpot, potionAction, sealKit,
   shoppingPlan,
   type Needs, type ShopStyle,
 } from './plans';
@@ -71,6 +71,12 @@ const BUY_RETRIES = 2;
 const BUY_BACKOFF_SEC = 20;
 const ARRIVE = 0.6;
 const USE_RANGE = ECONOMY.interactRadius - 0.2;
+/** Walking at a loot bag this long without getting 0.5 m closer: banned from nearestLoot for LOOT_BAN_SEC (a freeze counts from 45 s). */
+const LOOT_STALL_SEC = 15, LOOT_BAN_SEC = 60;
+/** Arrive radius walking back off a bridge onto its island: well onto the land. */
+const isl0R = (nav: Nav, p: Vec3) => Math.max(2, (nav.nodes[nav.nodeAt(p)]?.radius ?? 6) - 4);
+/** A dry sniper drawn at the counter for its box stays in hand this long (a buy gap or two). */
+const RESTOCK_DRAW_SEC = 2;
 /** Vault this close (m), e.g. from the shop next to it: the level is bought on the same trip (VaultParams.upgradeNear). */
 const UPGRADE_NEAR_M = 12;
 const COLLECT_AT = 40;
@@ -419,6 +425,8 @@ export class Bot {
   private cmdKey = 0;
   private cmdAt = -Infinity;
   private lastHealDropAt = -Infinity;
+  /** Last tick tipAct took over my walk (its own walk off the tip is no reason to call me busy next tick). */
+  private tipWalkAt = -Infinity;
   private healDrops: { pos: Vec3; t: number }[] = [];
   private grid: { key: string; grid: BunkerGrid } | null = null;
   private hideFrom: { pos: Vec3; until: number } | null = null;
@@ -434,6 +442,18 @@ export class Bot {
   private aimSince = 0;
   private aimAt: Vec3 | null = null;
   private aimLost: { at: Vec3; until: number } | null = null;
+  /** Last time my aim left someone for whoever just hit me (aim.hurtSec), for the brain panel. */
+  answerNote: { t: number; text: string } | null = null;
+  /** Out on a bridge (off every island) with no decks since (tipAct); the swim home when no walk back is left. */
+  private tipSince: number | null = null;
+  private tipSwim: Vec3 | null = null;
+  /** A loot bag I've been walking to without getting closer (doLoot), and bags given up on that way until `until`. */
+  private lootTry: { pos: Vec3; best: number; at: number; seen: number } | null = null;
+  private lootBans: { pos: Vec3; until: number }[] = [];
+  /** Drew my dry sniper at the counter for its box (until then it stays in hand). */
+  private restockDrawUntil = 0;
+  /** Where sdHoldAct holds out (brain panel). */
+  sdHoldNote = '';
   private barrelPlan: { id: number; until: number } | null = null;
   private nextBarrelRollAt = 0;
   /** Grappling hook: what I'm about to use it for, when I next weigh it, and the last use (spectators). */
@@ -605,6 +625,9 @@ export class Bot {
     // (A rival in sight across the water isn't a fight: one 90 m off held a PRO still 3 min, ffa8-pro seed 5.)
     const rescue = this.strandedAct(ctx);
     if (rescue && !ctx.danger) { act = rescue; this.moveSrc = 'stranded'; }
+    // Idle out on a bridge with no decks (drive.tipSec): walk back off it (cognition P2b: PROs froze 300-650 s on tips).
+    const tip = this.tipAct(ctx, act);
+    if (tip) { act = tip; this.moveSrc = 'bridgeTip'; }
     // An enemy spike trap in my way with nobody in sight: shoot it out before walking on.
     if (!ctx.enemy && !act.shootAt && !act.build && !act.trap) {
       const spikes = this.trapInWay(ctx, act.dir);
@@ -618,7 +641,8 @@ export class Bot {
     // Passing the potion seller short of heals or shields: step over and buy.
     const detour = !ctx.enemy && !heal && !act.shop && !act.build ? this.sellerDetour(ctx) : null;
     if (detour) act = detour;
-    const dropSlot = !ctx.enemy && heal?.act !== 'use' && !act.build && !act.shop ? this.healDrop(ctx) : null;
+    const dropSlot = heal?.act !== 'use' && !act.build && !act.shop
+      ? (!ctx.enemy ? this.healDrop(ctx) : null) ?? (!ctx.danger ? this.deckDrop(ctx) : null) : null;
 
     // Aim: enemies first, then whatever the goal wants to look or shoot at, else along the walk.
     const eye = eyePos(me);
@@ -788,7 +812,7 @@ export class Bot {
     if (me.equipped !== 'sniper' || !foe) this.steadySince = null;
     // Weapons: hold the best gun, reload when nobody is in sight.
     const ammo = me.equipped === 'fists' ? null : me.inv.weapons[me.equipped];
-    const slot = this.weaponSlot(ctx, act, best, !!torch, dock?.weapon === 'rocket', grapple);
+    let slot = this.weaponSlot(ctx, act, best, !!torch, dock?.weapon === 'rocket', grapple, across);
     if (slot) fire = false;
     // An empty mag gets reloaded whoever is in sight (a full one only tops up when nobody is).
     const reload = !slot && !!ammo && me.reloadUntil === 0 && ammo.spare > 0 &&
@@ -857,7 +881,7 @@ export class Bot {
     }
     turned(was, dir, 'rimRescue');
     // Stranded with no way home at all: walk off into the water toward home (the respawn puts me back there).
-    const ditch = this.strandedDitch(ctx);
+    const ditch = this.strandedDitch(ctx) ?? this.tipSwim;
     this.ditching = ditch !== null;
     if (ditch) { dir = ditch; jump = false; act = { ...act, sprint: true }; this.moveSrc = 'ditch'; }
     this.moveDir = dir;
@@ -893,6 +917,17 @@ export class Bot {
     const cv = view.center;
     const interact = view.map.some((isl) => view.generators[isl.index] >= 1 && dist2D(me.pos, isl.generator) <= USE_RANGE) ||
       (!!cv && ((cv.gold >= 1 && dist2D(me.pos, cv.island.goldGen) <= USE_RANGE) || (cv.bags + cv.steel > 0 && dist2D(me.pos, cv.island.supplyGen) <= USE_RANGE)));
+    // A box for my dry sniper (plans.dryGun): draw it at the counter first; the box goes into the gun in hand.
+    // (The shop act comes once per buy gap: the draw holds RESTOCK_DRAW_SEC, else weaponSlot puts the empty gun away.)
+    const sn = me.inv.weapons.sniper;
+    if (!enemy && me.equipped === 'sniper' && sn && sn.mag + sn.spare === 0 && now < this.restockDrawUntil) slot = null;
+    if (act.shop === 'ammo' && !enemy && !useMedkit && !drink) {
+      const dry = dryGun(me, { sniperAmmo: this.P.sniper.restock[this.difficulty] >= 0.5 });
+      const inHand = me.equipped === 'fists' ? null : me.inv.weapons[me.equipped];
+      if (dry && !(inHand && inHand.mag + inHand.spare < WEAPONS[me.equipped].mag)) {
+        act = { ...act, shop: undefined }; slot = dry; fire = false; this.restockDrawUntil = now + RESTOCK_DRAW_SEC;
+      }
+    }
     if (act.shop) this.pendingBuy = { item: act.shop, cash: funds(me), at: now };
     if (act.shop || act.build || act.vault || act.placeCharge || act.trap || fire || throwGrenade || throwUtil) this.lastDidAt = now;
     if (act.build) {
@@ -934,7 +969,7 @@ export class Bot {
    * don't pick up an empty rocket launcher with an enemy in sight, and reload an empty launcher in a quiet moment (switch to it,
    * reload, switch back) so it's loaded when a pier or a wooden base calls for it.
    */
-  private weaponSlot(c: Ctx, act: Act, best: WeaponKind, torch: boolean, dock: boolean, grapple: boolean): WeaponKind | null {
+  private weaponSlot(c: Ctx, act: Act, best: WeaponKind, torch: boolean, dock: boolean, grapple: boolean, across = false): WeaponKind | null {
     const { me, enemy } = c, now = c.view.now, W = this.P.weapon;
     if (me.equipped !== this.lastEquipped) { this.lastEquipped = me.equipped; this.swappedAt = now; }
     const ammo = me.equipped === 'fists' ? null : me.inv.weapons[me.equipped];
@@ -959,6 +994,11 @@ export class Bot {
       // (two switches each; a bot holding its spot in cover by a rival's wooden base did that every ~10 s).
       want = 'rocket';
       why = 'rocket: next torch shot';
+    } else if (want !== 'rocket' && me.equipped === 'rocket' && across && !threat && rocket && rocket.mag + rocket.spare > 0) {
+      // The one in sight is across the water past drive.crossFire: I hold fire at them anyway, so a gun swap would only
+      // cancel the rocket's reload (r711: Hard rifle -> rocket for a pier shot -> rifle it never fired, and again).
+      want = 'rocket';
+      why = 'rocket: holding fire across the water, so it stays in hand';
     }
     const loaded = (w: WeaponKind) => w === 'fists' || (me.inv.weapons[w]?.mag ?? 0) > 0;
     let slot: WeaponKind | null = null;
@@ -1152,13 +1192,38 @@ export class Bot {
     }
     if (!cur && this.aimLost && now >= this.aimLost.until) { this.aimLost = null; this.aimId = null; }
     // While holding on someone I just lost, only a clearly closer enemy takes my eyes off where they were.
-    if (!cur && this.aimLost && nearest && dist2D(nearest.pos, me.pos) >= A.switchRatio * dist2D(this.aimLost.at, me.pos)) nearest = null;
+    if (!cur && this.aimLost && nearest && dist2D(nearest.pos, me.pos) >= A.switchRatio * dist2D(this.aimLost.at, me.pos) &&
+        !this.answering(view, nearest.id)) nearest = null;
     if (cur && nearest && nearest.id !== cur.id && now - this.aimSince >= A.commitSec &&
         dist2D(nearest.pos, me.pos) < A.switchRatio * dist2D(cur.pos, me.pos)) cur = null;
+    // Someone else just hit me and I can shoot back (answering): my gun goes to them at once, past the stickiness and
+    // whoever the enemy pick says. Only the gun: where I walk and what I do (the pick in context) stay as they were
+    // (pulling the pick onto the attacker too froze bots chasing them over bridges: mixed ×120 30 → 52 frozen games).
+    const att = this.mem.lastHurtBy !== null && this.answering(view, this.mem.lastHurtBy)
+      ? view.enemies.find((e) => e.id === this.mem.lastHurtBy) ?? null : null;
+    if (att && cur?.id !== att.id) {
+      cur = null; nearest = att;
+      this.answerNote = { t: now, text: `@${att.id} hit me: turning on them` };
+    }
     if (!cur && nearest) { cur = nearest; this.aimId = nearest.id; this.aimSince = now; }
     if (cur) { this.aimAt = add(cur.pos, v3(0, CHEST, 0)); this.aimLost = null; }
     else if (this.aimLost && now >= this.aimLost.until) this.aimLost = null;
     return cur;
+  }
+
+  /**
+   * `id` hit me within aim.hurtSec, is in sight (view.enemies) and within reach of a gun I have rounds for: someone I
+   * can shoot back at now. Out of my reach (a sniper past my rifle's range) they get no pull: chasing a shot I can't
+   * take froze bots on bridges and raids (mixed ×120: 34 → 41 frozen games with the pull unconditional).
+   */
+  private answering(view: BotView, id: number): boolean {
+    const s = this.P.aim.hurtSec;
+    if (!(s > 0) || this.mem.lastHurtBy !== id || view.now - this.mem.lastHurtAt >= s) return false;
+    const e = view.enemies.find((x) => x.id === id && x.alive);
+    if (!e) return false;
+    const inv = view.self.inv;
+    const reach = GUNS.reduce((r, g) => (hasAmmo(inv, g) ? Math.max(r, WEAPONS[g].range) : r), 0);
+    return dist2D(e.pos, view.self.pos) <= reach;
   }
 
   /** Did the last purchase go through? A buy that keeps failing (e.g. nowhere to carry it) is left alone a while. */
@@ -1649,6 +1714,7 @@ export class Bot {
       sniper: sniperNext && total >= this.P.sniper.buyAt[this.difficulty],
       // The slot is kept only once its price is within reach: kept from the start, it cost smokes/flashes in every game.
       sniperSlot: sniperNext && total >= WEAPONS.sniper.price,
+      sniperAmmo: this.P.sniper.restock[this.difficulty] >= 0.5,
     };
   }
 
@@ -1760,6 +1826,12 @@ export class Bot {
     // at home with fists; ffa8-mixed seed 11: 62 s).
     const vault = ownsGun(me.inv) ? this.spendable(me) : me.vault.cash;
     const total = { ...me, inv: { ...me.inv, cash: me.inv.cash + vault } };
+    // A slot to give up for the decks home (deckSlot): the decks are the whole plan (anything else would take the slot;
+    // seed 41 planned a sniper into it). Once one is carried the usual plan resumes, the decks in it.
+    if (this.deckSlot(c) !== null) {
+      const price = PIECES.scaffold.price, k = this.scaffoldsTo(this.nav.nodeAt(me.pos), c.home.index);
+      return { items: Array<ShopItem>(k).fill('scaffold'), covered: false, spent: k * price };
+    }
     return shoppingPlan(total, this.needs(c), this.difficulty, this.style);
   }
 
@@ -1935,6 +2007,7 @@ export class Bot {
       const d = dist2D(p, c.me.pos);
       if (d >= bestD || p.y < c.view.waterY + 0.2) continue;
       if (this.healDrops.some((h) => dist2D(h.pos, p) < 3)) continue; // dropped to make room for a heal
+      if (this.lootBans.some((b) => b.until > c.view.now && dist2D(b.pos, p) < 1)) continue; // walked at it, got no closer
       // Out past the storm's safe line: stormFence never lets me walk there (a bag I'd stand and stare at).
       const st = c.view.storm;
       if (st && this.difficulty !== 'easy' && Math.hypot(p.x - st.x, p.z - st.z) > this.stormSafeR(st) - 0.5) continue;
@@ -1997,6 +2070,8 @@ export class Bot {
         if (this.stormLeave(c)) return 1.5;
         // No way onto the center island yet: the ring will end there, so the bridge comes first.
         if (this.needCenterBridge(c)) return 1.2;
+        // ...unless that bridge can't be finished (drive.sdHold): hold a defensive spot instead.
+        if (this.centerBridgeShort(c)) return this.P.drive.sdHold[this.difficulty];
         // Final circle, nobody in sight: the last rivals are in here too, so close in on its centre and find them
         // (CI storm medium seed 2: two armed bots stood 15 m apart behind cover on the center island until the cap).
         return this.finalHunt(c) ? FINAL_HUNT : 0;
@@ -2154,7 +2229,7 @@ export class Bot {
       }
       case 'bridge': {
         const have = me.inv.pieces.scaffold ?? 0;
-        if (c.bridgeTo === null || have === 0 || view.now < this.bridgeHoldUntil) return 0;
+        if (c.bridgeTo === null || have === 0 || view.now < this.bridgeHoldUntil || this.centerBridgeShort(c)) return 0;
         // Bridges are one-way (see Nav.bridge): don't finish one to a rival before carrying a full seal kit.
         const need = this.scaffoldsNeeded(c);
         const toRival = c.bridgeTo !== this.nav.centerNode && !this.allyIsland(view, c.bridgeTo);
@@ -2321,7 +2396,8 @@ export class Bot {
 
   outrangedBy(c: Ctx): PlayerState | null {
     const o = this.outranged;
-    if (!o || c.view.now - o.t > this.P.strength.outrangedSec || c.view.suddenDeath) return null;
+    // Sudden death too (replay 711c27: a PRO stood in a human sniper's sight 16 s with the glint on it, and died there).
+    if (!o || c.view.now - o.t > this.P.strength.outrangedSec) return null;
     const e = c.view.enemies.find((x) => x.id === o.id && x.alive);
     return e && !this.sameGround(c.me.pos, e.pos) && this.outgunned(e.equipped === 'sniper' ? 'sniper' : 'rifle', c.me.inv, dist2D(e.pos, c.me.pos)) ? e : null;
   }
@@ -3244,6 +3320,17 @@ export class Bot {
       return { dir: null, shootAt: crate.center };
     }
     if (!bag) { this.nextScoreAt = c.view.now; return IDLE; }
+    // Walking at it LOOT_STALL_SEC without getting closer (a bag on a deck I can't get onto, past an edge): give it up a while.
+    const now = c.view.now, d = dist2D(bag, c.me.pos), t = this.lootTry;
+    // (A fresh try when I come back to it after doing something else: the clock only runs while I walk at it.)
+    const same = !!t && dist2D(t.pos, bag) <= 1 && now - t.seen <= 1;
+    if (t) t.seen = now;
+    if (!t || !same || d < t.best - 0.5) this.lootTry = { pos: clone(bag), best: Math.min(d, same ? t!.best : Infinity), at: now, seen: now };
+    else if (now - t.at > LOOT_STALL_SEC && d > 1) {
+      this.lootBans.push({ pos: clone(bag), until: now + LOOT_BAN_SEC });
+      this.lootTry = null; this.nextScoreAt = now;
+      return IDLE;
+    }
     return this.goTo(bag, 0.3);
   }
 
@@ -3702,6 +3789,43 @@ export class Bot {
     return slot;
   }
 
+  /**
+   * A full hotbar keeping the decks home out (can't walk home, none carried, a shop I can walk to, the cash for the
+   * bridge): the least-wanted slot to give up for them (healDrop's keep weights), or null. plan() counts that slot free
+   * (so the deck buy is planned and the shop trip urgent); deckDrop drops it at the counter. Mixed ×120 seed 41: a PRO
+   * with $1014 and 9/9 slots froze 600 s on the center, every deck buy refused 'Hotbar full'.
+   */
+  private deckSlot(c: Ctx): number | null {
+    const me = c.me;
+    if (c.homeReach || me.hotbar.includes(null) || me.hotbar.includes('scaffold')) return null;
+    const node = this.nav.nodeAt(me.pos);
+    if (node < 0 || node === c.home.index) return null;
+    const need = this.scaffoldsTo(node, c.home.index);
+    if (need <= 0 || funds(me) < need * PIECES.scaffold.price || !this.shopSpot(c)) return null;
+    const n = this.needs(c);
+    const needed = new Set<HotbarItem>(Object.keys(n.build ?? {}) as PieceKind[]);
+    if (n.grapple === 'cross' || this.strandedSince !== null) needed.add('grapple');
+    if ((n.traps ?? 0) > 0) needed.add('trap');
+    return dropForHeal(me, this.P.heal, needed);
+  }
+
+  /**
+   * Drop deckSlot's item on reaching the shop (not before: the center's supply station would fill the slot again).
+   * Runs with enemies in sight (the caller keeps it out of danger).
+   */
+  private deckDrop(c: Ctx): number | null {
+    const me = c.me, now = c.view.now;
+    if (now - this.lastHealDropAt < 5) return null;
+    const shop = this.shopSpot(c);
+    if (!shop || dist2D(me.pos, shop) > USE_RANGE + 2) return null;
+    const slot = this.deckSlot(c);
+    if (slot === null) return null;
+    this.lastHealDropAt = now;
+    this.healDrops.push({ pos: clone(me.pos), t: now });
+    this.healNote = { t: now, text: `dropping ${me.hotbar[slot]} to make room for decks home` };
+    return slot;
+  }
+
   /** A piece near me that shields a spot just behind it from the threat, and that spot. */
   private coverWall(c: Ctx, threat: Vec3, skip: number[] = []): { wall: PieceState; hide: Vec3 } | null {
     const eye = add(threat, v3(0, PLAYER.eyeHeight, 0));
@@ -3986,11 +4110,11 @@ export class Bot {
     const restock = this.restockHeal(c);
     if (restock) return restock;
     const away = norm(flat(sub(me.pos, from)));
-    if (c.homeReach) {
+    // (Not when the lee of my bunker lies out past the ring's safe line: stormFence would pin me at the edge in their sight.)
+    const lee = c.homeReach ? this.bunkerLee(c, from) : null;
+    if (lee) {
       // Behind my bunker, not inside it (inside, one plug per door seals me in); once there, stay in its lee.
-      const b = c.home.bunker;
-      const behind = add(b.center, scale(norm(flat(sub(b.center, from))), BUNKER_OUT));
-      const spot = v3(behind.x, c.home.groundY, behind.z);
+      const spot = lee;
       const home = this.goTo(spot, 1.5);
       if (!home.dir && dist2D(me.pos, spot) <= 1.5) { this.flee!.home = true; return { dir: null }; }
       // The way there may lead round the bunker toward them for a bit: once on it, keep on it (no swapping between it
@@ -4006,6 +4130,46 @@ export class Bot {
     // landed from a hook escape on an island rim and ran on into the sea).
     const dir = this.landward(me.pos, away);
     return dir ? { dir, sprint: true } : IDLE;
+  }
+
+  /** The spot behind my bunker from `from` (its lee); null when that lies out past the storm's safe line. */
+  private bunkerLee(c: Ctx, from: Vec3): Vec3 | null {
+    const b = c.home.bunker, st = c.view.storm;
+    const behind = add(b.center, scale(norm(flat(sub(b.center, from))), BUNKER_OUT));
+    if (st && Math.hypot(behind.x - st.x, behind.z - st.z) > this.stormSafeR(st)) return null;
+    return v3(behind.x, c.home.groundY, behind.z);
+  }
+
+  /**
+   * Out on a bridge (off every island, on a deck) with no decks to lay, nobody in sight, and my goal standing still for
+   * drive.tipSec: walk back to the island it hangs off. No walk back (a cut-off deck): swim home, when a death there only
+   * means a respawn (not in sudden death, not with my bunker sealed); else hold. Cognition P2b: PROs with 0 decks and
+   * ~$13 stood 300-650 s on bridge tips (mixed ×120 seeds 44, 53, 76); the stranded rescue only works from an island.
+   */
+  private tipAct(c: Ctx, act: Act): Act | null {
+    const me = c.me, now = c.view.now, S = this.P.drive.tipSec;
+    this.tipSwim = null;
+    const off = this.nav.nodeAt(me.pos) < 0 && c.view.groundAt(me.pos.x, me.pos.z) !== null;
+    const decks = me.inv.pieces.scaffold ?? 0;
+    // (Decks in hand only count while bridging: r7 seed 78, a PRO 553 s at its half lane's end with 14, the goal gone to
+    // a raid that walked at the water.)
+    if (!(S > 0) || !off || (decks > 0 && this.goal === 'bridge') || c.danger || me.hook || me.mv?.pull || !me.alive) { this.tipSince = null; return null; }
+    this.tipSince ??= now;
+    // (A rival in sight out of danger: four times as long; a fight from the tip isn't idle, 498 s of one is.)
+    // Idle by what I actually did: a goal walk that safeDir held at the tip's edge last tick is no walk (mixed ×120 r7
+    // seed 7: a PRO 498 s on a deckless tip, 'collect' pushing at the water, rivals 30-60 m off in sight the whole time).
+    if ((act.dir && this.moveDir && now - this.tipWalkAt > 0.5) || act.build || act.shootAt || act.shop || now - this.tipSince < (c.enemy ? 4 * S : S)) return null;
+    let best: Vec3 | null = null, bestD = Infinity;
+    for (const n of this.nav.standNodes(me.pos)) {
+      const isl = this.nav.nodes[n], d = dist2D(isl.center, me.pos);
+      if (d < bestD) { bestD = d; best = v3(isl.center.x, isl.groundY, isl.center.z); }
+    }
+    const walk = best ? this.goTo(best, isl0R(this.nav, best)) : null;
+    this.tipWalkAt = now;
+    if (walk?.dir) return { ...walk, sprint: true };
+    if (decks > 0 || c.view.suddenDeath || c.view.sealed[c.home.index]) return null;
+    this.tipSwim = norm(flat(sub(c.home.center, me.pos)));
+    return { dir: this.tipSwim, sprint: true };
   }
 
   /** `want`, or the heading closest to it whose ground 2.5 m ahead is dry land or a deck; null if none is. */
@@ -4112,6 +4276,11 @@ export class Bot {
       const walk = this.goTo(go.to, 1.5);
       if (walk.dir) return { ...walk, sprint: true };
     }
+    // No finishable bridge onto the center island (drive.sdHold): hold out where they can't see me, not out on the decks.
+    if (this.centerBridgeShort(c) && Math.hypot(me.pos.x - st.x, me.pos.z - st.z) <= this.stormSafeR(st)) {
+      const hold = this.sdHoldAct(c);
+      if (hold) return hold;
+    }
     const ctr = v3(st.x, me.pos.y, st.z);
     const want = this.stormSafeR(st) - 1;
     const d = dist2D(me.pos, ctr);
@@ -4189,9 +4358,42 @@ export class Bot {
     return { ...walk, shop: 'scaffold' };
   }
 
-  /** Sudden death and no walkable route onto the center island (medium+). */
+  /** Sudden death and no walkable route onto the center island (medium+), and a bridge there I can finish. */
   private needCenterBridge(c: Ctx): boolean {
-    return !!c.view.storm && this.nav.centerNode >= 0 && !c.centerReach && this.stormPrep(c.view);
+    return !!c.view.storm && this.nav.centerNode >= 0 && !c.centerReach && this.stormPrep(c.view) && !this.centerBridgeShort(c);
+  }
+
+  /**
+   * Sudden death (drive.sdHold on), bridging to the center island, and the decks I carry plus all I could buy (a shop I
+   * can walk to, vault included) fall short: generators are off, so that bridge is a dead end.
+   */
+  private centerBridgeShort(c: Ctx): boolean {
+    if (this.P.drive.sdHold[this.difficulty] <= 0 || !c.view.suddenDeath || c.centerReach || c.bridgeTo === null || c.bridgeTo !== this.nav.centerNode) return false;
+    const have = c.me.inv.pieces.scaffold ?? 0;
+    const buy = this.shopSpot(c) ? Math.floor(funds(c.me) / PIECES.scaffold.price) : 0;
+    return have + buy < this.scaffoldsNeeded(c);
+  }
+
+  /**
+   * Holding out with no way onto the center island (centerBridgeShort): behind cover from whoever I saw last (10 s),
+   * else in the lee of my bunker away from the centre (where the last rivals are). Null when neither is to be had.
+   */
+  private sdHoldAct(c: Ctx): Act | null {
+    const st = c.view.storm!, now = c.view.now;
+    let seen: { pos: Vec3; t: number } | null = null;
+    for (const o of c.view.others) {
+      const s = o.eliminated ? null : this.mem.recent(o.id, now, 10);
+      if (s && (!seen || s.t > seen.t)) seen = s;
+    }
+    const cover = seen ? this.coverFrom(c, seen) : null;
+    if (cover) { this.sdHoldNote = 'behind cover from where I last saw a rival'; return this.holdCover(c, cover, null); }
+    const lee = c.homeReach ? this.bunkerLee(c, v3(st.x, c.home.groundY, st.z)) : null;
+    if (!lee) return null;
+    this.sdHoldNote = 'in the lee of my bunker, away from the centre';
+    const walk = this.goTo(lee, 1.5);
+    if (walk.dir) return { ...walk, sprint: true };
+    // No walk there (and not there yet): not a hold spot.
+    return dist2D(c.me.pos, lee) <= 2 ? { dir: null, face: v3(st.x, c.me.pos.y + 1.5, st.z) } : null;
   }
 
   /** Bridging to the center island ahead of the storm (medium+, from STORM_PREP_SEC before sudden death). */

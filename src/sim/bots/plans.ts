@@ -94,7 +94,15 @@ export type Needs = {
   sniper?: boolean;
   /** Keep a hotbar slot free for the sniper until I have one (the taste and the sight line, before the cash is there). */
   sniperSlot?: boolean;
+  /** A dry sniper gets a box like the gun in hand (sniper.restock; drawn at the counter, see dryGun). */
+  sniperAmmo?: boolean;
 };
+
+/** The gun a bot restocks besides the one in hand: a sniper with no rounds left at all (needs.sniperAmmo). */
+export function dryGun(p: PlayerState, needs: Pick<Needs, 'sniperAmmo'>): 'sniper' | null {
+  const w = p.inv.weapons.sniper;
+  return needs.sniperAmmo && p.equipped !== 'sniper' && !!w && w.mag + w.spare === 0 ? 'sniper' : null;
+}
 
 /** Personal shopping taste (from personality): order and materials, never what is allowed. */
 export type ShopStyle = {
@@ -130,6 +138,7 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   if (needs.charge && inv.charges === 0) return cash >= CHARGE.price ? 'charge' : null;
   const eq = p.equipped === 'fists' ? undefined : inv.weapons[p.equipped];
   if (eq && eq.mag + eq.spare < WEAPONS[p.equipped].mag && cash >= ammoPrice(p.equipped)) return 'ammo';
+  if (dryGun(p, needs) && cash >= ammoPrice('sniper')) return 'ammo';
   const upgrade: ShopItem | null = inv.weapons.rifle ? null : style.longGun ? 'rifle' : inv.weapons.smg || style.noSmg ? null : 'smg';
   if (style.upgradeFirst && upgrade) return cash >= WEAPONS[upgrade as 'smg' | 'rifle'].price ? upgrade : null;
   // Building pieces only when there's a hotbar slot for them (a full hotbar makes the shop refuse a new kind).
@@ -240,6 +249,8 @@ export function shoppingPlan(
     levels[p.island] = n.genLevel ?? GENERATOR_MAX_LEVEL;
     const item = nextPurchase(sim, n, difficulty, style);
     if (!item) break;
+    // A box for the dry sniper goes into it (the bot draws it at the counter).
+    if (item === 'ammo') { const g = dryGun(sim, n); if (g && !(sim.equipped !== 'fists' && sim.inv.weapons[sim.equipped]!.mag + sim.inv.weapons[sim.equipped]!.spare < WEAPONS[sim.equipped].mag)) sim.equipped = g; }
     const r = buy(sim, { buy: item }, levels);
     n.genLevel = levels[p.island];
     if (!r.ok) {
