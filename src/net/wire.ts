@@ -62,6 +62,8 @@ const DICT = [
   'pr', 'p', 'q',
   // sniper rifle
   'sniper',
+  // remote held item (NET 54)
+  'held', 'smoke', 'flash',
 ];
 
 const enc = new TextEncoder();

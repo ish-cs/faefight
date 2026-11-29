@@ -32,6 +32,8 @@ export type Inventory = {
 export type HotbarItem = Exclude<WeaponKind, 'fists'> | PieceKind | 'grenade' | 'charge' | 'medkit' | PotionKind | 'trap' | 'grapple' | UtilityKind;
 /** Smoke grenade / flashbang (sim/utility.ts). */
 export type UtilityKind = 'smoke' | 'flash';
+/** Held items with a model of their own besides guns (the three grenades and the grappling hook launcher). */
+export type HeldKind = 'grenade' | UtilityKind | 'grapple';
 
 export type GunKind = Exclude<WeaponKind, 'fists'>;
 /** `genUpgrade`: next level of your own island's generator. `lock:<gun>`: respawn with that gun from now on. */
@@ -210,6 +212,12 @@ export type PlayerState = {
    * FLASH.fadeSec×k (flashAlpha). Public, so replays, killcams and spectators show it. Absent = never / worn off.
    */
   blind?: { at: number; k: number };
+  /**
+   * Wire only, never set by the sim: what another player holds in hand when it has a model and isn't a gun (their
+   * hotbar is private). The host's snapshot encoder derives it from hotbar[selected] (sim/hotbar.ts heldKind) for
+   * remote clients; absent = nothing / a gun (see `equipped`).
+   */
+  held?: HeldKind;
 };
 
 /**

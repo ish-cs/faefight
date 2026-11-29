@@ -92,6 +92,16 @@ describe('interest management', () => {
     expect(view(new InterestManager(map), snapOf(players, { pieces: close }), 1).hidden ?? []).not.toContain(2);
   });
 
+  test("a hidden player's held item is redacted with the rest of their state", () => {
+    const { map, players } = setup();
+    players[1].hotbar[4] = 'grenade'; players[1].selected = 4; players[1].equipped = 'fists';
+    const im = new InterestManager(map);
+    expect(view(im, snapOf(players, { time: 10 }), 1).players[1].held).toBe('grenade');
+    players[1].pos = bunkerLocal(map, 1, 1.5, 1.5);
+    const out = view(im, snapOf(players, { time: 10 + INTEREST.graceSec + 0.1 }), 1);
+    expect(out.hidden).toEqual([2]);
+    expect(out.players[1].held).toBeUndefined();
+  });
   test('a revealed enemy stays revealed briefly after ducking behind cover (no popping)', () => {
     const { map, players } = setup();
     const im = new InterestManager(map);

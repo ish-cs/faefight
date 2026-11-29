@@ -194,4 +194,46 @@ describe('snapshot codec', () => {
       expect(out.players.map((p) => [p.kills, p.deaths])).toEqual([[3, 1], [0, 4]]);
     }
   });
+  test("others' held grenade / smoke / flash / hook launcher is sent as `held` (hotbar stays private), only when it changes", () => {
+    const enc = new SnapshotEncoder(), wire = new WireEncoder(), wdec = new WireDecoder(), dec = new SnapshotDecoder();
+    const s = snap(1, []);
+    const [a, b] = s.players;
+    a.hotbar[4] = 'grenade'; a.selected = 4; a.equipped = 'fists';
+    b.hotbar[3] = 'smoke'; b.selected = 3; b.equipped = 'fists';
+    enc.push(s);
+    const forA = dec.decode(wdec.decode(wire.encode(1, enc.take(1, true)))!);
+    wire.ack(wdec.ack);
+    expect(forA.players[1].held).toBe('smoke');
+    expect(forA.players[1].hotbar.every((x) => x === null)).toBe(true); // still private
+    expect(forA.players[0].held).toBeUndefined(); // own: the real hotbar is sent
+    expect(forA.players[0].hotbar[4]).toBe('grenade');
+    // Unchanged: the delta frame is the same size as one where nobody holds anything (nothing re-sent).
+    const steady = () => { const t = snap(2, []); t.players[0].hotbar[4] = 'grenade'; t.players[0].selected = 4; t.players[1].hotbar[3] = 'smoke'; t.players[1].selected = 3; t.players[1].equipped = 'fists'; return t; };
+    enc.push(steady());
+    const same = wire.encode(2, enc.take(1, true));
+    const ctl = new SnapshotEncoder(), cw = new WireEncoder(), cd = new WireDecoder();
+    ctl.push(snap(1, [])); cd.decode(cw.encode(1, ctl.take(1, true))); cw.ack(cd.ack);
+    ctl.push(snap(2, []));
+    expect(same.byteLength).toBe(cw.encode(2, ctl.take(1, true)).byteLength);
+    expect(dec.decode(wdec.decode(same)!).players[1].held).toBe('smoke');
+    wire.ack(wdec.ack);
+    // Switch to flash, then to a gun / a deck (no model of its own): `held` follows, then goes away.
+    const t3 = snap(3, []); t3.players[1].hotbar[5] = 'flash'; t3.players[1].selected = 5; t3.players[1].equipped = 'fists';
+    enc.push(t3);
+    expect(dec.decode(wdec.decode(wire.encode(3, enc.take(1, true)))!).players[1].held).toBe('flash');
+    wire.ack(wdec.ack);
+    const t4 = snap(4, []); t4.players[1].hotbar[6] = 'grapple'; t4.players[1].selected = 6; t4.players[1].equipped = 'fists';
+    enc.push(t4);
+    expect(dec.decode(wdec.decode(wire.encode(4, enc.take(1, true)))!).players[1].held).toBe('grapple');
+    wire.ack(wdec.ack);
+    const t5 = snap(5, []); t5.players[1].hotbar[7] = 'wood'; t5.players[1].selected = 7; t5.players[1].equipped = 'fists';
+    enc.push(t5);
+    expect(dec.decode(wdec.decode(wire.encode(5, enc.take(1, true)))!).players[1].held).toBeUndefined();
+    wire.ack(wdec.ack);
+    const t6 = snap(6, []); t6.players[1].hotbar[0] = 'pistol'; t6.players[1].selected = 0; t6.players[1].equipped = 'pistol';
+    enc.push(t6);
+    const back = dec.decode(wdec.decode(wire.encode(6, enc.take(1, true)))!).players[1];
+    expect(back.held).toBeUndefined();
+    expect(back.equipped).toBe('pistol');
+  });
 });
