@@ -1679,7 +1679,7 @@ export class Bot {
     })) bridgeTo = null;
     // Sealed out (my next death ends my game) with no walk home: the bridge goes home, from where I stand
     // (replay 8beb1e: it kept bridging for the sealer's island and farming the centre until sniped).
-    const sealedOut = !view.suddenDeath && view.sealed[home.index] && !homeReach;
+    const sealedOut = false && !view.suddenDeath && view.sealed[home.index] && !homeReach;
     if (sealedOut && stand.length && stand[0] !== home.index) bridgeTo = home.index;
     const homeHook = sealedOut ? this.hookLaunch(view, me, node, home.index, home.index) : null;
     const bridgeFrom = !homeReach && stand.length && stand[0] !== bridgeTo ? stand[0] : home.index;
