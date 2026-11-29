@@ -138,10 +138,11 @@ describe('strength in play', () => {
     const sees = (m as unknown as { botView(p: PlayerState): { enemies: PlayerState[] } });
     const players = (m as unknown as { s: { players: Map<number, PlayerState> } }).s.players;
     const me = players.get(1)!, rifleman = players.get(2)!;
+    // The SMG before the bot's first look (its first plan is made with the gun it will fight with).
+    m.debugGive(1, { weapons: { smg: { mag: WEAPONS.smg.mag, spare: 60 } } });
     let snap: Snapshot = m.tick(new Map());
     m.debugTeleport(1, vec3(BOT_X, m.map[0].groundY + 0.05, 0));
     m.debugTeleport(2, vec3(SHOOTER_X, m.map[1].groundY + 0.05, 0));
-    m.debugGive(1, { weapons: { smg: { mag: WEAPONS.smg.mag, spare: 60 } } });
     m.debugSetGenerator(0, 0);
     m.debugGive(2, { weapons: { rifle: { mag: WEAPONS.rifle.mag, spare: 50 } } });
     const inSight = () => sees.botView(rifleman).enemies.some((e) => e.id === 1);

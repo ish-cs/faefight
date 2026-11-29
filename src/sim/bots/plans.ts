@@ -140,7 +140,11 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   if (eq && eq.mag + eq.spare < WEAPONS[p.equipped].mag && cash >= ammoPrice(p.equipped)) return 'ammo';
   if (dryGun(p, needs) && cash >= ammoPrice('sniper')) return 'ammo';
   const upgrade: ShopItem | null = inv.weapons.rifle ? null : style.longGun ? 'rifle' : inv.weapons.smg || style.noSmg ? null : 'smg';
-  if (style.upgradeFirst && upgrade) return cash >= WEAPONS[upgrade as 'smg' | 'rifle'].price ? upgrade : null;
+  // A patient buyer puts its gun upgrade first, but while still short of it the essentials that get it out fighting
+  // with the gun in hand (decks, first heal, seal kit) still come; only the extras wait for the upgrade (it used to
+  // stand at its generator 45-60 s saving up).
+  const saving = !!style.upgradeFirst && !!upgrade && cash < WEAPONS[upgrade as 'smg' | 'rifle'].price;
+  if (style.upgradeFirst && upgrade && !saving) return upgrade;
   // Building pieces only when there's a hotbar slot for them (a full hotbar makes the shop refuse a new kind).
   // Short of heals with none slotted (and the cash for one): the last free slot is kept for a medkit.
   const healShort = cash >= MEDKIT.price && inv.medkits + (inv.potions.healPotion ?? 0) < (needs.medkits ?? 0) && !p.hotbar.includes('medkit') && !p.hotbar.includes('healPotion');
@@ -168,7 +172,7 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   if (heals === 0 && (needs.medkits ?? 0) > 0 && room('medkit') && cash >= MEDKIT.price) return 'medkit';
   // One smoke (then one flash) right after the first heal, when the decks are paid for too: cheap, never saved up for
   // (not while a wanted rifle is still to buy: that cash is the rifle's).
-  const rifleFirst = (!!needs.rifle || !!needs.rifleSlot) && !inv.weapons.rifle;
+  const rifleFirst = ((!!needs.rifle || !!needs.rifleSlot) && !inv.weapons.rifle) || saving;
   if (!rifleFirst && !inv.smokes && (needs.smokes ?? 0) > 0 && room('smoke') && cash >= SMOKE.price + PIECES.wood.price + deckCost) return 'smoke';
   if (!rifleFirst && inv.smokes && !inv.flashes && (needs.flashes ?? 0) > 0 && room('flash') && cash >= FLASH.price + PIECES.wood.price + deckCost) return 'flash';
   const kitShort = needs.kit - (sealKit(inv) - reservedBagPlugs(inv, needs));
@@ -186,6 +190,7 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   // A kit of wood/sandbags gets shot out by the respawned owner: swap in metal plugs when the cash is there.
   const hardPlugs = (inv.pieces.metal ?? 0) + (inv.pieces.steel ?? 0);
   if (needs.hardKit && hardPlugs < needs.kit && cash >= needs.hardKit * PIECES.metal.price && room('metal')) return 'metal';
+  if (saving) return null;
   // More smoke, and a flash (bots/utilityPlan.ts), once the seal kit is in hand; never saved up for.
   if (!rifleFirst && (inv.smokes ?? 0) < (needs.smokes ?? 0) && room('smoke') && cash >= SMOKE.price) return 'smoke';
   if (!rifleFirst && (inv.flashes ?? 0) < (needs.flashes ?? 0) && room('flash') && cash >= FLASH.price) return 'flash';
