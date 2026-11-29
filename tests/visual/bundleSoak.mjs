@@ -2,7 +2,7 @@
 // power saver, preset, resolution scale, dynamic resolution) while the camera turns. Black-world check: the world
 // region's luminance sampled every ~second must never drop under 40 % of the run's median, and no WebGPU validation
 // error may be logged (a destroyed texture in a submit drops the whole scene pass: a black frame).
-//   GAME_URL=http://localhost:5603 node tests/visual/bundleSoak.mjs [--minutes=10] [--every=6] [--params=bundle=1]
+//   GAME_URL=http://localhost:5603 node tests/visual/bundleSoak.mjs [--minutes=10] [--every=6] [--params=k=v]
 import { chromium } from '@playwright/test';
 
 const arg = (k, d) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
