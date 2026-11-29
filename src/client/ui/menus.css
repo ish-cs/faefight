@@ -290,3 +290,4 @@ body.title-scene .menu::after { background: var(--noise), radial-gradient(120% 9
 .menu .replays-empty { padding: var(--sp-8) var(--sp-4); border: 1px dashed var(--c-line-strong); border-radius: var(--r-sm); color: var(--c-text-dim); text-align: center; }
 .menu .replay-title { font-family: var(--ff-display); font-weight: 800; font-size: var(--fs-lg); letter-spacing: 0.03em; text-transform: uppercase; }
 .menu.replays, .menu[data-testid="replays-screen"] { padding: var(--sp-5) var(--gutter); box-sizing: border-box; overflow-y: auto; align-items: safe center; }
+.home-modes .home-kicker { color: var(--c-text-dim); }

@@ -42,7 +42,7 @@
   /* -- colour: sun-bleached text -- */
   --c-text: #f5efe4;
   --c-text-dim: rgba(245, 239, 228, 0.68);
-  --c-text-faint: rgba(245, 239, 228, 0.44);
+  --c-text-faint: rgba(245, 239, 228, 0.55); /* 0.55: ≥4.5:1 on every panel shade (was 0.44, 3.8:1) */
   /* -- colour: harbor accents -- */
   --c-orange: #ff6a1f;       /* crane orange: primary action, selection */
   --c-orange-hi: #ff8a45;
