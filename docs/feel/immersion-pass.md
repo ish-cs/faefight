@@ -36,7 +36,10 @@ worst case (a landing puff + a sea splash in front of the camera every 250 ms). 
 | Camera dip + flinch | camFeel.ts (new), main.ts (3 hooks) | 1.6 µs/frame | 0 |
 | Landing dust + spray | world/bodyFx.ts (new), render.ts (2 hooks) | 0.4 µs per snapshot | see A/B below |
 
-A/B: see `AB_RESULT` below.
+A/B (all three items together, 12 windows × 2.5 s ABBA, worst-case stress in the on windows; machine load 20–30
+from other agents): off frame 10.28 ms / GPU 12.59 ms, on frame 10.27 ms / GPU 12.46 ms → Δ GPU −0.13 ms,
+Δ frame −0.01 ms. No measurable cost: below the window-to-window noise (~±1 ms at this load); the particles reuse
+the existing dust draw (≤ ~25 extra sprites for ~1 s per event).
 
 Settings: whizz follows the Effects volume. Landing dip: off with Camera bob, scaled by Screen shake. Flinch:
 scaled by Screen shake (0 = off). Dust/spray counts halve in the power saver. Debug toggles:
