@@ -189,9 +189,9 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   // A kit of wood/sandbags gets shot out by the respawned owner: swap in metal plugs when the cash is there.
   const hardPlugs = (inv.pieces.metal ?? 0) + (inv.pieces.steel ?? 0);
   if (needs.hardKit && hardPlugs < needs.kit && cash >= needs.hardKit * PIECES.metal.price && room('metal')) return 'metal';
-  // Hard/PRO with spare cash: the hook (yanks, escapes, a crossing later) before more smoke and the rest of the heal
+  // Medium+ with spare cash: the hook (yanks, escapes, a crossing later) before more smoke and the rest of the heal
   // stock, when the cash is there (at $200 the extras ate the cash it came out of; never saved up for here).
-  if (needs.grapple === 'rich' && (difficulty === 'hard' || difficulty === 'pro') && !inv.grapples && room('grapple') && cash >= GRAPPLE.price) return 'grapple';
+  if (needs.grapple === 'rich' && difficulty !== 'easy' && !inv.grapples && room('grapple') && cash >= GRAPPLE.price) return 'grapple';
   // More smoke, and a flash (bots/utilityPlan.ts), once the seal kit is in hand; never saved up for.
   if (!rifleFirst && (inv.smokes ?? 0) < (needs.smokes ?? 0) && room('smoke') && cash >= SMOKE.price) return 'smoke';
   if (!rifleFirst && (inv.flashes ?? 0) < (needs.flashes ?? 0) && room('flash') && cash >= FLASH.price) return 'flash';
