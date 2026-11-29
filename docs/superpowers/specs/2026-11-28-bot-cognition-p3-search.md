@@ -105,4 +105,16 @@ ffa8-mixed (seeds 1–60; placement is the mean place by tier, 1 = won):
 | rule commander live (Hard/PRO) | 31 | 16 | 2.61 | 4.55 | 5.11 | 5.73 |
 | search 12 s live, every 12 s | 31 | 16 | **2.05** | **4.12** | 6.04 | 5.79 |
 
+search 4 s, every 6 s, ffa8-mixed (114 of 120 games; 1 shard had not finished), against main on the same 114 seeds:
+
+| run | decisive | freeze games | PRO | Hard | Medium | Easy |
+|---|---|---|---|---|---|---|
+| main | 60 | 28 | 2.94 | 4.55 | 5.31 | 5.20 |
+| search 4 s live | 48 | 33 | 2.11 | 4.45 | 5.90 | 5.54 |
+
+**Verdict:**
+- The 12 s search is worth a live trial for Hard/PRO. In the FFA, PRO goes from 2.92 to 2.05 and Hard from 4.74 to 4.12, with decisive and freeze games no worse. The ladder and UserProxy numbers come out equal or better (both within noise).
+- The 4 s search is not worth turning on. It makes PRO stronger, but decisive games drop by 12 and freeze games rise.
+- **Cost blocker:** a 12 s search costs ≈ 6 s of CPU per decision with 8 players. A live version on the host needs a planner worker or an abstract model, not the sim worker.
+
 Over ×120, rule live had decisive 57 vs 62 and freeze games 35 vs 30 against main.
