@@ -95,8 +95,8 @@ function view(self: PlayerState, pieces: PieceState[], o: Partial<BotView> = {})
 type B = Record<string, any>;
 const hardBot = () => new Bot(0, 'hard', mulberry32(7), preset('Vulture')) as unknown as B;
 /** A fresh Hard bot that saw the rival at `seenAt` (`seenT` s before the view's clock), then lost sight of them. */
-function sawRival(v: BotView, seenAt: Vec3, seenT: number, b = hardBot()): B {
-  b.think({ ...v, now: v.now - seenT, enemies: [rival(seenAt)] });
+function sawRival(v: BotView, seenAt: Vec3, seenT: number, b = hardBot(), equipped: 'fists' | 'rifle' = 'fists'): B {
+  b.think({ ...v, now: v.now - seenT, enemies: [rival(seenAt, equipped)] });
   return b;
 }
 const scores = (b: B, c: unknown, goals: string[]) => Object.fromEntries(goals.map((g) => [g, b.drive(g, c, b.score(g, c))]));
@@ -109,12 +109,15 @@ describe('fix 1: someone on my island just now: no bridge out', () => {
     const b0 = hardBot();
     b0.think(v);
     expect(b0.context(v).bridgeTo).not.toBeNull(); // nobody around: a bridge out (center or rival)
-    const b = sawRival(v, homeIn(-6), 3);
+    const b = sawRival(v, homeIn(-6), 3, hardBot(), 'rifle');
+    // An unarmed one, or one 30 m off, is no reason to stay (credible threats only: FFA pushes stalled).
+    expect(sawRival(v, homeIn(-6), 3).context(v).bridgeTo).not.toBeNull();
+    expect(sawRival(v, homeIn(-21), 3, hardBot(), 'rifle').context(v).bridgeTo).not.toBeNull();
     const c = b.context(v);
     expect(c.bridgeTo).toBeNull();
     expect(b.score('bridge', c)).toBe(0);
     // Seen there 9 s ago (past INTRUDER_SEC): bridging resumes.
-    expect(sawRival(v, homeIn(-6), 9).context(v).bridgeTo).not.toBeNull();
+    expect(sawRival(v, homeIn(-6), 9, hardBot(), 'rifle').context(v).bridgeTo).not.toBeNull();
   });
 });
 

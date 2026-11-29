@@ -135,6 +135,8 @@ const INTRUDER_SEC = 8, WHEREABOUTS_SEC = 20;
  * within LURK_M of me, gone from view: search the spot (guard) instead of shopping with my back to them.
  */
 const LURK_SEC = 15, LURK_M = 20;
+/** No bridge out while an armed intruder was seen on my island within INTRUDER_SEC and this close to me. */
+const INTRUDER_THREAT_M = 25;
 /** Shot at from close by (within HURT_LOOK_M), not looking at them: turn toward the shooter for HURT_LOOK_SEC. */
 const HURT_LOOK_SEC = 1, HURT_LOOK_M = 15;
 /**
@@ -1673,9 +1675,11 @@ export class Bot {
     if (C >= 0 && !centerReach && this.stormPrep(view)) bridgeTo = C;
     // Someone seen on my own island just now: no bridge out (replay 8beb1e: the Hard bot bridged for the user's
     // home while the user stood on its island, plugged its doorway behind it and sealed it). Guard, fight, defend.
-    if (bridgeTo !== null && !view.suddenDeath && !this.stormPrep(view) && view.others.some((o) => {
+    // Only on my island and only a credible threat (armed, within INTRUDER_THREAT_M): from elsewhere a bridge home is
+    // how I get at them (a.faereplay: both sealed out on each other's island).
+    if (bridgeTo !== null && on === home.index && !view.suddenDeath && !this.stormPrep(view) && view.others.some((o) => {
       const s = o.alive && !o.eliminated && !view.allies?.some((a) => a.id === o.id) ? this.mem.recent(o.id, view.now, INTRUDER_SEC) : null;
-      return !!s && s.island === home.index;
+      return !!s && s.island === home.index && s.armed && dist2D(s.pos, me.pos) <= INTRUDER_THREAT_M;
     })) bridgeTo = null;
     // Sealed out (my next death ends my game) with no walk home: the bridge goes home, from where I stand
     // (replay 8beb1e: it kept bridging for the sealer's island and farming the centre until sniped).
