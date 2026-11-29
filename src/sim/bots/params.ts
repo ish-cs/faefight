@@ -271,7 +271,7 @@ export type TeamParams = {
  * - crossBuyAt: with a crossing to make (a bridge I'd otherwise build), a hook comes before scaffolds from this much cash.
  * - crossWorth: ...when the decks it saves are worth this share of its price (Hard/PRO value it more: lower), or I'm
  *   chasing a sealed-out rival (Hard/PRO), or the far side is a ledge above mine (bots/bot.ts crossHook).
- * - saveSec: short of such a hook, lay only the decks before hook reach and save for it this long per crossing (0 = bridge it).
+ * - saveSec: short of such a hook, lay only the decks before hook reach and save for it this long per crossing (0 = bridge it: Easy and Medium never save up).
  * - crossMax: hook over to an island I want but can't walk to once its near edge is this close to my eye (the hook
  *   reaches 26 m, the islands are 36 m apart: a few decks out first). Also what counts a rival as hook-reachable.
  * - crossInset: aim this far in from that island's edge (so I land on it, not on the cliff face).
@@ -624,7 +624,7 @@ export const TEAM: TeamParams = {
 export const HOOK: HookParams = {
   buyAt: D(1200, 450, 260, 220),
   crossBuyAt: D(Infinity, 160, 600, 110),
-  crossWorth: D(Infinity, 0.3, 0.25, 0.1), saveSec: D(0, 20, 45, 45),
+  crossWorth: D(Infinity, 0.3, 0.25, 0.1), saveSec: D(0, 0, 45, 45),
   crossMax: 25.5, crossInset: 2.5,
   escapeHp: 45, escapeNear: 20, escapeMin: 12,
   yankMin: 8, yankMax: 30, yankHigh: 2.5, yankFalloff: 1.2, yankRate: 0.6,
