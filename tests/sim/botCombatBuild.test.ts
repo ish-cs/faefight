@@ -140,3 +140,20 @@ describe('combat building: skill scaling', () => {
     expect(BUILD_SKILL.easy.ramp).toBe(0);
   });
 });
+
+describe('combat building: a cover episode ends once the shooting stops', () => {
+  // Replay 1v1 pro-vs-hard seed 20 (planner live): a Hard sat 12 min "under fire" behind its wall at a bridge end,
+  // the PRO in sight 54 m away and nobody shooting. Sight alone kept the episode going (lastContact on every look).
+  test('hard: the shooter stays in sight but stops firing → out of cover within 25 s', async () => {
+    const r = await setup('hard', { island: 1, give: { pieces: { wood: 6 } } });
+    for (let k = 0; k < 120 && !r.placed.length; k++) r.run(1, (i) => k % 30 === 3 + i);
+    expect(r.placed.some((p) => WALLS.has(p.piece.kind)), 'cover went up').toBe(true);
+    let coverLast = 0;
+    for (let s = 0; s < 40 * 30; s++) {
+      r.m.debugSetHp(2, 100); // the shooter never loses the trade (so it's the quiet that ends cover, not a push)
+      r.run(1, () => false);
+      if (r.bot().debugBrain().goal === 'cover') coverLast = s / 30;
+    }
+    expect(coverLast, 'last second in the cover goal after the shooting stopped').toBeLessThan(25);
+  }, 60_000);
+});

@@ -30,6 +30,8 @@ import type { AllyStatus, BotView, OtherStatus } from './view';
  */
 export type ScoreRow = {
   goal: Goal; raw?: number; base: number; noise: number; sticky: number; score: number;
+  /** The live strategic intent's bias on this goal (intent.ts goalBias). */
+  plan?: number;
   /** After drive/teamDrive, before a discipline rule (`rule` says which) changed it to `base`. */
   driven?: number; rule?: string;
 };
@@ -795,6 +797,7 @@ export function debugBrain(bot: Bot): BrainDigest {
     if (r.rule && Math.abs(r.base - driven) >= 0.005) f.push([r.rule, r2(r.base - driven)]);
     if (Math.abs(r.noise) >= 0.005) f.push(['noise', r2(r.noise)]);
     if (r.sticky) f.push(['sticky', r2(r.sticky)]);
+    if (r.plan) f.push(['plan', r2(r.plan)]);
     const row: BrainDigest['scores'][number] = [r.goal, r2(r.score), r2(r.base), f];
     if (r.base <= 0 && e?.gate) row.push(e.gate);
     return row;

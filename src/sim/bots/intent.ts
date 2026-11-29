@@ -3,7 +3,7 @@ import type { Difficulty } from '../types';
 /**
  * Strategic intent (bot-cognition spec §1.2, phase P2): the macro plan a bot commits to for a few seconds, and the rule
  * commander that picks it. The goal/step brain (bot.ts pick) executes it as an additive goal bias while it is LIVE
- * (cognition.live per tier); in SHADOW mode (the default) the commander only decides and shows its plan in the brain
+ * (cognition.live per tier, live by default since P2b); in SHADOW mode (live 0) the commander only decides and shows its plan in the brain
  * panel, so play is bit-identical to the brain without it. An intent from outside the sim (later the LLM commander or
  * the planner) arrives as the recorded replay op {k:'intent'} and always drives until it expires or goes stale.
  *

@@ -749,7 +749,8 @@ export const COGNITION: CognitionParams = {
     disengageHeal: { heal: 0.3, disengage: 0.2 },
     flank: { bridge: 0, attack: 0.1 },
     rotate: { storm: 0.3, contest: 0.1 },
-    regear: { shop: 0.3 },
+    // Regear = economic upkeep: the vault counts as much as the shop (a rich bot at its vault still buys the level / banks).
+    regear: { shop: 0.3, bank: 0.3 },
     hold: { defend: 0.15 },
     hunt: { attack: 0.3, bridge: 0, fight: 0.1 },
     thirdParty: { attack: 0.2, fight: 0.1 },

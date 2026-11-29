@@ -129,6 +129,8 @@ const WAIT_COMING_M = 150;
 const WAIT_BREAK_SEC = 30;
 const PREFERRED_RANGE: Record<WeaponKind, number> = { fists: 1.2, shotgun: 6, smg: 12, pistol: 16, rifle: 25, rocket: 20, sniper: 45 };
 /** Memory horizons: an intruder seen on my island, a rival's whereabouts. */
+/** A cover episode outlives the last hit by at most this (+ buildTuning.coverForgetSec) while the shooter stays in sight. */
+const COVER_QUIET_SEC = 15;
 const INTRUDER_SEC = 8, WHEREABOUTS_SEC = 20;
 const LOOT_RANGE = 35;
 /** An enemy farther than this doesn't pull my gun off what my goal is shooting at (a plug, a wall). */
@@ -2600,8 +2602,9 @@ export class Bot {
       if ((g === 'disengage' || g === 'storm' || g === 'cover') && base > 0) survival = true;
       if (base <= 0 && g !== best) { rows?.push({ goal: g, raw, driven, base, noise: 0, sticky: 0, score: base, rule }); continue; }
       const noise = this.goalNoise(g, now), sticky = g === this.goal ? D.sticky[this.difficulty] : 0;
-      const s = base + noise + sticky + (this.goalBias ? this.goalBias(g, c.view) : 0) + (plan ? goalBias(plan, g, this.P) : 0);
-      rows?.push({ goal: g, raw, driven, base, noise, sticky, score: s, rule });
+      const planB = plan ? goalBias(plan, g, this.P) : 0;
+      const s = base + noise + sticky + (this.goalBias ? this.goalBias(g, c.view) : 0) + planB;
+      rows?.push({ goal: g, raw, driven, base, noise, sticky, plan: planB || undefined, score: s, rule });
       scored.push({ goal: g, score: s });
       if (s > bestScore) { bestScore = s; best = g; }
     }
@@ -3668,7 +3671,9 @@ export class Bot {
     const now = view.now;
     const cv = this.cover;
     if (cv) {
-      if (c.enemy?.id === cv.threatId) { cv.threat = clone(c.enemy.pos); cv.lastContact = now; }
+      // Seeing the shooter keeps the episode going only while the shooting is recent: a rival in sight who stopped
+      // firing (a standoff across a gap) must not hold me behind a wall for minutes (replay 1v1 pro-vs-hard seed 20).
+      if (c.enemy?.id === cv.threatId && now - this.mem.lastHurtAt <= COVER_QUIET_SEC) { cv.threat = clone(c.enemy.pos); cv.lastContact = now; }
       if (now - cv.lastContact > this.P.buildTuning.coverForgetSec) { this.cover = null; this.nextScoreAt = now; }
     }
     const by = this.mem.lastHurtBy;
