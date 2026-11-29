@@ -5,7 +5,9 @@ import { AIM_PARAMS, GUN_SKILL } from '../../src/sim/bots/params';
 import { DT, WEAPONS } from '../../src/sim/constants';
 import { Match } from '../../src/sim/match';
 import { mulberry32 } from '../../src/sim/rng';
-import type { Difficulty } from '../../src/sim/types';
+import type { HookIntent } from '../../src/sim/bots/hook';
+import type { Difficulty, PlayerState } from '../../src/sim/types';
+import { v3 } from '../../src/sim/vec';
 
 const TIERS: Difficulty[] = ['easy', 'medium', 'hard', 'pro'];
 const DEG = Math.PI / 180;
@@ -96,4 +98,30 @@ describe('bot view in a match (spectating feels human)', () => {
     const a = await viewTracks(5, 40), b = await viewTracks(5, 40);
     expect([...b.tracks]).toEqual([...a.tracks]);
   }, 120_000);
+});
+
+describe('every bot look goes through the hand cap', () => {
+  // Regression (seed 1 ~121 s): a Medium lining up a hook crossing turned at TURN_RATE x 1.5 = 12 rad/s (687°/s), over
+  // its 8 rad/s hand. The goal-driven looks (hook, dock, barrel, utility) asked for rates above the tier's hand.
+  test.each(['easy', 'medium'] as Difficulty[])('%s: a hook crossing straight behind it turns no faster than its hand', async (d) => {
+    const m = await Match.create({ players: [{ name: '', isBot: true, difficulty: d }, { name: 'h', isBot: false }], seed: 3 });
+    const players = (m as unknown as { s: { players: Map<number, PlayerState> } }).s.players;
+    const bot = (m as unknown as { bots: Map<number, { hookPlan: () => HookIntent | null }> }).bots.get(1)!;
+    m.tick(new Map());
+    const me = players.get(1)!;
+    // Somewhere 20 m straight behind the view, a little up: the turn takes the whole flick.
+    const back = { x: me.pos.x + Math.sin(me.yaw) * 20, z: me.pos.z + Math.cos(me.yaw) * 20 };
+    bot.hookPlan = () => ({ why: 'cross', to: v3(back.x, me.pos.y + 3, back.z), node: 0, note: 'test' });
+    const cap = Math.max(AIM[d].maxTurn, 8);
+    let prev = me.yaw, peak = 0;
+    for (let i = 0; i < 40; i++) {
+      m.tick(new Map());
+      const v = Math.abs(wrapAngle(me.yaw - prev)) / DT;
+      peak = Math.max(peak, v);
+      prev = me.yaw;
+    }
+    expect(peak, `${d} peak ${(peak / DEG).toFixed(0)}°/s`).toBeGreaterThan(0.8 * cap); // it did flick
+    expect(peak, `${d} peak ${(peak / DEG).toFixed(0)}°/s`).toBeLessThanOrEqual(cap + 1e-6);
+    m.dispose();
+  });
 });
