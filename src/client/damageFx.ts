@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import type { MatchEvent, Snapshot } from '../sim/types';
+import { turretSource } from './world/turretLook';
 
 /**
  * Damage I dealt this update, one entry per target (shotgun pellets add up). `amount` is the total,
@@ -97,7 +98,8 @@ export class DamageFx {
       this.root.append(el);
       // A spike trap's hit points at the trap, not at its owner (who may be anywhere).
       const hp = e.data.pos as { x: number; z: number } | undefined;
-      const trap = e.data.weapon === 'trap' && hp ? nearestTrap(snap.traps, hp) : null;
+      // A turret's points at that turret (the hit names it).
+      const trap = e.data.weapon === 'trap' && hp ? nearestTrap(snap.traps, hp) : e.data.weapon === 'turret' ? turretSource(snap.turrets, e.data.turret) : null;
       this.arrows.push({ el, attacker: e.data.by, born: now, ...(trap ? { at: new THREE.Vector3(trap.x, trap.y, trap.z) } : {}) });
     }
   }

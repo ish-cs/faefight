@@ -226,6 +226,22 @@ describe('SoundDirector: events → cues', () => {
     expect(sounds(d.update(snap(2, [player(ME, at(0))])))).toEqual([]);
   });
 
+  it('sentry turret: shot at its muzzle, lock beep 2D and louder when it locks on me, break', () => {
+    const d = director();
+    d.update(snap(0, [player(ME, at(0)), player(BOT, at(6))]));
+    const ps = [player(ME, at(0)), player(BOT, at(6))];
+    const cues = d.update(snap(1, ps, [
+      ['turret', { what: 'lock', id: 9, pos: at(3), owner: BOT, target: ME }],
+      ['turret', { what: 'shot', id: 9, owner: BOT, target: ME, from: at(3), to: at(0) }],
+    ]));
+    expect(sounds(cues)).toEqual(['turretLock:me', 'turretShot']);
+    expect(cues[0].pos).toBeNull();
+    expect(cues[1].pos).toEqual(at(3));
+    const other = d.update(snap(2, ps, [['turret', { what: 'lock', id: 9, pos: at(3), owner: ME, target: BOT }], ['turret', { what: 'broken', id: 9, pos: at(3), owner: ME, by: BOT }]]));
+    expect(sounds(other)).toEqual(['turretLock', 'destroyed:metal', 'hazard:clang']);
+    expect(other[0].pos).toEqual(at(3));
+  });
+
   it('trapped countdown beeps once per second, urgent in last 3', () => {
     const d = director();
     const trapped = (t: number) => d.update(snap(t, [player(ME, at(0), { breakoutUntil: 10 })]));
