@@ -785,7 +785,7 @@ export class Bot {
     if (me.equipped !== 'sniper' || !foe) this.steadySince = null;
     // Weapons: hold the best gun, reload when nobody is in sight.
     const ammo = me.equipped === 'fists' ? null : me.inv.weapons[me.equipped];
-    let slot = this.weaponSlot(ctx, act, best, !!torch, dock?.weapon === 'rocket', grapple);
+    let slot = this.weaponSlot(ctx, act, best, !!torch, dock?.weapon === 'rocket', grapple, across);
     if (slot) fire = false;
     // An empty mag gets reloaded whoever is in sight (a full one only tops up when nobody is).
     const reload = !slot && !!ammo && me.reloadUntil === 0 && ammo.spare > 0 &&
@@ -936,7 +936,7 @@ export class Bot {
    * don't pick up an empty rocket launcher with an enemy in sight, and reload an empty launcher in a quiet moment (switch to it,
    * reload, switch back) so it's loaded when a pier or a wooden base calls for it.
    */
-  private weaponSlot(c: Ctx, act: Act, best: WeaponKind, torch: boolean, dock: boolean, grapple: boolean): WeaponKind | null {
+  private weaponSlot(c: Ctx, act: Act, best: WeaponKind, torch: boolean, dock: boolean, grapple: boolean, across = false): WeaponKind | null {
     const { me, enemy } = c, now = c.view.now, W = this.P.weapon;
     if (me.equipped !== this.lastEquipped) { this.lastEquipped = me.equipped; this.swappedAt = now; }
     const ammo = me.equipped === 'fists' ? null : me.inv.weapons[me.equipped];
@@ -961,6 +961,11 @@ export class Bot {
       // (two switches each; a bot holding its spot in cover by a rival's wooden base did that every ~10 s).
       want = 'rocket';
       why = 'rocket: next torch shot';
+    } else if (want !== 'rocket' && me.equipped === 'rocket' && across && !threat && rocket && rocket.mag + rocket.spare > 0) {
+      // The one in sight is across the water past drive.crossFire: I hold fire at them anyway, so a gun swap would only
+      // cancel the rocket's reload (r711: Hard rifle -> rocket for a pier shot -> rifle it never fired, and again).
+      want = 'rocket';
+      why = 'rocket: holding fire across the water, so it stays in hand';
     }
     const loaded = (w: WeaponKind) => w === 'fists' || (me.inv.weapons[w]?.mag ?? 0) > 0;
     let slot: WeaponKind | null = null;
