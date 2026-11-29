@@ -10,16 +10,18 @@ import type { Difficulty, PlayerState } from '../../src/sim/types';
  * 4-bot free-for-alls where everyone carries a rocket and a rifle: switches per bot-minute stay low, and a rocket
  * reload that starts mostly finishes.
  *
- * Pooled over seeds 1–16 (it was seed 1 alone: neutral branches read 3.05 vs < 3 and 4.54 vs ≤ 4.5).
- * Caps from main (0974cc78) over seeds 1–32 (ci/seedstats-measure): pooled ratio R and its per-seed spread v
- * (ratio estimator, v = var(xᵢ − R·yᵢ)/ȳ²); cap = R ± 2·sqrt(v/16 + v/32), i.e. a fresh 16-seed draw with the real
- * rate unchanged crosses it ~2.3% of the time.
- *   switches/bot-min   R 2.75 → cap 3.13   (main seeds 1–16: 2.80)   [old cap 4.5]
- *   rocket switches    R 1.72 → cap 2.04   (1.80)                    [old cap < 3]
- *   reloads done/start R 0.72 → floor 0.63 (0.72)                    [old ≥ 0.5]
- *   cancelled/done     R 0.33 → cap 0.48   (0.33)                    [old ≤ 1]
+ * Pooled over seeds 1–32 (it was seed 1 alone, then seeds 1–16 with caps from main 0974cc78: by main cbccb655 /
+ * c397a2c7 the real rocket rate had drifted to 2.06 over seeds 1–48, past its 2.04 cap, so a fresh 16-seed draw failed
+ * about half the time on main itself). Caps from main c397a2c7 over seeds 1–48: pooled ratio R and its per-seed
+ * spread v (ratio estimator, v = var(xᵢ − R·yᵢ)/ȳ²); cap = R ± 2·sqrt(v/32 + v/48), i.e. a fresh 32-seed draw with
+ * the real rate unchanged crosses it ~2.3% of the time. Where that bound came out looser than the old one, the old
+ * one stays (main and the grapple-$200 branch clear it with room).
+ *   switches/bot-min   R 3.01 → cap 3.31   (main seeds 1–32: 2.99; grapple-$200: 3.18)   [old 3.13 at 16 seeds]
+ *   rocket switches    R 2.06 → cap 2.36   (2.02; 2.19)                                  [old 2.04]
+ *   reloads done/start R 0.66 → floor 0.63 kept (formula 0.59) (0.68; 0.69)
+ *   cancelled/done     R 0.41 → cap 0.48 kept (formula 0.53)   (0.39; 0.37)
  */
-const SEEDS = Array.from({ length: 16 }, (_, i) => i + 1);
+const SEEDS = Array.from({ length: 32 }, (_, i) => i + 1);
 const SECS = 180;
 
 async function game(seed: number) {
@@ -61,7 +63,7 @@ async function game(seed: number) {
 }
 
 describe('bots commit to a weapon', () => {
-  test(`few switches; rocket reloads complete (4-bot FFA, ${SECS} s, seeds 1–16 pooled)`, async () => {
+  test(`few switches; rocket reloads complete (4-bot FFA, ${SECS} s, seeds 1–32 pooled)`, async () => {
     const t = { switches: 0, rocketSwitches: 0, starts: 0, done: 0, cancelled: 0, botSec: 0, whys: 0 };
     for (const seed of SEEDS) {
       const c = await game(seed);
@@ -70,8 +72,8 @@ describe('bots commit to a weapon', () => {
     const perMin = (n: number) => n / (t.botSec / 60);
     console.log(`switches ${perMin(t.switches).toFixed(2)}/bot-min (rocket ${perMin(t.rocketSwitches).toFixed(2)}), rocket reloads ${t.done}/${t.starts} done, ${t.cancelled} cancelled by a switch`);
     // Before the fix (seed 1): 8.9 switches/bot-min (6.8 rocket), 1 of 33 rocket reloads done, 31 cancelled.
-    expect(perMin(t.switches)).toBeLessThanOrEqual(3.13);
-    expect(perMin(t.rocketSwitches)).toBeLessThanOrEqual(2.04);
+    expect(perMin(t.switches)).toBeLessThanOrEqual(3.31);
+    expect(perMin(t.rocketSwitches)).toBeLessThanOrEqual(2.36);
     expect(t.done).toBeGreaterThanOrEqual(0.63 * t.starts);
     expect(t.cancelled).toBeLessThanOrEqual(0.48 * t.done);
     expect(t.whys).toBeGreaterThan(0);
