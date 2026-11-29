@@ -137,6 +137,8 @@ const INTRUDER_SEC = 8, WHEREABOUTS_SEC = 20;
 const LURK_SEC = 15, LURK_M = 20;
 /** No bridge out while an armed intruder was seen on my island within INTRUDER_SEC and this close to me. */
 const INTRUDER_THREAT_M = 25;
+/** Sealed out: hook home only from a launch spot this close. */
+const HOOK_HOME_M = 20;
 /** Shot at from close by (within HURT_LOOK_M), not looking at them: turn toward the shooter for HURT_LOOK_SEC. */
 const HURT_LOOK_SEC = 1, HURT_LOOK_M = 15;
 /**
@@ -1688,7 +1690,9 @@ export class Bot {
     // undid seals and dragged ffa8-mixed endgames (decided 45/120 vs 54; 57 without this).
     if (sealedOut && stand.length && stand[0] !== home.index &&
         (me.inv.pieces.scaffold ?? 0) >= Math.min(this.scaffoldsTo(stand[0], home.index), this.scaffoldsTo(home.index, stand[0]))) bridgeTo = home.index;
-    const homeHook = sealedOut ? this.hookLaunch(view, me, node, home.index, home.index) : null;
+    // Only a short walk to the launch spot (HOOK_HOME_M): a long trip home to unseal dragged ffa8-mixed endgames.
+    const hookHome = sealedOut ? this.hookLaunch(view, me, node, home.index, home.index) : null;
+    const homeHook = hookHome && dist2D(hookHome, me.pos) <= HOOK_HOME_M ? hookHome : null;
     const bridgeFrom = !homeReach && stand.length && stand[0] !== bridgeTo ? stand[0] : home.index;
     // Nothing to bridge when it would start where it ends (e.g. hunting someone seen on my own island while I'm off
     // it with no ground under me: ffa8-mixed seed 5 crashed in nav.lane).
