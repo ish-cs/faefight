@@ -1,7 +1,7 @@
 // Bunker-threat and generator alerts: pure decisions (no DOM, no Web Audio) so they can be unit-tested.
 
 import { generatorSpec } from '../../sim/economy';
-import type { PlayerState, Snapshot } from '../../sim/types';
+import type { PlayerState, Snapshot, Vec3 } from '../../sim/types';
 
 /** Minimum gap between two alarms at the same (or a lower) blocked count; a higher count always sounds at once. */
 export const ALARM_COOLDOWN_MS = 8000;
@@ -100,4 +100,11 @@ export function enemiesOnIsland(s: Snapshot, me: PlayerState, isl: { center: { x
   for (const p of s.players)
     if (p.id !== me.id && p.alive && !hidden.has(p.id) && Math.hypot(p.pos.x - isl.center.x, p.pos.z - isl.center.z) <= isl.radius + 1) n++;
   return n;
+}
+
+/** "Turret spotted you": where the newest sentry turret that locked on `me` this snapshot stands, or null. */
+export function turretLockOn(s: Pick<Snapshot, 'events'>, me: number): Vec3 | null {
+  let at: Vec3 | null = null;
+  for (const e of s.events) if (e.type === 'turret' && e.data.what === 'lock' && e.data.target === me && e.data.pos) at = e.data.pos as Vec3;
+  return at;
 }
