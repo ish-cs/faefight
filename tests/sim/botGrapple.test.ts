@@ -5,56 +5,60 @@ import { Match } from '../../src/sim/match';
 import { NO_INPUT } from '../../src/sim/types';
 import type { Difficulty, Snapshot } from '../../src/sim/types';
 
+/** Seeds of the 4-bot line-up below (PRO is player 1). */
+const SEEDS = [1, 2, 3];
+const LINEUP: Difficulty[] = ['pro', 'hard', 'hard', 'medium'];
+
 /**
- * Games at least this long (minutes) count; at least QUALIFY of them, seeds 1..MAX_SEED at most. QUALIFY was 5, a seed
- * lottery: over the first 20 qualifying games main (5c63b442) used a hook in 16, the r711 branch in 15, yet the
- * branch's first 5 held only 2 (3 needed). At 10 games the 60% bar (6) fails a true 80% rate ~3% of the time.
- * To pay for the extra games: a game stops at USE_MIN, or once it is past LONG_MIN with a hook bought and used (its
- * verdict is in). In those 40 games no first hook use came after 10:00, on either ref.
+ * One bot match until `until` s: every hook bought (who, when) and player 1's first latch or yank at or after `giveAt`,
+ * when player 1 is handed $1500 of spare cash at `giveAt` (null: never).
  */
-const LONG_MIN = 5, QUALIFY = 10, MAX_SEED = 80, USE_MIN = 10;
-
-type Use = { buys: number; fire: number; latch: number; yank: number; miss: number };
-
-/** One bot match to the end; per-phase counts of every grappling hook event, and hooks bought. */
-async function play(diffs: Difficulty[], seed: number) {
-  const m = await Match.create({ players: diffs.map((d) => ({ name: '', isBot: true, difficulty: d })), seed });
-  const use: Use = { buys: 0, fire: 0, latch: 0, yank: 0, miss: 0 };
+async function play(seed: number, giveAt: number | null, until: number) {
+  const m = await Match.create({ players: LINEUP.map((d) => ({ name: '', isBot: true, difficulty: d })), seed });
   let snap: Snapshot = m.tick(new Map());
   const had = new Map<number, number>();
-  const done = () => snap.time >= LONG_MIN * 60 && use.buys > 0 && use.latch + use.yank > 0;
-  for (let i = 0; i < USE_MIN * 60 * 30 && snap.winner === null && !done(); i++) {
+  const buys: { id: number; t: number }[] = [];
+  let given = false, used: number | null = null;
+  for (let i = 0; i < until * 30 && snap.winner === null; i++) {
+    if (giveAt !== null && !given && snap.time >= giveAt) { m.debugGive(1, { cash: 1500 }); given = true; }
     snap = m.tick(new Map());
-    for (const e of snap.events) if (e.type === 'grapple' && String(e.data.phase) in use) use[String(e.data.phase) as keyof Use]++;
+    for (const e of snap.events)
+      if (given && used === null && e.type === 'grapple' && e.data.by === 1 && (e.data.phase === 'latch' || e.data.phase === 'yank')) used = snap.time;
     for (const p of snap.players) {
-      const n = p.inv.grapples ?? 0, before = had.get(p.id) ?? 0;
-      if (n > before && p.alive) use.buys++;
+      const n = p.inv.grapples ?? 0;
+      if (n > (had.get(p.id) ?? 0) && p.alive) buys.push({ id: p.id, t: snap.time });
       had.set(p.id, n);
     }
   }
   m.dispose();
-  return { use, winner: snap.winner, min: snap.time / 60 };
+  return { buys, used };
 }
 
 describe('bots and the grappling hook', () => {
-  test('bots buy hooks and use them (cross / escape / yank) in most games', async () => {
-    // Among games that last at least 5:00, bots buy AND use a hook (a latch or a yank) in >= 60% of them. At least
-    // QUALIFY such games: seeds are added (cycling the line-ups) until there are, never fewer. A 1v1 sealed and won in
-    // the first few minutes never needed a hook, so short games don't count either way.
-    const lineups: Difficulty[][] = [['pro', 'hard'], ['hard', 'medium'], ['pro', 'medium'], ['hard', 'pro', 'medium', 'hard'], ['pro', 'hard', 'hard', 'medium'], ['medium', 'hard']];
-    let qualifying = 0, used = 0;
+  // At $200 a hook is bought by wealth (bots/bot.ts hookWant: only out of spare cash), never early on tight cash.
+  // (Replaces "bots buy and use a hook within 10 min in >= 60% of games", which encoded the old $90 early-hook buying.)
+  test('cash-tight early: no bot buys a hook in the first 2:00 (it bridges instead)', async () => {
     const lines: string[] = [];
-    for (let seed = 1; qualifying < QUALIFY; seed++) {
-      if (seed > MAX_SEED) throw new Error(`only ${qualifying} games of ${MAX_SEED} lasted ${LONG_MIN}:00:\n  ${lines.join('\n  ')}`);
-      const diffs = lineups[(seed - 1) % lineups.length];
-      const r = await play(diffs, seed);
-      const ok = r.use.buys > 0 && r.use.latch + r.use.yank > 0;
-      if (r.min >= LONG_MIN) { qualifying++; if (ok) used++; }
-      lines.push(`seed ${seed} ${diffs.join('/')}: ${JSON.stringify(r.use)} winner ${r.winner} at ${r.min.toFixed(1)} min${r.min >= LONG_MIN ? (ok ? ' [counts: used]' : ' [counts: not used]') : ''}`);
+    for (const seed of SEEDS) {
+      const r = await play(seed, null, 120);
+      lines.push(`seed ${seed}: hooks bought ${JSON.stringify(r.buys)}`);
     }
-    console.log(`grappling hook use:\n  ${lines.join('\n  ')}`);
-    expect(used).toBeGreaterThanOrEqual(Math.ceil(qualifying * 0.6));
-  }, 1_800_000);
+    console.log(`early hook buys:\n  ${lines.join('\n  ')}`);
+    expect(lines.filter((l) => !l.endsWith('[]'))).toEqual([]);
+  }, 600_000);
+
+  test('rich (handed $1500 spare at 1:00, hunting the others): the PRO buys a hook within 60 s and uses it within 90 s', async () => {
+    const GIVE = 60;
+    const lines: string[] = [];
+    for (const seed of SEEDS) {
+      const r = await play(seed, GIVE, GIVE + 90);
+      const bought = r.buys.find((b) => b.id === 1 && b.t >= GIVE)?.t ?? null;
+      const ok = bought !== null && bought - GIVE <= 60 && r.used !== null && r.used - GIVE <= 90;
+      lines.push(`seed ${seed}: bought ${bought?.toFixed(0)} s, first latch/yank ${r.used?.toFixed(0)} s${ok ? '' : ' [FAIL]'}`);
+    }
+    console.log(`rich PRO hook:\n  ${lines.join('\n  ')}`);
+    expect(lines.filter((l) => l.endsWith('[FAIL]'))).toEqual([]);
+  }, 600_000);
 
   test('never strands itself: PRO vs a passive opponent, seed 1 (it used to hook to the center with its last hook and stay there)', async () => {
     const m = await Match.create({ players: [{ name: '', isBot: true, difficulty: 'pro' }, { name: '', isBot: true, difficulty: 'easy' }], seed: 1 },
