@@ -82,6 +82,9 @@ export class ThrowArc {
     // Arc length first, so the fade runs hand → end whatever the throw.
     let total = 0;
     for (let i = 1; i < r.count; i++) total += Math.hypot(pts[i * 3] - pts[i * 3 - 3], pts[i * 3 + 1] - pts[i * 3 - 2], pts[i * 3 + 2] - pts[i * 3 - 1]);
+    // Spread the dots wider on a lob too long for MAX_DOTS, so the dotted line still runs all the way to the end
+    // (at DOT_STEP it stopped ~81 m along the path, short of where a steep full-charge lob lands).
+    const step = Math.max(DOT_STEP, total / (MAX_DOTS - 1));
     let carry = 0.5, run = 0; // first dot a little ahead of the hand
     this.n = 0;
     for (let i = 1; i < r.count && this.n < MAX_DOTS; i++) {
@@ -92,9 +95,9 @@ export class ThrowArc {
       while (t <= len && this.n < MAX_DOTS) {
         const k = len > 0 ? t / len : 0;
         const u = total > 0 ? (run + t) / total : 0;
-        if (total - (run + t) < DOT_STEP * 0.6) break; // leave room before the end dot
+        if (total - (run + t) < step * 0.6) break; // leave room before the end dot
         this.put(eye, ax + dx * k, ay + dy * k, az + dz * k, 1, FADE_NEAR + (FADE_FAR - FADE_NEAR) * u * u);
-        t += DOT_STEP;
+        t += step;
       }
       carry = t - len;
       run += len;
