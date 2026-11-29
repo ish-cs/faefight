@@ -17,7 +17,7 @@ import { NEURAL_VOICES, neuralEngine, voiceTester } from '../cinematic/commentar
 const PERF_STATS = ['off', 'fps', 'detailed'] as const;
 const blurLabel = (x: string) => x[0].toUpperCase() + x.slice(1);
 const POWER_NOTE: Record<PowerMode, string> = {
-  auto: 'On battery or when frames run slow: a steady 60 fps, dynamic resolution and lighter effects',
+  auto: 'On battery or when frames run slow: dynamic resolution and lighter effects, and a steady 60 fps (on battery, a Vsync or 120 frame cap is kept)',
   performance: 'Always a steady 60 fps, dynamic resolution and lighter effects (longest battery life)',
   quality: 'Never trims: full effects at the frame cap you choose',
 };

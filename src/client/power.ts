@@ -10,7 +10,7 @@ import type { GovernorKnobs } from './governor';
  *   with hysteresis: it holds at least holdSec, leaves only after exitSec of main-thread headroom, and a saver
  *   that had to come straight back holds twice as long next time (no flapping).
  *
- * The saver: a stable frame cap (60, or the user's lower cap), dynamic resolution on, and cheaper effects through
+ * The saver: a stable frame cap (60, or the user's lower cap; auto on battery keeps a Vsync/120 cap, see cap()), dynamic resolution on, and cheaper effects through
  * the frame governor's knobs (GTAO cheap, grass and LOD distance trimmed, render scale ≤ resMax). Every one is a
  * live uniform / size / count: switching never recompiles a shader (docs/perf.md "Frame-time governor").
  * Pure (no DOM): main.ts feeds it frames and the battery state.
@@ -97,10 +97,17 @@ export class PowerState {
     return true;
   }
 
-  /** Effective frame cap (0 = vsync) for the user's cap, the saver and menus. */
+  /**
+   * Effective frame cap (0 = vsync) for the user's cap, the saver and menus. Auto on battery with the frame cap at
+   * its maximum (Vsync or 120) keeps that cap: the player asked for the frames; the saver's effect trims and dynamic
+   * resolution still apply, and the governor still sheds load if frames run over budget. Performance mode and
+   * slow-frame saving still cap at capHz.
+   */
   cap(userCap: number, idle: boolean): number {
     let c = userCap;
-    if (this.saver) c = c ? Math.min(c, POWER.capHz) : POWER.capHz;
+    const batteryOnly = this.mode === 'auto' && this.onBattery === true && !this.slow;
+    const maxCap = userCap === 0 || userCap >= 120;
+    if (this.saver && !(batteryOnly && maxCap)) c = c ? Math.min(c, POWER.capHz) : POWER.capHz;
     if (idle) c = c ? Math.min(c, POWER.idleCapHz) : POWER.idleCapHz;
     return c;
   }

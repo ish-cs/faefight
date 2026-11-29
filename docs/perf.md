@@ -135,7 +135,8 @@ Settings → Video "Power": **Auto** (default), Performance, Quality. Auto turns
 `navigator.getBattery()` reports discharging (Chromium; elsewhere unknown = off) or after 5 s of frames slower than the
 display's budget × 1.3. Hysteresis: it holds ≥ 30 s, leaves after 15 s with main-thread work under 60 % of the display
 budget, and a re-entry within 30 s doubles the hold (up to 240 s). Performance = always the saver, Quality = never.
-The saver: a stable 60 fps cap (or the user's lower cap), dynamic resolution on, GTAO cheap, grass ×0.75, LOD
+The saver: a stable 60 fps cap (or the user's lower cap; Auto on battery keeps a Vsync or 120 cap, the governor
+still sheds load if frames run over budget), dynamic resolution on, GTAO cheap, grass ×0.75, LOD
 distance ×0.85, render scale ≤ 0.85, all live governor knobs (no recompile, so it switches mid-match). Pause menu or
 an unfocused window: 30 fps. `window.__faefight.power()` shows the state; Shift+F3 detail prefixes `saver ·`.
 
