@@ -72,6 +72,9 @@ test('phone-width window: menu is one column with no sideways scroll', async ({ 
   await page.goto('/?net=local');
   await expect(page.getByTestId('play-medium')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
-  const menuOverflow = await page.locator('.menu-card').evaluate((c) => c.scrollWidth <= c.clientWidth + 1);
-  expect(menuOverflow).toBe(true);
+  // Every control sits inside the window horizontally (the card's corner brackets may poke out by design).
+  const outside = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.menu-card button, .menu-card input, .menu-card select')]
+    .filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && (r.left < 0 || r.right > innerWidth); })
+    .map((e) => e.dataset.testid ?? e.textContent));
+  expect(outside).toEqual([]);
 });
