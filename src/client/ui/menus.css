@@ -181,7 +181,8 @@ body.title-scene .menu::after { background: var(--noise), radial-gradient(120% 9
 @media (min-height: 860px) { .menu .play .btn.diff { min-height: 100px; } .diff-name { font-size: 30px; } }
 @media (max-width: 520px) {
   .home-head .menu-btns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
-  .menu .home-head .menu-btns .btn { padding: 0 6px; font-size: 13px; gap: 5px; }
+  .menu .home-head .menu-btns .btn { min-width: 0; padding: 0 4px; font-size: 13px; gap: 5px; }
+  .menu .home-head .menu-btns .btn svg { display: none; } /* three across at 390px: labels only */
   .gs-row-menu { flex-wrap: wrap; }
   .gs-summary { white-space: normal; }
 }
