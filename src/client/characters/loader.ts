@@ -203,5 +203,20 @@ export function makeBody(assets: CharacterAssets, look: Look, team: number | nul
     model.add(m);
     return m;
   });
+  hideBareBones(model);
   return { model, skeleton, lods };
+}
+
+/**
+ * Hides the bones nothing renderable hangs off (fingers, legs, face...) from the renderer's scene walk, which visits
+ * every visible node once per pass (62 bones + bone-end nodes per body; ×bodies ×(camera + shadow cascades) a frame). Skinning and the
+ * mixer read bone matrices, which still update while hidden. The chain down to HAND_BONE stays visible: the gun
+ * hangs there (Avatar.setWeapon). Returns whether `o` must stay visible.
+ */
+export function hideBareBones(o: THREE.Object3D): boolean {
+  const r = o as THREE.Mesh & THREE.Light & THREE.Sprite;
+  let keep = !!(r.isMesh || r.isLight || r.isSprite || (o as THREE.Line).isLine || (o as THREE.Points).isPoints) || o.name === HAND_BONE;
+  for (const c of o.children) if (hideBareBones(c)) keep = true;
+  if (!keep && (o as THREE.Bone).isBone) o.visible = false; // non-bone empties (the rig's bone-end nodes) sit under them
+  return keep;
 }
