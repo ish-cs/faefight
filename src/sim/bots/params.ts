@@ -331,12 +331,18 @@ export type TrapTuning = { carry: Record<Difficulty, number>; rich: number; setS
  *   seal (sealThrough: odds per turret, hashed, of plugging that door anyway, the uncovered doors first).
  * - boom: what I blow one up with: 0 = guns only, 1 = a rocket, 2 = a grenade too, 3 = a charge set at its foot too.
  * - sneak: odds per turret (hashed) of walking up to it by a spot out of its line (a wall or cover between us).
+ * - Endgame (endLeft or fewer players left of more, me included): a new turret is turtling, not pressing the attack (the last
+ *   two sat on theirs past sudden death: ffa8-mixed decided 172 vs main 182 over seeds 1-400). endBuy: odds (rolled per
+ *   90 s spell, hashed) that I still buy or set one then (good judgement: none). endPush: how much harder I go at enemy
+ *   turrets then: guard/engage range × (1 + endPush / 2), sealThrough and sneak at least endPush, one boom level up from
+ *   0.5 (a rocket, grenade, charge sooner).
  */
 export type TurretTuning = {
   carry: Record<Difficulty, number>; rich: Record<Difficulty, number>; odds: Record<Difficulty, number>;
   place: Record<Difficulty, number>; renewHp: Record<Difficulty, number>; setScore: number; threatened: Record<Difficulty, number>;
   counter: Record<Difficulty, number>; easyShoot: number; engageM: Record<Difficulty, number>; routeRisk: number; giveUpSec: number;
   guardM: Record<Difficulty, number>; sealThrough: Record<Difficulty, number>; boom: Record<Difficulty, number>; sneak: Record<Difficulty, number>;
+  endLeft: number; endBuy: Record<Difficulty, number>; endPush: Record<Difficulty, number>;
 };
 
 /**
@@ -683,6 +689,7 @@ export const TURRET_TUNING: TurretTuning = {
   renewHp: D(0, 0, 0, 60), setScore: 0.5, threatened: D(0, 0, 0, 1),
   counter: D(0, 1, 2, 2), easyShoot: 0.35, engageM: D(30, 32, 90, 90), routeRisk: 80, giveUpSec: 30,
   guardM: D(30, 45, 90, 90), sealThrough: D(1, 0.5, 1, 1), boom: D(1, 2, 3, 3), sneak: D(0, 0.3, 0.7, 1),
+  endLeft: 3, endBuy: D(1, 0.5, 0.15, 0), endPush: D(0, 0.5, 1, 1),
 };
 
 export const AIM_PARAMS: AimParams = {
@@ -887,6 +894,7 @@ const RANGE_RULES: [string, [number, number]][] = [
   ['turret.carry.*', [0, 3]], ['turret.rich.*', [300, 2000]], ['turret.odds.*', [0, 1]], ['turret.setScore', [0.1, 1]],
   ['turret.renewHp.*', [0, 150]], ['turret.easyShoot', [0, 1]], ['turret.engageM.*', [20, 90]], ['turret.routeRisk', [0, 200]], ['turret.giveUpSec', [4, 40]],
   ['turret.guardM.*', [20, 90]], ['turret.sealThrough.*', [0, 1]], ['turret.boom.*', [0, 3]], ['turret.sneak.*', [0, 1]],
+  ['turret.endLeft', [2, 8]], ['turret.endBuy.*', [0, 1]], ['turret.endPush.*', [0, 1]],
   ['aim.feel.*.spring', [6, 45]], ['aim.feel.*.damping', [0.55, 1.2]], ['aim.feel.*.maxAccel', [40, 600]],
   ['aim.feel.*.driftHz', [0.5, 8]], ['aim.feel.*.holdSec', [0, 2]], ['aim.commitSec', [0, 2]], ['aim.switchRatio', [0.3, 1]], ['aim.hurtSec', [0, 6]],
   ['gaze.skill.*.firstLookSec', [0.1, 2.5]], ['gaze.skill.*.glanceRate', [0, 0.6]], ['gaze.skill.*.glanceSec', [0.2, 2.5]], ['gaze.skill.*.threatShare', [0, 1]],

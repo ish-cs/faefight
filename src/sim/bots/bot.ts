@@ -4198,14 +4198,29 @@ export class Bot {
     const T = this.P.turret, d = this.difficulty, now = c.view.now;
     // (At home only: that's where they go, and where I see the ones I have.)
     if (T.carry[d] <= 0 || total < T.rich[d] || c.danger || c.on !== c.home.index || c.view.suddenDeath || this.stormPrep(c.view)) return 0;
-    if (hash01(this.salt, Math.floor(now / 90), 17) >= T.odds[d]) return 0;
+    if (hash01(this.salt, Math.floor(now / 90), 17) >= T.odds[d] || this.turretTurtling(c.view)) return 0;
     return Math.max(0, T.carry[d] - this.standingTurrets(now));
+  }
+
+  /**
+   * Endgame: turret.endLeft or fewer players left (me included) of more (a match that started that small isn't one).
+   * Enemy-turret push then (endPush; 0 before), and whether a new turret now is turtling (endBuy).
+   */
+  private turretEndgame(view: BotView): boolean {
+    const left = 1 + view.others.filter((o) => !o.eliminated).length;
+    return left <= this.P.turret.endLeft && left < 1 + view.others.length;
+  }
+  private turretEndPush(view: BotView): number {
+    return this.turretEndgame(view) ? this.P.turret.endPush[this.difficulty] : 0;
+  }
+  private turretTurtling(view: BotView): boolean {
+    return this.turretEndgame(view) && hash01(this.salt, Math.floor(view.now / 90), 23) >= this.P.turret.endBuy[this.difficulty];
   }
 
   /** The 'trap' goal's score for setting a turret now (0: not now). */
   private turretScore(c: Ctx): number {
     const { view, me, home } = c, T = this.P.turret, d = this.difficulty;
-    if ((me.inv.turrets ?? 0) <= 0 || view.suddenDeath || c.on !== home.index || !view.canTurret) return 0;
+    if ((me.inv.turrets ?? 0) <= 0 || view.suddenDeath || c.on !== home.index || !view.canTurret || this.turretTurtling(view)) return 0;
     // Home threatened (PRO): an intruder on my island, nobody on me right now, still worth setting one.
     const threatened = T.threatened[d] >= 0.5 && !!c.enemy && c.enemyDist > 15 && view.now - this.mem.lastHurtAt > 3 &&
       islandAt(view.map, c.enemy.pos) === home.index;
@@ -4383,6 +4398,9 @@ export class Bot {
     if (!ts?.length) { this.turretFight = null; this.turretSneak = null; return null; }
     const { me, view } = c, now = view.now, T = this.P.turret, d = this.difficulty, lvl = T.counter[d];
     const eye = eyePos(me);
+    // Endgame: harder at them (a turret on the last rival's island is what stands between me and the win).
+    const push = this.turretEndPush(view), endReach = 1 + push / 2;
+    const guardM = T.guardM[d] * endReach, engageM = T.engageM[d] * endReach;
     // A turret guarding what I'm going for (a line on 2+ of its open doors, or on its island while I camp it) is dealt
     // with from further (guardM) and first; one on a single door doesn't stop a seal (sealThrough).
     const tgt = lvl >= 1 ? this.targetIsland(c) : null;
@@ -4390,9 +4408,9 @@ export class Bot {
     for (const u of ts) {
       if (friendly(u.owner, me, this.allyTeam(view, u.owner)) || (this.turretSkip.get(u.id) ?? -Infinity) > now) continue;
       const cu = turretCenter(u), k = Math.hypot(cu.x - eye.x, cu.y - eye.y, cu.z - eye.z);
-      const n = tgt && k <= T.guardM[d] ? this.turretCovers(c, u, tgt).length : 0;
-      const g = !!tgt && k <= T.guardM[d] && (n >= 2 || (this.goal !== 'seal' && islandAt(view.map, u.pos) === tgt.index));
-      if (!g && k > T.engageM[d]) continue;
+      const n = tgt && k <= guardM ? this.turretCovers(c, u, tgt).length : 0;
+      const g = !!tgt && k <= guardM && (n >= 2 || (this.goal !== 'seal' && islandAt(view.map, u.pos) === tgt.index));
+      if (!g && k > engageM) continue;
       if (t && (guard && !g || (guard === g && k >= bd))) continue;
       t = u; bd = k; guard = g; covers = n;
     }
@@ -4402,7 +4420,7 @@ export class Bot {
     const foeOnMe = !!c.enemy && this.mem.lastHurtBy === c.enemy.id && now - this.mem.lastHurtAt < 3;
     if (c.enemy && !(onMe && c.enemyDist > 30 && !foeOnMe)) return null;
     // Sealing past a turret on a single door: plug it anyway (doSeal leaves that door till last).
-    if (this.goal === 'seal' && !guard && covers <= 1 && me.hp > 40 && hash01(this.salt, t.id, 5) < T.sealThrough[d]) return null;
+    if (this.goal === 'seal' && !guard && covers <= 1 && me.hp > 40 && hash01(this.salt, t.id, 5) < Math.max(T.sealThrough[d], push)) return null;
     const first = c.enemy ? { shootFirst: true } : {};
     const at = turretCenter(t);
     const sneak = this.turretSneak?.id === t.id ? this.turretSneak : null;
@@ -4421,7 +4439,7 @@ export class Bot {
       this.turretSneak = null;
       return null;
     }
-    const boom = T.boom[d], foot = v3(t.pos.x, t.pos.y, t.pos.z);
+    const boom = Math.min(3, T.boom[d] + (push >= 0.5 ? 1 : 0)), foot = v3(t.pos.x, t.pos.y, t.pos.z);
     const rocket = me.inv.weapons.rocket;
     const fireRocket = (): Act => {
       this.turretShot = { d: bd, rocket: true, nade: null };
@@ -4452,7 +4470,7 @@ export class Bot {
     const charge = boom >= 3 && guard && me.inv.charges > 0 && islandAt(view.map, t.pos) === islandAt(view.map, me.pos) &&
       reach < TURRET.range + 4;
     // Walking up to it out of its line (sneak, hashed per turret): first to a spot it can't see, then on in.
-    if ((charge || !outGun) && !onMe && !sneak?.reached && hash01(this.salt, t.id, 7) < T.sneak[d] &&
+    if ((charge || !outGun) && !onMe && !sneak?.reached && hash01(this.salt, t.id, 7) < Math.max(T.sneak[d], push) &&
         islandAt(view.map, t.pos) === islandAt(view.map, me.pos)) {
       const hide = this.hiddenSpots(c, t);
       if (hide.length) {
