@@ -3,8 +3,11 @@
 Dockside industrial signage under a tropical sun. Condensed stencil type, crane orange, sea teal and
 hazard yellow on solid navy-steel panels with hazard-stripe edges and chamfered buttons.
 
-Tokens and components live in `src/client/ui/theme.css`; the reskin of the existing screens lives in
-`src/client/ui/skin.css`. Both are imported **last** in `main.ts`, so their rules win over `style.css`,
+Tokens live in `src/client/ui/tokens.css` (the one source for type, colour, spacing, motion, z-order; shared
+by menus and HUD), components in `src/client/ui/theme.css`, the reskin of the existing screens in
+`src/client/ui/skin.css`, and the out-of-match layouts (main menu, lobby, join/error, end screen) in
+`src/client/ui/menus.css` (plan + audit: `docs/ui/lobby-pass.md`). Arrow-key / gamepad navigation and interface
+sounds on those screens: `src/client/ui/menuNav.ts`. Both are imported **last** in `main.ts`, so their rules win over `style.css`,
 `qol.css` and `settings.css` at equal specificity. Fonts are self-hosted in
 `public/fonts/` (SIL OFL 1.1). Nothing is loaded from a CDN.
 
