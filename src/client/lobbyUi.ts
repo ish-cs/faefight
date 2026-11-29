@@ -237,6 +237,7 @@ export class LobbyUi {
   render(slots: Slot[], you: number, map: MapChoice = 'harbor', settings: GameSettings = DEFAULT_SETTINGS) {
     const a = this.actions;
     if (this.mapSel) { this.mapSel.value = map; this.mapSel.disabled = false; }
+    this.card.classList.remove('is-loading'); // back in the lobby (Back to lobby after a match): controls live again
     this.mapText.textContent = choiceName(map);
     this.renderThumb(map);
     this.settingsPanel.value = settings;
