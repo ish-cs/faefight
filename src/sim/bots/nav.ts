@@ -1,5 +1,5 @@
 import * as dm from '../dmath';
-import { MAP, PIECES, PLAYER } from '../constants';
+import { MAP, PIECES, PLAYER, TURRET } from '../constants';
 import { MOVE } from '../movement';
 import { BARRIER } from '../barriers';
 import type { Box, Bunker, CenterIsland, Doorway, IslandLayout, StaticBox } from '../map';
@@ -372,6 +372,10 @@ export class Nav {
   /** Finished bridges between node pairs, memoised for the current tick. */
   private bridges = new Map<number, Lane | null>();
 
+  /** Enemy sentry turrets (positions) and the extra metres route() charges a bridge one covers (bot.noteTurrets). */
+  risk: Vec3[] = [];
+  riskM = 0;
+
   constructor(private readonly ttl = 0.5) {}
 
   begin(view: BotView) {
@@ -487,7 +491,7 @@ export class Nav {
       done[u] = true;
       for (let v = 0; v < n; v++) {
         if (done[v] || v === u) continue;
-        const w = d[u] + dist2D(this.nodeList[u].center, this.nodeList[v].center);
+        const w = d[u] + dist2D(this.nodeList[u].center, this.nodeList[v].center) + (this.risk.length ? this.laneRisk(u, v) : 0);
         if (w >= d[v] || !this.bridge(u, v)) continue;
         d[v] = w; prev[v] = u;
       }
@@ -496,6 +500,17 @@ export class Nav {
     const path = [b];
     while (path[0] !== a) path.unshift(prev[path[0]]);
     return path;
+  }
+
+  /** Extra cost of walking the bridge u-v: riskM per enemy turret within reach of its deck (TURRET.range). */
+  private laneRisk(u: number, v: number): number {
+    const l = this.lane(u, v);
+    let r = 0;
+    for (const p of this.risk) {
+      const s = Math.max(0, Math.min(l.length, laneS(l, p)));
+      if (dist2D(laneAt(l, s), p) <= TURRET.range - 2) r += this.riskM;
+    }
+    return r;
   }
 
   /** Walking length of route(a, b) (centre to centre), or Infinity when there is none. */
