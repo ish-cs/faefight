@@ -1140,6 +1140,7 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
     renderer.blur.spectate = st.video.motionBlurSpectate;
     renderer.blur.saver = power.saver; // the power saver forces motion blur off
     renderer.world.powerSaver = power.saver;
+    audio.powerSaver = power.saver;
   };
   applyBlur(settings.get());
   const applySettings = (st: ReturnType<typeof settings.get>) => {
@@ -1162,6 +1163,7 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
   const applyPower = () => {
     renderer.blur.saver = power.saver;
     renderer.world.powerSaver = power.saver; // static render bundle on every preset while saving (world/index.ts)
+    audio.powerSaver = power.saver;
     governor.enabled = settings.get().video.dynamicResolution || power.saver;
     applyGovernor();
     console.info(`[power] ${power.saver ? 'saver' : 'full'} (${power.reason})`);
@@ -1870,7 +1872,7 @@ const camFeel = new CamFeel();
     hud.genMult = def.settings?.genMult ?? 1;
     if (practice && map[island]) practice.setBunker(map[island].bunker);
     qol.setMap(map, humanId, island);
-    audio.setMap(map, humanId, def.docks ?? []);
+    audio.setMap(map, humanId, def.docks ?? [], def.statics, def.center);
     mapBuilding = false;
     for (const s of heldSnaps.splice(0)) onSnapshot(s);
   }

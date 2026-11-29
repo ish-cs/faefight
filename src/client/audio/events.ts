@@ -2,7 +2,8 @@
 
 import { insideBunker } from '../../sim/bots/nav';
 import { MAP, PIECES, PLAYER, WEAPONS } from '../../sim/constants';
-import type { DockDef, IslandLayout } from '../../sim/map';
+import type { Box, DockDef, IslandLayout } from '../../sim/map';
+import { groundBelow, pieceWall, probe, PROBE_DIRS, SHELTER_R, staticWalls, type Wall, windExposure } from './acoustics';
 import { overDock } from '../../sim/docks';
 import type { PieceKind, PieceState, PlayerState, Snapshot, Vec3, WeaponKind } from '../../sim/types';
 import { beatsBetween } from '../../sim/gunplay';
@@ -51,9 +52,16 @@ export type Cue = {
 };
 
 /** Where the listener's player is, for ambience and the low-health muffle. */
-export type Env = { alive: boolean; hp: number; inBunker: boolean; shoreDist: number; inWater: boolean; storm?: boolean };
+export type Env = {
+  alive: boolean; hp: number; inBunker: boolean; shoreDist: number; inWater: boolean; storm?: boolean;
+  /** Wind exposure 0..1 at the ear (acoustics.ts windExposure): 0 in a bunker, 1 high on an open spot. */
+  wind: number;
+};
 
 export const LOW_HP = 30;
+/** Ear probe cadence (snapshots) and the move (m) that forces a fresh one. */
+const PROBE_EVERY = 6;
+const PROBE_MOVE = 0.75;
 const STRIDE = 1.7; // metres between footsteps
 const STEP_MIN_SPEED = 0.8; // m/s
 const TELEPORT = 4; // metres in one snapshot = respawn/teleport, not walking
@@ -202,12 +210,23 @@ export class SoundDirector {
   private lastTickSec: number | null = null;
   /** Per player: the reload being voiced (its end time) and how far into it we've played. */
   private reloads = new Map<number, { until: number; heard: number }>();
-  env: Env = { alive: false, hp: 100, inBunker: false, shoreDist: 50, inWater: false };
+  env: Env = { alive: false, hp: 100, inBunker: false, shoreDist: 50, inWater: false, wind: 0.5 };
+  /** Built-in cover + bunker walls (acoustics.ts), and the ground levels (islands + centre) for ear height. */
+  private walls: Wall[] = [];
+  private ground: { center: Vec3; radius: number; groundY: number }[] = [];
+  /** Cached ear probe: re-run every PROBE_EVERY snapshots (doubled in the power saver) or after moving PROBE_MOVE. */
+  private probeAt = { x: Infinity, y: Infinity, z: Infinity, n: 0 };
+  private readonly dists = new Float32Array(PROBE_DIRS);
+  /** Power saver: probe half as often. */
+  saver = false;
 
   /** A new match (also a rematch): forget the previous match's snapshot so nothing is diffed across them. */
-  setMap(map: IslandLayout[], humanId: number, docks: readonly DockDef[] = []) {
+  setMap(map: IslandLayout[], humanId: number, docks: readonly DockDef[] = [], statics: readonly Box[] = [], center?: { center: Vec3; radius: number; groundY: number }) {
     this.map = map;
     this.docks = docks;
+    this.walls = staticWalls(statics, map);
+    this.ground = center ? [...map, center] : map;
+    this.probeAt.x = Infinity;
     this.humanId = humanId;
     this.prev = null;
     this.steps.clear();
@@ -405,10 +424,25 @@ export class SoundDirector {
         shoreDist: shoreDistance(me.pos, this.map),
         inWater: me.pos.y < s.waterY + 0.2,
         storm: s.suddenDeath,
+        wind: this.env.wind,
       };
+      this.exposure(me.pos, s);
     }
     this.prev = s;
     return out;
+  }
+
+  /** Wind exposure at the ear, from a cached horizontal probe (a few dozen slab tests, a few times a second). */
+  private exposure(feet: Vec3, s: Snapshot) {
+    const ear = { x: feet.x, y: feet.y + PLAYER.eyeHeight, z: feet.z };
+    const q = this.probeAt, moved = Math.hypot(ear.x - q.x, ear.y - q.y, ear.z - q.z);
+    const every = this.saver ? PROBE_EVERY * 2 : PROBE_EVERY;
+    if (++q.n < every && moved < (this.saver ? PROBE_MOVE * 2 : PROBE_MOVE)) return;
+    q.x = ear.x; q.y = ear.y; q.z = ear.z; q.n = 0;
+    const pw: Wall[] = [];
+    for (const pc of s.pieces) { const w = pieceWall(pc); if (w) pw.push(w); }
+    probe(ear, [this.walls, pw], SHELTER_R, this.dists);
+    this.env.wind = windExposure(this.dists, ear.y - groundBelow(ear, this.ground, s.waterY), this.env.shoreDist, this.env.inBunker);
   }
 
   /** Cash up → coin jingle (or loot rustle when a bag at your feet vanished); cash down not into the vault → purchase ding. */
