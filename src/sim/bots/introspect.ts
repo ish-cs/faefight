@@ -79,6 +79,11 @@ export type BrainDigest = {
    * the brain follows it (live) or the commander only shows it (shadow). Absent before the first plan or when dead.
    */
   intent?: { line: string; left: number; mode: 'live' | 'shadow' | 'outside' };
+  /**
+   * Macro search (search.ts, P3 shadow): the macro full-sim rollouts pick, next to the rule commander's macro then. Set by
+   * the host's sim worker (not the bot), only for bots whose brain panel is open; never followed (shadow).
+   */
+  search?: { line: string; rule: string | null; agree: boolean; ago: number; ms: number };
   /** Weapon it wants in hand and why ("rocket: reload it between fights"); absent when dead or not yet decided. */
   weapon?: string;
   /** Route ahead: [x, y, z] points from its feet. */

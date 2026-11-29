@@ -1,0 +1,4 @@
+{
+ "params": {},
+ "search": { "mode": "shadow", "everySec": 30, "tiers": ["medium", "hard", "pro"], "horizonSec": 4 }
+}
