@@ -145,7 +145,7 @@ const HURT_LOOK_SEC = 1, HURT_LOOK_M = 15;
 const UNDER_FIRE_SEC = 3, UNDER_FIRE_DMG = 30;
 /** Running from an unseen shooter: the score floor, and the higher one when my hp is down to UNSEEN_LOW_HP. */
 /** Guard: searching for a lurker, and defend's extra with an intruder at my doorway (beats bridge + push). */
-const LURK_GUARD = 1.0, INTRUDER_PLUG = 0.2;
+const LURK_GUARD = 1.0, INTRUDER_PLUG = 0;
 const UNSEEN_FLOOR = 1.0, UNSEEN_LOW_FLOOR = 1.9, UNSEEN_LOW_HP = 0.6;
 const LOOT_RANGE = 35;
 /** An enemy farther than this doesn't pull my gun off what my goal is shooting at (a plug, a wall). */
@@ -1719,7 +1719,7 @@ export class Bot {
 
   /** Someone on my island right now while my (unsealed) doorway holds pieces: the plug is growing. */
   private plugging(c: Ctx): boolean {
-    return !c.view.sealed[c.home.index] && !!this.intruder(c) && this.blockers(c).length > 0;
+    return false && !c.view.sealed[c.home.index] && !!this.intruder(c) && this.blockers(c).length > 0;
   }
 
   /** Hp fraction under which I back off (disengage). */
