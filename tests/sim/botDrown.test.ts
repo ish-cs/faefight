@@ -102,8 +102,12 @@ describe('bots at the water\'s edge never drown (scripted)', () => {
 
   test('grapple to a ledge: from a part-built bridge it hooks onto the far island\'s edge and lands, never in the water', async () => {
     for (const to of [1, 2]) {
-      const { m } = await setup('pro');
+      const { m, bot } = await setup('pro');
       m.tick(new Map());
+      // This is about the hook ride and the landing: hook.finishDecks 0 keeps the crossing a hook (with the 1 deck the
+      // centre lane still lacks bought, the bot would lay it and walk over instead: bot.ts finishBridge).
+      const b = bot() as unknown as { P: { hook: object } };
+      b.P = { ...b.P, hook: { ...b.P.hook, finishDecks: 0 } };
       const nodes = navNodes(m.def.islands, m.def.center);
       const l = lane(nodes, 0, to);
       // Decks out from my shore to within hook reach of the far edge (botHookSeal.test.ts).
