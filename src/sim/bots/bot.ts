@@ -2186,18 +2186,18 @@ export class Bot {
         // Rich (discipline.bankTripAt): bank before anything risky.
         const risk = this.bankRisk(c);
         if (risk > 0) return risk;
+        // A charge / medkit to keep in the vault for a trapped respawn (VaultParams.stashCharge): a trip into the bunker.
+        // (Heading out: put it in first, it is no use in my pocket over there.)
+        const leavingNow = c.reach || (me.inv.pieces.scaffold ?? 0) >= this.scaffoldsNeeded(c);
+        const stash = this.vaultOpen(c) && this.stashDeposit(c) ? this.P.vault.stashScore + (leavingNow ? 0.3 : 0) - dist2D(me.pos, home.vault) / 200 : 0;
         // Death insurance: before heading out, leave enough in the vault to rebuy a gun after a death.
         const leavingSoon = c.reach || ((me.inv.pieces.scaffold ?? 0) > 0 && (me.inv.pieces.scaffold ?? 0) >= this.scaffoldsNeeded(c));
-        if (leavingSoon && this.insuranceDue(me) > 0 && !(c.enemy && c.enemyDist < 8)) return 0.8;
+        if (leavingSoon && this.insuranceDue(me) > 0 && !(c.enemy && c.enemyDist < 8)) return Math.max(0.8, stash);
         // Shops pay from the vault anywhere and carried cash drops on death: bank all but pocket money.
         const keep = this.bankKeep(c);
         const excess = me.inv.cash - keep;
         const close = c.enemy && c.enemyDist < 8;
         if (close) return 0;
-        // A charge / medkit to keep in the vault for a trapped respawn (VaultParams.stashCharge): a trip into the bunker.
-        // (Heading out: put it in first, it is no use in my pocket over there.)
-        const leavingNow = c.reach || (me.inv.pieces.scaffold ?? 0) >= this.scaffoldsNeeded(c);
-        const stash = this.vaultOpen(c) && this.stashDeposit(c) ? this.P.vault.stashScore + (leavingNow ? 0.3 : 0) - dist2D(me.pos, home.vault) / 200 : 0;
         // Rich enough for the next vault level (more interest, remote deposits): a trip to the vault to buy it.
         if (this.wantsVaultUpgrade(me) && this.vaultOpen(c)) {
           const d = dist2D(me.pos, home.vault);
