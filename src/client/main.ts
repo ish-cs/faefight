@@ -85,6 +85,7 @@ import { probe, S } from './perfHud';
 import { PowerState, watchBattery } from './power';
 import './ui/theme.css';
 import './ui/skin.css';
+import './ui/hud.css';
 import './ui/menus.css';
 
 const app = document.getElementById('app')!;
