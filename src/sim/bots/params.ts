@@ -689,7 +689,7 @@ export const TURRET_TUNING: TurretTuning = {
   renewHp: D(0, 0, 0, 60), setScore: 0.5, threatened: D(0, 0, 0, 1),
   counter: D(0, 1, 2, 2), easyShoot: 0.35, engageM: D(30, 32, 90, 90), routeRisk: 80, giveUpSec: 30,
   guardM: D(30, 45, 90, 90), sealThrough: D(1, 0.5, 1, 1), boom: D(1, 2, 3, 3), sneak: D(0, 0.3, 0.7, 1),
-  endLeft: 3, endBuy: D(1, 0.5, 0.15, 0), endPush: D(0, 0.5, 1, 1),
+  endLeft: 4, endBuy: D(1, 0.5, 0, 0), endPush: D(0, 0.5, 1, 1),
 };
 
 export const AIM_PARAMS: AimParams = {
