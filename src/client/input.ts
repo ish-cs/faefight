@@ -1,9 +1,10 @@
-import { BUILD, THROW } from '../sim/constants';
+import { BUILD } from '../sim/constants';
 import { HOTBAR_SIZE, isGunItem, isPieceItem, isPotionItem } from '../sim/hotbar';
 import type { HotbarItem, PieceKind, PlayerInput, TrapRequest, UtilityKind } from '../sim/types';
 import { AimLatch, effectiveButton, isCtrlCode, isMacPlatform, platformNav } from './aimInput';
 import { ClickGate } from './clickGate';
 import { RecoilRecovery } from './recoil';
+import { ThrowCharge } from './throwCharge';
 import { type Action, activeKeymap, isAction, isHeld, keymapSuspended, slotForCode } from './keymap';
 import { settings } from './settings/store';
 
@@ -75,9 +76,9 @@ export class InputController {
   private mac = isMacPlatform(platformNav());
   /** A Mac Ctrl+click (arrives as button 2) taken as a left click is down: its button-2 release is a left release. */
   private ctrlClick = false;
-  /** Charging a throw (grenade / smoke / flash in hand, left button held): when it started (performance.now()) and what. */
-  private chargeAt: number | null = null;
-  chargeKind: 'grenade' | UtilityKind | null = null;
+  /** Charging a throw (grenade / smoke / flash in hand, left button held); performance.now() clock. */
+  private charge = new ThrowCharge();
+  get chargeKind(): 'grenade' | UtilityKind | null { return this.charge.kind; }
   /** When the last throw left the hand (performance.now(), ms; the viewmodel's throw animation). */
   thrownAt = -1e9;
 
@@ -261,31 +262,28 @@ export class InputController {
     saveSensitivity(v);
   }
 
-  /**
-   * Charge of the throw being held, 0 (just pressed) .. 1 (THROW.chargeSec or more, capped); -1 when not charging.
-   * Rounded to 1/100 so what the preview draws is exactly what the release sends.
-   */
+  /** Charge of the throw being held, 0 (just pressed) .. 1 (THROW.chargeSec or more, capped); -1 when not charging. */
   chargePower(now = performance.now()): number {
-    if (this.chargeAt === null) return -1;
-    return Math.round(Math.min(1, Math.max(0, (now - this.chargeAt) / (THROW.chargeSec * 1000))) * 100) / 100;
+    return this.charge.level(now);
+  }
+
+  /** The frame's throw preview (arc + meter): the charge to draw, which a release before the next frame throws with. */
+  showCharge(now = performance.now()): number {
+    return this.charge.show(now);
   }
 
   /** Drop a throw being charged without throwing (right click, weapon switch, menu, focus lost). */
   cancelThrow() {
-    if (this.chargeAt !== null) console.info('[input] throw cancelled');
-    this.chargeAt = null;
-    this.chargeKind = null;
+    if (this.charge.cancel()) console.info('[input] throw cancelled');
   }
 
-  /** Left button up while charging: throw with the charge reached. */
+  /** Left button up while charging: throw with the charge the preview last showed (throwCharge.ts). */
   private releaseThrow() {
-    if (this.chargeAt === null || !this.chargeKind) return;
-    const throwPower = this.chargePower();
-    if (this.chargeKind === 'grenade') this.queue({ throwGrenade: true, throwPower });
-    else this.queue({ throwUtil: this.chargeKind, throwPower });
+    const r = this.charge.release(performance.now());
+    if (!r) return;
+    if (r.kind === 'grenade') this.queue({ throwGrenade: true, throwPower: r.power });
+    else this.queue({ throwUtil: r.kind, throwPower: r.power });
     this.thrownAt = performance.now();
-    this.chargeAt = null;
-    this.chargeKind = null;
   }
 
   queue(p: Partial<PlayerInput>) {
@@ -306,14 +304,14 @@ export class InputController {
     // Other buttons act like keys ('Mouse2' = right button), so the keymap can bind them (aim by default).
     if (button !== 0) {
       const code = `Mouse${button}`;
-      if (this.chargeAt !== null) { this.cancelThrow(); this.keys.add(code); return; } // right click cancels a throw
+      if (this.charge.charging) { this.cancelThrow(); this.keys.add(code); return; } // right click cancels a throw
       if (!this.keys.has(code) && isAction('aim', code)) this.aim.press();
       this.keys.add(code);
       return;
     }
     if (this.buildMode) { this.fireHeld = true; this.hooks.place(); return; } // held = drag-build
     // Throwables: hold to charge (further throw), release to throw (releaseThrow); the preview arc shows meanwhile.
-    if (this.held === 'grenade' || this.held === 'smoke' || this.held === 'flash') { this.chargeAt = performance.now(); this.chargeKind = this.held; return; }
+    if (this.held === 'grenade' || this.held === 'smoke' || this.held === 'flash') { this.charge.start(this.held, performance.now()); return; }
     if (this.held === 'charge') { this.oneShot.placeCharge = true; return; }
     if (this.held === 'trap') { if (this.trapReq) { this.oneShot.trap = this.trapReq; this.onTrapPlaced?.(); } return; }
     if (this.held === 'medkit') { this.oneShot.useMedkit = true; return; }

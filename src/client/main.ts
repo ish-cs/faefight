@@ -2403,8 +2403,9 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
       grappleMarker.update(predictor.world, hookRange, st.waterY, me!, lastRendered, sample.yaw, sample.pitch, st.players, t, t >= (me!.hookReadyAt ?? 0), renderer.camera, seenAt);
     } else grappleMarker.hide();
     // Throw preview: charging a grenade / smoke / flash shows the sim's own predicted arc and where it goes off,
-    // from the angles actually sent (aimed at the crosshair point above).
-    const charge = input.chargePower();
+    // from the angles actually sent (aimed at the crosshair point above); a release before the next frame throws
+    // with exactly this charge (throwCharge.ts).
+    const charge = input.showCharge();
     const throwShown = charge >= 0 && !!input.chargeKind && !!me?.alive && !spectating && !!predictor;
     if (throwShown) {
       thrower.id = humanId; thrower.pos.x = feet.x; thrower.pos.y = feet.y; thrower.pos.z = feet.z;
