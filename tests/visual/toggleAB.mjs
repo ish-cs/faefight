@@ -4,7 +4,7 @@
 //   GAME_URL=… node tests/visual/toggleAB.mjs --toggle=bundle [--preset=high] [--throttle=4] [--rounds=4] [--dpr=1]
 // Toggles: bundle = render bundles (BundleGroup) off = drawn as plain groups (projected + culled per object).
 //          order = bundle placement: on = 'late' (after the opaque list), off = 'first' (before it).
-// --query=k=v: extra URL params.
+// --query=bundle=1: extra URL params (bundle=1 keeps the bundle on for ultra on mains).
 import { chromium } from '@playwright/test';
 
 const arg = (k, d) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
