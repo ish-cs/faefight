@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu';
 import { TURRET } from '../../sim/constants';
 import type { MatchEvent, TurretNet, Vec3 } from '../../sim/types';
 import { merge, part, mat } from './geo';
+import { SMALL_CASTER_LAYER, TINY_CASTER_LAYER } from './lod';
 import type { Particles } from './particles';
 import { flashSize, lensLevel, lensState, recoilKick, YawTrack } from './turretLook';
 
@@ -143,6 +144,12 @@ export class TurretLayer {
     // Colour buffers up front: the warm-up compiles the pipelines with them.
     for (const m of [this.base, this.head, this.barrel, this.lens]) for (let i = 0; i < CAP; i++) m.setColorAt(i, WHITE);
     for (const m of [this.base, this.head, this.barrel]) { m.castShadow = true; m.receiveShadow = true; }
+    // Shadow casting by size, like the other props (lod.ts): the pedestal into the near cascades, the head and barrel
+    // (under 0.6 m, slewing every frame) into the first only. The far cascades are cached, so a moving head there only
+    // costs passes for a stale shadow.
+    this.base.layers.set(SMALL_CASTER_LAYER);
+    this.head.layers.set(TINY_CASTER_LAYER);
+    this.barrel.layers.set(TINY_CASTER_LAYER);
     this.lens.castShadow = this.flash.castShadow = false;
     this.flash.renderOrder = 4;
     this.ghost = new THREE.Group();

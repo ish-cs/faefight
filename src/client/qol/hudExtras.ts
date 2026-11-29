@@ -41,7 +41,7 @@ const SD_RIVALS = 8;
 
 /** `x` undefined = never placed yet (so the first place() always writes). */
 /** `v`: the value the label was last built from (teammate distance), so an unchanged label allocates nothing. */
-type Marker = { node: HTMLElement; label?: HTMLElement; x?: number | null; v?: number };
+type Marker = { node: HTMLElement; label?: HTMLElement; x?: number | null; v?: number; op?: string };
 
 class Compass {
   readonly root = el('div', 'qol-compass glass');
@@ -183,7 +183,9 @@ class Compass {
       const m = this.marker(`danger${i}`, 'danger');
       const d = this.danger[i];
       if (!d) { this.place(m, null); continue; }
-      m.node.style.opacity = String(1 - (nowMs - d.at) / (DANGER_SEC * 1000));
+      // 5 % fade steps, written only when they change: a write per frame per marker restyled the HUD every frame.
+      const op = String(Math.round((1 - (nowMs - d.at) / (DANGER_SEC * 1000)) * 20) / 20);
+      if (m.op !== op) { m.op = op; m.node.style.opacity = op; }
       this.place(m, barX(relAngle(yawToward(me, d.from), yaw), SPAN, HALF_W) ?? (relAngle(yawToward(me, d.from), yaw) > 0 ? HALF_W : -HALF_W));
     }
   }
