@@ -200,7 +200,9 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
         restore(msg.match, msg.humanId, msg.botify, msg.toTick, msg.record ?? null).catch((err) => post({ type: 'error', message: `restore failed: ${String(err?.stack ?? err)}` }));
         break;
       case 'checkpoint': {
-        if (!match) throw new Error('checkpoint before start');
+        // A host-migration request can land while start()/restore() is still awaiting (the migrator's first ping tick
+        // after Start/Rematch/Back to lobby asks at once). Unanswered, the migrator re-asks after CHECKPOINT_STUCK_MS.
+        if (!match) { console.info('[worker] checkpoint requested before the match started; the migrator will ask again'); break; }
         const tick = lastTick;
         const rec = recorder?.link;
         packMatch(match).then((b) => post({ type: 'checkpoint', match: b, tick, ...(rec ? { rec } : {}) }, [b.buffer]),

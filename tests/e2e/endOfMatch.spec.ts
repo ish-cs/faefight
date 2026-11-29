@@ -174,6 +174,7 @@ test('online: host wins → Rematch keeps both in the room with a fresh match; B
   await expect(b.getByText('Waiting for host…')).toBeVisible();
   expect(await b.locator('canvas.game').count()).toBe(0);
   await expect(a.getByTestId('start-match')).toBeEnabled();
+  await expect(a.locator('.lobby-card')).not.toHaveClass(/is-loading/); // seats/settings take input again
   await a.getByTestId('start-match').click();
   await expect.poll(async () => { const s = await snapOf(b); return !!s && s.time < 5 && s.winner === null; }, { timeout: 30_000 }).toBe(true);
   expect(await b.evaluate(() => (window as unknown as { __stayed: number }).__stayed)).toBe(42);
