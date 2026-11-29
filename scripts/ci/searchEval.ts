@@ -21,6 +21,8 @@ type Row = {
   none: number;
   /** The search's own short-horizon estimate per macro. */
   est: Record<string, number>;
+  /** Picks by search horizon (s): the macro, and with "no intent" allowed as a choice ('none'). */
+  by?: Record<string, { pick: string; pickN: string; noneEst: number }>;
 };
 
 const arg = (k: string, d?: string) => { const i = process.argv.indexOf('--' + k); return i > 0 ? process.argv[i + 1] : d; };
@@ -31,7 +33,8 @@ async function evaluate(): Promise<void> {
   const { searchNow, rollout, candidates } = await import('../../src/sim/bots/search');
   const setup = arg('setup', 'duel')!;
   const seeds = nums(arg('seeds', '1')!), at = nums(arg('at', '90,180,300')!);
-  const searchTicks = Math.round(Number(arg('search-sec', '4')) * 30), gtTicks = Math.round(Number(arg('gt-sec', '20')) * 30);
+  const horizons = nums(arg('search-sec', '4')!);
+  const searchTicks = Math.round(horizons[0] * 30), gtTicks = Math.round(Number(arg('gt-sec', '20')) * 30);
   const samples = Number(arg('gt-samples', '3')), nBots = Number(arg('bots', '2'));
   const out = arg('out');
   if (!out) throw new Error('searchEval: --out required');
@@ -52,6 +55,13 @@ async function evaluate(): Promise<void> {
         const t0 = performance.now();
         const r = searchNow(m, id, snap, { horizonTicks: searchTicks });
         const searchMs = performance.now() - t0;
+        const by: NonNullable<Row['by']> = {};
+        for (const h of horizons) {
+          const rh = h === horizons[0] ? r : searchNow(m, id, snap, { horizonTicks: Math.round(h * 30) });
+          const noneEst = rollout(m, id, snap, null, Math.round(h * 30), 0);
+          const bestEst = Math.max(...rh.scores.map((x) => x.mean));
+          by[h] = { pick: rh.intent.macro, pickN: noneEst > bestEst + 0.05 ? 'none' : rh.intent.macro, noneEst };
+        }
         const cands = candidates(snap, id, brain as never);
         const gt: Row['gt'] = {};
         for (const c of cands) {
@@ -62,7 +72,7 @@ async function evaluate(): Promise<void> {
         const none = Array.from({ length: samples }, (_, k) => rollout(m, id, snap, null, gtTicks, k)).reduce((a, b) => a + b, 0) / samples;
         const row: Row = {
           setup, seed, t: Math.round(snap.time), id, diff: diffs[i], rule: r.rule, search: r.intent.macro, searchMs: Math.round(searchMs), searchTicks: r.forkTicks,
-          gt, none, est: Object.fromEntries(r.scores.map((s) => [s.macro, s.mean])),
+          gt, none, est: Object.fromEntries(r.scores.map((s) => [s.macro, s.mean])), by,
         };
         rows.push(row);
         console.log(`seed ${seed} t=${row.t} @${id} ${row.diff}: rule ${row.rule} search ${row.search} · gt ${Object.entries(gt).map(([k, v]) => `${k} ${v.mean.toFixed(2)}`).join(' ')} · none ${none.toFixed(2)} · ${searchMs.toFixed(0)} ms`);
@@ -101,6 +111,25 @@ export function report(rows: Row[], eps = 0.05): string {
       `- search better than rule ${sWin} (${pc(sWin)}), worse ${rWin} (${pc(rWin)}), tie ${tie}; they differ on ${diff}, mean gain where they differ ${diff ? (dsum / diff).toFixed(3) : '—'}`,
       `- search wall time median ${ms[Math.floor(n / 2)]} ms, p90 ${ms[Math.floor(n * 0.9)]} ms; fork ticks median ${usable.map((r) => r.searchTicks).sort((a, b) => a - b)[Math.floor(n / 2)]}`,
       '');
+    // Every chooser (rule, search per horizon, search with "no intent" allowed, the brain alone) against the ground truth.
+    const hs = [...new Set(usable.flatMap((r) => Object.keys(r.by ?? {})))];
+    if (hs.length) {
+      const gtOf = (r: Row, k: string) => (k === 'none' ? r.none : r.gt[k]?.mean ?? NaN);
+      const ch: [string, (r: Row) => string][] = [['rule', (r) => r.rule!], ['brain alone', () => 'none'],
+        ...hs.flatMap((h) => [[`search ${h}s`, (r: Row) => r.by![h].pick], [`search ${h}s +none`, (r: Row) => r.by![h].pickN]] as [string, (r: Row) => string][])];
+      lines.push(`| chooser (${label}) | best (±${eps}) | mean regret | vs rule better/worse |`, '|---|---|---|---|');
+      for (const [name, f] of ch) {
+        let b = 0, reg = 0, w = 0, l = 0;
+        for (const r of usable) {
+          const all = [...Object.values(r.gt).map((g) => g.mean), r.none], best = Math.max(...all), v = gtOf(r, f(r)), vr = gtOf(r, r.rule!);
+          if (best - v < eps) b++;
+          reg += best - v;
+          if (v > vr + eps) w++; else if (vr > v + eps) l++;
+        }
+        lines.push(`| ${name} | ${pc(b)} | ${(reg / n).toFixed(3)} | ${w}/${l} |`);
+      }
+      lines.push('');
+    }
   }
   return lines.join('\n');
 }
