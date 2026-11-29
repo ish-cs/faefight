@@ -24,7 +24,8 @@ function setup() {
   const bindings = [shared, { bindings: [texBinding] }];
   const objectNode = { updateType: 'object' }, renderNode = { updateType: 'render' };
   const ro = { object: mesh, material: mesh.material, geometry: mesh.geometry, scene, getBindings: () => bindings, getNodeBuilderState: () => ({ updateNodes: [objectNode, renderNode] }) };
-  const check = () => gpu._nodes.needsRefresh(ro as never);
+  const needsRefresh = gpu._nodes.needsRefresh as unknown as (r: unknown) => number;
+  const check = () => needsRefresh(ro);
   const settle = () => { for (let i = 0; i < 4; i++) { frame.renderId++; check(); } };
   return { frame, calls, mesh, scene, tex, texBinding, check, settle, objectNode, renderNode };
 }
