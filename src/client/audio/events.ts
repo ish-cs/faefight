@@ -34,7 +34,9 @@ export type SoundId =
   /** Sudden death: a concrete doorway barrier slamming down (world/barriers.ts plays it as each bunker's slabs land). */
   | 'barrierSlam'
   /** A smoke grenade popping (pop + long hiss); a flashbang going off (engine.ts: map-wide, 2D with a floor when far; kind 'far'). */
-  | 'smokePop' | 'flashPop';
+  | 'smokePop' | 'flashPop'
+  /** Someone else's bullet passing close to your head (kind = WeaponKind): a supersonic snap + a short zip. */
+  | 'whizz';
 
 export type Cue = {
   sound: SoundId;
@@ -101,6 +103,27 @@ export function pieceSurface(kind: PieceKind): Surface {
     case 'scaffold': return 'hollow';
     default: return 'metal';
   }
+}
+
+/** A bullet passing within this many metres of the listener's head is heard going by. */
+export const NEAR_MISS = 2.6;
+
+/**
+ * Closest pass of the bullet path `from`→`to` to `ear` (the listener's head), when it comes within NEAR_MISS and
+ * the bullet actually got that far (it didn't stop more than 1 m short of you). Returns where it passed and how close.
+ */
+export function nearMiss(from: Vec3, to: Vec3, ear: Vec3): { pos: Vec3; d: number } | null {
+  const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z;
+  const len2 = dx * dx + dy * dy + dz * dz;
+  if (len2 < 1) return null;
+  const t = ((ear.x - from.x) * dx + (ear.y - from.y) * dy + (ear.z - from.z) * dz) / len2;
+  if (t <= 0) return null; // behind the shooter
+  const len = Math.sqrt(len2);
+  if (t > 1 && (t - 1) * len > 1) return null; // stopped short of you
+  const k = Math.min(1, t);
+  const pos = { x: from.x + dx * k, y: from.y + dy * k, z: from.z + dz * k };
+  const d = Math.hypot(ear.x - pos.x, ear.y - pos.y, ear.z - pos.z);
+  return d <= NEAR_MISS ? { pos, d } : null;
 }
 
 /** Horizontal distance to the nearest shoreline (0 = at the waterline). */
@@ -218,6 +241,7 @@ export class SoundDirector {
           // The echo of your predicted shot (shotPredict.ts) already played its bang; its impacts still sound.
           const own = d.by === this.humanId;
           if (!d.echo) out.push({ sound: 'shot', kind: d.weapon as WeaponKind, pos: own ? null : (d.from as Vec3), gain: own ? 1 : 0.9, own });
+          if (!own && me?.alive && d.weapon !== 'rocket') this.whizz(d, me, s, out);
           this.impacts(d, struck, s, out);
           break;
         }
@@ -478,6 +502,19 @@ export class SoundDirector {
         out.push({ sound: 'jump', kind: this.stepSurface(was.pos, s), pos: own ? null : { ...was.pos }, gain: own ? 0.45 : 0.7, own });
       }
     }
+  }
+
+  /** Near miss: the closest of the shot's pellets that went past your head (not into you: that's a hurt). */
+  private whizz(d: Record<string, unknown>, me: PlayerState, s: Snapshot, out: Cue[]) {
+    for (const e of s.events) if (e.type === 'hit' && e.data.target === me.id && e.data.by === d.by) return;
+    const ear = { x: me.pos.x, y: me.pos.y + PLAYER.eyeHeight, z: me.pos.z };
+    const from = d.from as Vec3;
+    let best: { pos: Vec3; d: number } | null = null;
+    for (const to of [d.to as Vec3, ...((d.tos as Vec3[] | undefined) ?? [])]) {
+      const m = to ? nearMiss(from, to, ear) : null;
+      if (m && (!best || m.d < best.d)) best = m;
+    }
+    if (best) out.push({ sound: 'whizz', kind: d.weapon as string, pos: best.pos, gain: 0.35 + 0.5 * (1 - best.d / NEAR_MISS) });
   }
 
   /** Underfoot, with grass and sand turned wet in the storm's rain. */

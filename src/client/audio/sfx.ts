@@ -439,6 +439,21 @@ function creak(k: Kit, out: AudioNode, t: number, peak: number): number {
 }
 
 /** Touching down after a fall: a low body thud plus the surface's own character. */
+/**
+ * A bullet going past your head. Rifle-class rounds: a dry supersonic snap (the shock wave) then the short
+ * falling zip of the round itself; pistol / smg / shotgun: just the zip, softer. Kept short and band-limited
+ * so it reads as "that was close", not as a sci-fi laser.
+ */
+function whizz(k: Kit, out: AudioNode, t: number, cue: Cue, p: number): number {
+  const heavy = cue.kind === 'rifle' || cue.kind === 'sniper';
+  if (heavy) {
+    noise(k, out, t, { type: 'highpass', freq: 2400 * p, dur: 0.006, peak: cue.kind === 'sniper' ? 0.9 : 0.6, attack: 0.0004 });
+    noise(k, out, t + 0.002, { type: 'bandpass', freq: 1400 * p, q: 1.2, dur: 0.03, peak: 0.25 });
+  }
+  const zip = cue.kind === 'shotgun' ? 0.06 : 0.11;
+  return noise(k, out, t + (heavy ? 0.004 : 0), { type: 'bandpass', freq: 4200 * p, freqEnd: 900, q: 4, dur: zip, peak: heavy ? 0.35 : 0.45, attack: 0.012 });
+}
+
 function land(k: Kit, out: AudioNode, t: number, cue: Cue): number {
   const p = jitter(k.rnd(), 0.08);
   noise(k, out, t, { type: 'lowpass', freq: 260 * p, dur: 0.12, peak: 0.9 });
@@ -552,6 +567,7 @@ export function playRecipe(k: Kit, out: AudioNode, t: number, cue: Cue, d: numbe
       return partials(k, out, t + 0.02, 3100 * p, 0.18, [[1, 1, 0.12], [1.83, 0.6, 0.08]]) + 0.02;
     }
     case 'land': return land(k, out, t, cue);
+    case 'whizz': return whizz(k, out, t, cue, p);
     case 'splash':
       noise(k, out, t, { type: 'bandpass', freq: 3000, dur: 0.25, peak: 0.3, attack: 0.01 });
       return noise(k, out, t, { type: 'lowpass', freq: 1500 * p, freqEnd: 400, dur: 0.5, peak: 0.8, attack: 0.01 });

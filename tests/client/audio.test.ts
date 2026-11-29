@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { emptyInventory } from '../../src/sim/economy';
 import { buildMap, buildMapDef } from '../../src/sim/map';
 import type { MatchEvent, MatchEventType, PieceState, PlayerState, Snapshot, Vec3 } from '../../src/sim/types';
-import { occlusion, pieceSurface, shoreDistance, SoundDirector, surfaceAt, type Cue } from '../../src/client/audio/events';
+import { nearMiss, occlusion, pieceSurface, shoreDistance, SoundDirector, surfaceAt, type Cue } from '../../src/client/audio/events';
 import {
   audibility, distanceCutoff, distanceGain, echoSend, heartbeatInterval, muffleCutoff, VoiceLimiter, waveLevel,
 } from '../../src/client/audio/voices';
@@ -359,5 +359,32 @@ describe('occlusion', () => {
     const outside = { x: inside.x + 30, y: inside.y, z: inside.z };
     expect(occlusion(inside, outside, [], map)).toBeGreaterThanOrEqual(1);
     expect(occlusion(outside, { ...outside, x: outside.x + 1 }, [], map)).toBe(0);
+  });
+});
+
+describe('near-miss whizz', () => {
+  const eye = (p: Vec3) => ({ x: p.x, y: p.y + 1.6, z: p.z });
+  it('nearMiss: passes close → where and how close; behind the shooter, stopped short or wide → null', () => {
+    const ear = { x: 0, y: 1.6, z: 0 };
+    const m = nearMiss({ x: -30, y: 1.6, z: 1 }, { x: 30, y: 1.6, z: 1 }, ear)!;
+    expect(m.d).toBeCloseTo(1);
+    expect(m.pos.x).toBeCloseTo(0);
+    expect(nearMiss({ x: -30, y: 1.6, z: 4 }, { x: 30, y: 1.6, z: 4 }, ear)).toBeNull(); // wide
+    expect(nearMiss({ x: -30, y: 1.6, z: 1 }, { x: -10, y: 1.6, z: 1 }, ear)).toBeNull(); // hit a wall 10 m short
+    expect(nearMiss({ x: -30, y: 1.6, z: 1 }, { x: -0.5, y: 1.6, z: 1 }, ear)).not.toBeNull(); // struck right beside you
+    expect(nearMiss({ x: 1, y: 1.6, z: 0 }, { x: 30, y: 1.6, z: 0 }, ear)).toBeNull(); // fired away from you
+  });
+  it('someone else\'s shot past your head whizzes (positional); your own shots and shots that hit you do not', () => {
+    const d = director();
+    const me = player(ME, at(0)), bot = player(BOT, at(-30));
+    const past = { by: BOT, weapon: 'rifle', from: eye(bot.pos), to: { ...eye(at(30)), z: eye(at(30)).z + 0.8 } };
+    d.update(snap(1, [me, bot]));
+    const cues = d.update(snap(1.1, [me, bot], [['shot', past]]));
+    const w = cues.find((c) => c.sound === 'whizz')!;
+    expect(w.kind).toBe('rifle');
+    expect(w.pos).not.toBeNull();
+    expect(sounds(d.update(snap(1.2, [me, bot], [['shot', { ...past, by: ME }]])))).not.toContain('whizz:rifle');
+    const hit = d.update(snap(1.3, [me, bot], [['shot', past], ['hit', { by: BOT, target: ME, amount: 20, pos: eye(me.pos) }]]));
+    expect(sounds(hit)).not.toContain('whizz:rifle');
   });
 });
