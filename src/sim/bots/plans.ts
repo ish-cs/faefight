@@ -164,7 +164,11 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   const deckCost = Math.max(0, needs.scaffolds + (needs.build?.scaffold ?? 0) - (inv.pieces.scaffold ?? 0)) * PIECES.scaffold.price;
   if (heals === 0 && (needs.medkits ?? 0) > 0 && room('medkit') && cash >= MEDKIT.price + deckCost) return 'medkit';
   // A hook for the crossing (needs.grapple: only out of spare cash, bots/bot.ts hookWant): never saved up for.
-  if (needs.grapple === 'cross' && !inv.grapples && room('grapple') && cash >= GRAPPLE.price) return 'grapple';
+  // Not into the last free slot while the decks still have none: the hook can't cross every gap alone, and a full
+  // hotbar then sold me no decks (mixed seed 60: a PRO with $2000 banked held the hook, no decks, no slot for any, and
+  // sat at its generator for 8 minutes).
+  const deckSlot = (inv.pieces.scaffold ?? 0) > 0 || free >= 2;
+  if (needs.grapple === 'cross' && !inv.grapples && deckSlot && room('grapple') && cash >= GRAPPLE.price) return 'grapple';
   if ((inv.pieces.scaffold ?? 0) < needs.scaffolds + (needs.build?.scaffold ?? 0) && room('scaffold')) return cash >= PIECES.scaffold.price ? 'scaffold' : null;
   // Otherwise right after the decks (before the seal kit): a strong player never heads out without one.
   if (heals === 0 && (needs.medkits ?? 0) > 0 && room('medkit') && cash >= MEDKIT.price) return 'medkit';

@@ -4,6 +4,10 @@ import { islandAt } from '../../src/sim/bots/nav';
 import { Match } from '../../src/sim/match';
 import { GRAPPLE } from '../../src/sim/constants';
 import { NO_INPUT } from '../../src/sim/types';
+import { nextPurchase, PLAIN_STYLE } from '../../src/sim/bots/plans';
+import { newPlayer } from '../../src/sim/player';
+import { syncFromInventory } from '../../src/sim/hotbar';
+import { v3 } from '../../src/sim/vec';
 import type { Difficulty, Snapshot } from '../../src/sim/types';
 
 /** Seeds of the 4-bot line-up below (PRO is player 1). */
@@ -126,4 +130,34 @@ describe('bots and the grappling hook', () => {
     expect(homeAt).not.toBeNull();
     expect(snap.players[0].deaths).toBe(0);
   }, 300_000);
+});
+
+describe('a crossing hook never takes the decks\' last slot (plans.ts nextPurchase)', () => {
+  // Mixed seed 60 (471 s freeze): a PRO with $2000 banked, one free hotbar slot and no decks bought the crossing hook
+  // into it; with no slot left for decks it could neither bridge the 18-deck gap nor buy for it, and sat at its
+  // generator for 8 minutes.
+  // Seed 60's hotbar: pistol, medkit, smoke, flash, metal, wood, sandbags, steel = 8 of 9 (no flash: 2 free).
+  const pro = (free: 1 | 2, scaffolds = 0) => {
+    const p = newPlayer(1, 'p', true, 0, v3());
+    p.inv.cash = 2000; p.inv.medkits = 1; p.inv.smokes = 2; p.inv.flashes = free === 1 ? 1 : 0;
+    p.inv.weapons.pistol = { mag: 12, spare: 24 }; p.equipped = 'pistol';
+    p.inv.pieces = { metal: 1, wood: 1, sandbags: 11, steel: 2, ...(scaffolds ? { scaffold: scaffolds } : {}) };
+    p.hotbar.fill(null);
+    syncFromInventory(p.hotbar, p.inv);
+    return p;
+  };
+  const needs = { scaffolds: 18, kit: 3, charge: false, medkits: 1, grapple: 'cross' as const };
+  test('one free slot, no decks: the decks first', () => {
+    const p = pro(1);
+    expect(p.hotbar.filter((x) => x === null).length).toBe(1);
+    expect(nextPurchase(p, needs, 'pro', PLAIN_STYLE)).toBe('scaffold');
+  });
+  test('two free slots, or decks already carried: the hook first, as before', () => {
+    const two = pro(2);
+    expect(two.hotbar.filter((x) => x === null).length).toBe(2);
+    expect(nextPurchase(two, needs, 'pro', PLAIN_STYLE)).toBe('grapple');
+    const decks = pro(2, 4);
+    expect(decks.hotbar.filter((x) => x === null).length).toBe(1); // the decks took the second free slot
+    expect(nextPurchase(decks, needs, 'pro', PLAIN_STYLE)).toBe('grapple');
+  });
 });
