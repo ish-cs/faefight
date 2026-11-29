@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { Bot } from '../../src/sim/bots/bot';
-import { lane, laneAt, landEdge, navNodes, nodeAt } from '../../src/sim/bots/nav';
+import { lane, laneAt, laneS, landEdge, navNodes, nodeAt } from '../../src/sim/bots/nav';
 import { preset } from '../../src/sim/bots/personality';
 import { Match } from '../../src/sim/match';
 import type { Physics } from '../../src/sim/physics';
@@ -129,5 +129,42 @@ describe('bots at the water\'s edge never drown (scripted)', () => {
       expect(hooked, `to node ${to}: never hooked`).toBe(true);
       expect(landedAt, `to node ${to}: never landed across`).toBeGreaterThanOrEqual(0);
     }
+  }, 120_000);
+
+  test('seam onto a crossing bridge: aiming at a rival, it strides a 1.25 m gap between decks at full speed, never in', async () => {
+    // ffa8 seed 1 (2026-11-29): a PRO bridging with its sights up (a rival in view: slower, no sprint) walked off its
+    // last deck short of a crossing bridge 1.25 m on (the lane counts a gap up to STEP_GAP as walkable) and drowned.
+    const { m, bot } = await setup('pro');
+    m.tick(new Map());
+    const nodes = navNodes(m.def.islands, m.def.center);
+    const l = lane(nodes, 0, 1), s0 = landEdge(nodes[0]) - 0.5, rot = yawOf(l.dir);
+    for (let i = 0; i < 3; i++) { const p = laneAt(l, s0 + 2 + 4 * i); m.debugPlacePiece('scaffold', v3(p.x, 2, p.z), rot, 2); }
+    // Deck ends at s0 + 12; a crossing deck (across the lane, 2 m along it) starts 1.25 m on, decks on to the far side.
+    const gapEnd = s0 + 12 + 1.25;
+    const c = laneAt(l, gapEnd + 1);
+    m.debugPlacePiece('scaffold', v3(c.x, 2, c.z), rot + Math.PI / 2, 2);
+    for (let s = gapEnd + 2 + 2; s < l.length - landEdge(nodes[1]) + 2; s += 4) { const p = laneAt(l, s); m.debugPlacePiece('scaffold', v3(p.x, 2, p.z), rot, 2); }
+    const far = nodes[1];
+    place(m, 2, v3(far.center.x, m.def.islands[1].groundY + 0.1, far.center.z));
+    m.debugGive(1, { pieces: { scaffold: 4 }, weapons: { rifle: { mag: 25, spare: 100 } } });
+    const start = laneAt(l, s0 + 10);
+    place(m, 1, v3(start.x, 2.25, start.z), l.dir);
+    const evs: MatchEvent[] = [];
+    let crossed = false, adsAtEdge = false;
+    for (let i = 0; i < 25 * 30 && !crossed; i++) {
+      playerOf(m, 2).hp = 100;
+      const s = m.tick(new Map());
+      evs.push(...s.events);
+      const p = s.players[0];
+      if (!p.alive) break;
+      const ps = laneS(l, p.pos);
+      if (ps > s0 + 11 && ps < gapEnd && playerOf(m, 1).ads) adsAtEdge = true;
+      if (ps > gapEnd + 0.5 && Math.abs(p.vel.y) < 0.05) crossed = true;
+    }
+    m.dispose();
+    void bot;
+    expect(drowned(evs)).toEqual([]);
+    expect(crossed, 'never got across the seam').toBe(true);
+    expect(adsAtEdge, 'sights stayed up over the seam').toBe(false);
   }, 120_000);
 });
