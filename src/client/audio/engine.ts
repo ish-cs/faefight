@@ -42,6 +42,9 @@ export type AudioStats = { state: string; played: number; dropped: number; activ
 const FLASH_NEAR = 30;
 export const VOICE_DUCK = 0.6;
 
+/** What the title ambience hears: on a cliff above the shore, nobody alive, no storm. */
+const TITLE_ENV: Env = { alive: false, hp: 100, inBunker: false, shoreDist: 12, inWater: false, storm: false };
+
 export class AudioSystem {
   /** Master volume / mute / bus levels mirror Settings → Audio (the store persists them). */
   volume = 0.8;
@@ -77,6 +80,8 @@ export class AudioSystem {
   private director = new SoundDirector();
   private listener: Vec3 = { x: 0, y: 0, z: 0 };
   private started = false;
+  /** Title screen (title/backdrop.ts): the sea and wind under the menu, no player to follow. */
+  private title = false;
   private nextAmbientAt = 0;
   private nextBeatAt = 0;
   private stats_ = { played: 0, bySound: {} as Record<string, number> };
@@ -353,6 +358,13 @@ export class AudioSystem {
     this.musicDir.setViewed(humanId);
   }
 
+  /**
+   * Title screen ambience on/off. While on, frame() (called by the title backdrop) starts the sea and wind loops once the
+   * context runs, i.e. after the first click or key press (browser autoplay rules), at a gentle shoreline level with a
+   * gull now and then. Respects the Ambience volume and mute like any ambience. A match's first snapshot takes over.
+   */
+  titleAmbience(on: boolean) { this.title = on; }
+
   /** Day/night (0 = night, 1 = day): gulls and clanks by day, crickets and owls at night. */
   setDaylight(k: number) { this.daylight = Math.min(1, Math.max(0, k)); }
 
@@ -512,6 +524,7 @@ export class AudioSystem {
 
   /** Feed every snapshot in order (events are per snapshot). */
   snapshot(s: Snapshot) {
+    this.title = false;
     const cues = this.director.update(s);
     this.mood = this.musicDir.update(s);
     if (!this.ctx || this.ctx.state !== 'running') return;
@@ -537,7 +550,8 @@ export class AudioSystem {
       l.setPosition(e[12], e[13], e[14]);
       l.setOrientation(-e[8], -e[9], -e[10], e[4], e[5], e[6]);
     }
-    if (this.started) this.environment(ctx, this.director.env);
+    if (this.title && !this.started) { this.started = true; this.startAmbient(ctx); } // fades in over ~1.5 s
+    if (this.started) this.environment(ctx, this.title ? TITLE_ENV : this.director.env);
     this.music?.tick();
   }
 
