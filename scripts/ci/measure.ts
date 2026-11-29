@@ -521,6 +521,10 @@ async function runOne(scenario: Scenario, seed0: number, paramsPath: string | nu
         if (by != null && by !== e.data.owner && e.t < SD) preSdSeals++;
       } else if ((e.type as string) === 'elimination') {
         if (e.data.by != null) { credited++; spoils += Number(e.data.spoils) || 0; const s = seats[(e.data.by as number) - 1]; if (s) s.elimsBy!++; }
+      } else if ((e.type as string) === 'trapped' || (e.type as string) === 'escaped') {
+        // Scratch (escape-rate measure, not for merge): trapped respawns and breakouts per seat.
+        const s = seats[(e.data.player as number) - 1] as unknown as Record<string, number> | undefined;
+        if (s) s[e.type as string] = (s[e.type as string] ?? 0) + 1;
       } else if ((e.type as string) === 'restock') {
         const s = seats[(e.data.player as number) - 1];
         if (s) s.restocks!++;
