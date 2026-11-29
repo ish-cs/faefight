@@ -356,6 +356,9 @@ export function openSettings(opts: { onClose?: () => void; tab?: Tab } = {}): { 
     section('Feedback');
     toggle('Damage numbers', 'Floating numbers over players you hit', 'set-dmgnums', () => g().damageNumbers, (x) => set((d) => { d.gameplay.damageNumbers = x; }));
     toggle('Island beacons', "A light beam in each player's colour over their bunker (thin and flickering while sealed)", 'set-beacons', () => g().islandBeacons, (x) => set((d) => { d.gameplay.islandBeacons = x; }));
+    section('HUD');
+    slider('HUD size', 'Scales the in-match HUD (it also shrinks by itself in small windows)', 'set-hud-scale', LIMITS.hudScale[0], LIMITS.hudScale[1], 0.05,
+      () => g().hudScale, (x) => set((d) => { d.gameplay.hudScale = x; }), (x) => `${Math.round(x * 100)}%`);
     section('Alerts');
     segmented('Generator alert', 'Soft ping + toast when your home generator reaches this', 'set-gen-alert', GEN_ALERT_PCTS,
       (x) => (x === 100 ? 'Full' : x === 0 ? 'Off' : `${x}%`), () => g().genAlertPct, (x) => set((d) => { d.gameplay.genAlertPct = x; }));

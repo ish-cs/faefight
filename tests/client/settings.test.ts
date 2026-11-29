@@ -130,3 +130,13 @@ describe('SettingsStore', () => {
     err.mockRestore();
   });
 });
+
+describe('HUD size', () => {
+  it('defaults to 100% and clamps to 75–125%', () => {
+    expect(defaultSettings().gameplay.hudScale).toBe(1);
+    expect(sanitizeSettings({ gameplay: { hudScale: 3 } }).gameplay.hudScale).toBe(1.25);
+    expect(sanitizeSettings({ gameplay: { hudScale: 0.1 } }).gameplay.hudScale).toBe(0.75);
+    expect(sanitizeSettings({ gameplay: { hudScale: 'x' } }).gameplay.hudScale).toBe(1);
+    expect(sanitizeSettings({ gameplay: {} }).gameplay.hudScale).toBe(1);
+  });
+});
