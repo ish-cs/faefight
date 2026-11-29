@@ -46,15 +46,17 @@ test('trapped respawn: the charge stored in the floor vault is pointed out and t
   await expect(page.getByText('E  Vault')).toBeVisible();
   await page.locator('canvas.game').focus();
   await page.keyboard.press('KeyE');
-  await expect(page.getByTestId('panel')).toBeVisible();
+  await expect(page.locator('.panel.open')).toBeVisible(); // (closePanel drops the 'panel' test id)
   await page.getByTestId(`vault-hot-${(await me()).hotbar.indexOf('charge')}`).click();
   await expect.poll(async () => { const m = await me(); return [m.inv.charges, m.vault.charges]; }).toEqual([0, 1]);
   await page.keyboard.press('Escape');
 
-  // Sealed in by the bot, then killed: the respawn countdown already mentions the stored charge.
+  // Killed, then sealed in by the bot while waiting to respawn (dying with the bunker already sealed is final): the
+  // respawn countdown already mentions the stored charge.
+  await dbg(page, 'kill', humanId, bot);
+  await expect.poll(async () => (await me()).alive).toBe(false);
   for (const door of [0, 1, 2]) await dbg(page, 'plugDoor', door, bot);
   await expect.poll(async () => (await snap()).sealed[island]).toBe(true);
-  await dbg(page, 'kill', humanId, bot);
   await expect(page.locator('.center-msg')).toContainText('Vault: 1 charge', { timeout: 10_000 });
 
   // Respawned trapped: BREAK OUT banner with the hint; the vault is in reach of the spawn.
@@ -65,7 +67,7 @@ test('trapped respawn: the charge stored in the floor vault is pointed out and t
   await expect(page.getByText('E  Vault')).toBeVisible();
   await page.locator('canvas.game').focus();
   await page.keyboard.press('KeyE');
-  await expect(page.getByTestId('panel')).toBeVisible();
+  await expect(page.locator('.panel.open')).toBeVisible(); // (closePanel drops the 'panel' test id)
   await page.getByTestId('vault-store-charge').click();
   await expect.poll(async () => { const m = await me(); return [m.inv.charges, m.vault.charges]; }).toEqual([1, 0]);
   await page.keyboard.press('Escape');
