@@ -17,6 +17,10 @@ test.describe('first launch', () => {
     await expect(card).toContainText('Seal every enemy bunker');
     await expect(card).toContainText('10 seconds');
     await expect(card.locator('select')).toHaveCount(0);
+    // The controls live here (the menu has no key strip): defaults shown as keycaps.
+    await expect(card.getByTestId('how-to-key-move')).toHaveText(/^WASD\s*Move$/);
+    await expect(card.getByTestId('how-to-key-scoreboard')).toContainText('Tab');
+    await expect(card.getByTestId('how-to-key-freePlace')).toContainText('Alt');
     await page.screenshot({ path: 'docs/screens/how-to-play.png' });
     await page.getByTestId('how-to-close').click();
     await expect(card).toHaveCount(0);
@@ -26,6 +30,7 @@ test.describe('first launch', () => {
     await page.reload();
     await expect(page.getByTestId('play-medium')).toBeVisible();
     await expect(card).toHaveCount(0);
+    await expect(page.locator('.menu .keys')).toHaveCount(0);
     await page.getByTestId('open-how-to').click();
     await expect(card).toBeVisible();
     await page.keyboard.press('Escape');

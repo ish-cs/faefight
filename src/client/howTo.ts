@@ -1,7 +1,8 @@
 import { LIFECYCLE, ROCKET } from '../sim/constants';
-import { activeKeymap, bindingLabel } from './keymap';
+import { ACTIONS, activeKeymap, bindingLabel, type Action } from './keymap';
 
-/** "How to play" card: the match loop in eight one-line steps. Opened from the menu, and once on a first launch. */
+/** "How to play" card: the match loop in eight one-line steps, plus the controls (from the live keymap, so rebinding shows).
+ * Opened from the menu, and once on a first launch. */
 
 const svg = (body: string) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
@@ -28,6 +29,32 @@ function steps(): { icon: keyof typeof ICON; title: string; text: string }[] {
     { icon: 'skull', title: 'Respawn', text: `Respawn takes ${LIFECYCLE.respawnSec} s; die with your bunker sealed and you are out for good.` },
     { icon: 'timer', title: 'Sealed in yourself?', text: `Sealed while dead? Respawn trapped and break out within ${LIFECYCLE.breakoutSec} seconds.` },
     { icon: 'storm', title: 'Sudden death', text: 'Barriers drop over every bunker doorway, no one respawns, and the storm closes in.' },
+  ];
+}
+
+/** Controls column: keycaps per action, first binding of each (follows rebinding). */
+function controls(): { id: string; keys: string[]; label: string }[] {
+  const k = (a: Action) => bindingLabel(activeKeymap(), a).split(' / ')[0];
+  const slots = ACTIONS.filter((a) => a.group === 'Hotbar').map((a) => k(a.id));
+  const slotText = slots.join('') === '123456789' ? '1–9' : slots.join(' ');
+  return [
+    { id: 'move', keys: (['forward', 'left', 'back', 'right'] as Action[]).map(k), label: 'Move' },
+    { id: 'sprint', keys: [k('sprint')], label: 'Sprint' },
+    { id: 'jump', keys: [k('jump')], label: 'Jump' },
+    { id: 'fire', keys: ['Click'], label: 'Fire / place / throw' },
+    { id: 'aim', keys: [k('aim')], label: 'Aim' },
+    { id: 'reload', keys: [k('reload')], label: 'Reload' },
+    { id: 'interact', keys: [k('interact')], label: 'Interact / shop' },
+    { id: 'slots', keys: [slotText, 'Wheel'], label: 'Pick hotbar slot' },
+    { id: 'drop', keys: [k('drop')], label: `Drop (Ctrl/Shift+${k('drop')}: stack)` },
+    { id: 'inventory', keys: [k('inventory')], label: 'Drag to reorder hotbar' },
+    { id: 'rotate', keys: [k('rotateLeft'), k('rotateRight')], label: 'Rotate piece' },
+    { id: 'freePlace', keys: [k('freePlace')], label: 'Free-place (hold)' },
+    { id: 'scoreboard', keys: [k('scoreboard')], label: 'Scoreboard (hold)' },
+    { id: 'chat', keys: [k('chat')], label: 'Chat' },
+    { id: 'emote', keys: [k('emote')], label: 'Emotes (hold)' },
+    { id: 'camera', keys: [k('camera')], label: 'First person' },
+    { id: 'mute', keys: [k('mute')], label: 'Mute' },
   ];
 }
 
@@ -63,11 +90,38 @@ export function openHowTo(onClose?: () => void) {
     li.append(icon, body);
     list.append(li);
   }
+  const keys = document.createElement('div');
+  keys.className = 'howto-controls';
+  keys.dataset.testid = 'how-to-controls';
+  const keysTitle = document.createElement('div');
+  keysTitle.className = 'howto-step-title';
+  keysTitle.textContent = 'Controls';
+  keys.append(keysTitle);
+  for (const c of controls()) {
+    const row = document.createElement('div');
+    row.className = 'howto-key';
+    row.dataset.testid = `how-to-key-${c.id}`;
+    const caps = document.createElement('span');
+    caps.className = 'howto-caps';
+    for (const label of c.keys) {
+      const cap = document.createElement('kbd');
+      cap.textContent = label;
+      caps.append(cap);
+    }
+    const what = document.createElement('span');
+    what.className = 'howto-key-label';
+    what.textContent = c.label;
+    row.append(caps, what);
+    keys.append(row);
+  }
+  const body = document.createElement('div');
+  body.className = 'howto-body';
+  body.append(list, keys);
   const done = document.createElement('button');
   done.className = 'btn primary howto-done';
   done.textContent = 'Got it';
   done.dataset.testid = 'how-to-close';
-  card.append(title, list, done);
+  card.append(title, body, done);
   overlay.append(card);
   document.body.append(overlay);
   open = overlay;

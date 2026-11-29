@@ -69,8 +69,12 @@ test('loading screens, settings (sensitivity + rebind jump) apply in a vs-bot ma
   expect(s.video.power).toBe('performance');
   expect(s.gameplay.screenShake).toBeCloseTo(0.4);
   expect(s.gameplay.cameraBob).toBe(false);
-  // The menu's key help follows the rebinding.
-  await expect(page.locator('.menu .keys')).toContainText('J jump');
+  // How to play's controls list follows the rebinding (the menu itself has no key strip).
+  await expect(page.locator('.menu .keys')).toHaveCount(0);
+  await page.getByTestId('open-how-to').click();
+  await expect(page.getByTestId('how-to-key-jump')).toHaveText(/^J\s*Jump$/);
+  await page.getByTestId('how-to-close').click();
+  await expect(page.getByTestId('how-to-play')).toHaveCount(0);
 
   // ---- match: loading screen with real phases, then the game ----
   await page.getByTestId('play-medium').click();

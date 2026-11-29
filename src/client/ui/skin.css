@@ -54,7 +54,6 @@
 .menu-settings { margin-top: 0; }
 /* Same secondary buttons (with the same icons) as the pause card. */
 .menu .menu-btns .btn { min-width: 170px; }
-.menu .keys { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--c-line); font-size: 12.5px; line-height: 1.75; color: var(--c-text-faint); }
 .qol-rejoin { font-weight: 600; border-radius: var(--r-sm); border: 0; border-left: 3px solid var(--c-teal); background: rgba(31, 201, 182, 0.1); }
 
 /* segmented controls: map picker, bot count, settings */
@@ -219,6 +218,24 @@
 .howto-step-title { font-family: var(--ff-display); font-weight: 800; font-size: 18px; letter-spacing: 0.04em; text-transform: uppercase; margin-bottom: 1px; }
 .howto-step-text { font-size: 14px; color: var(--c-text-dim); line-height: 1.4; }
 .howto-done { --btn-bg: var(--c-orange); --btn-bg-hover: var(--c-orange-hi); --btn-fg: var(--c-on-orange); --btn-ring: rgba(255, 255, 255, 0.18); background: var(--btn-bg); color: var(--btn-fg); border: 0; min-width: 150px; }
+/* Controls column beside the steps (stacks under them on narrow windows). */
+.howto { width: 1060px; }
+.howto-body { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 36px; margin-bottom: 20px; }
+.howto-body .howto-steps { margin: 0; }
+.howto-controls { display: flex; flex-direction: column; gap: 4px; padding-left: 28px; border-left: 1px solid var(--c-line); }
+.howto-controls .howto-step-title { margin-bottom: 4px; }
+.howto-key { display: grid; grid-template-columns: 104px minmax(0, 1fr); align-items: center; gap: 10px; font-size: 13px; color: var(--c-text-dim); }
+.howto-caps { display: flex; gap: 3px; }
+.howto-caps kbd {
+  display: inline-grid; place-items: center; min-width: 21px; height: 21px; padding: 0 6px; box-sizing: border-box; border-radius: var(--r-xs);
+  border: 1px solid var(--c-line-strong); border-bottom-width: 2px; background: var(--c-ink-950); color: var(--c-text);
+  font-family: var(--ff-display); font-size: 12px; font-weight: 800; letter-spacing: 0.03em; white-space: nowrap;
+}
+@media (max-width: 1100px) {
+  .howto-body { grid-template-columns: minmax(0, 1fr); gap: 22px; }
+  .howto-controls { padding: 18px 0 0; border-left: 0; border-top: 1px solid var(--c-line); display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); column-gap: 24px; }
+  .howto-controls .howto-step-title { grid-column: 1 / -1; }
+}
 
 /* ---- phone block ---- */
 .device-gate h1 { font-size: 66px; margin: 14px 0 14px; }

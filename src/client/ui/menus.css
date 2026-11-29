@@ -117,6 +117,8 @@ body.title-scene .menu::after { background: var(--noise), radial-gradient(120% 9
   display: flex; align-items: center; gap: var(--sp-2); min-height: 22px; margin: 0; font-weight: 600; color: var(--c-text-dim);
 }
 .menu .loading:empty { visibility: hidden; }
+/* Home card: the status line is its last row, so an empty one takes no room (no dead band under the panels). */
+.menu .home-card > .loading:empty { display: none; }
 .menu .loading[data-tone="busy"], .lobby-status[data-tone="busy"] { color: var(--c-yellow); }
 .menu .loading[data-tone="error"] { color: #ffb3ab; }
 .menu .loading[data-tone="busy"]::before, .lobby-status[data-tone="busy"]::before, .btn.is-busy::before {
@@ -134,8 +136,6 @@ body.title-scene .menu::after { background: var(--noise), radial-gradient(120% 9
 .menu .play .btn.diff.is-busy::before { top: 12px; right: 14px; }
 .menu .home-card.busy { cursor: progress; }
 
-.menu .home-card .keys { margin: 0; padding-top: 10px; text-align: center; font-size: var(--fs-xs); line-height: 1.7; }
-
 /* Short windows (laptops at 720): tighter. */
 @media (max-height: 800px) {
   .home-card { padding: 20px 26px 12px; gap: var(--sp-3); }
@@ -144,7 +144,6 @@ body.title-scene .menu::after { background: var(--noise), radial-gradient(120% 9
   .home-panel { padding: 13px 16px 14px; gap: 10px; }
   .menu .play .btn.diff { min-height: 70px; }
   .home-map .map-thumb { width: 88px; height: 50px; }
-  .menu .home-card .keys { padding-top: 6px; line-height: 1.55; }
 }
 /* Narrow: one column; header stacks. */
 @media (max-width: 860px) {
