@@ -38,11 +38,12 @@ const NOT_PLAIN = new Set(['texture', 'cubeTexture', 'cubeDepthTexture', 'storag
 let on = !perfOff('norgpack');
 const known = new Map<Node, string>(); // render-group uniform node → its input type, in first-seen order
 /**
- * The set each material got at its first build, reused for every later build of it (other passes, render contexts,
- * rebuilt render objects): a material's shader code then never depends on when it was rebuilt, so what the load-time
- * warm-up compiled is what is drawn later (a rebuild against a grown set would be a new pipeline: a mid-match hitch).
+ * The injected set is fixed per own-uniform signature (the render-group uniforms a shader uses itself) at the first
+ * build with that signature: a shader rebuilt later — another pass, a rebuilt render object, a cloned material (a
+ * body LOD made on a kill) — gets exactly the code the load-time warm-up compiled, not one against a grown set (a new
+ * pipeline mid-match: a killcam hitch). Cloned materials share their source's signature, so they share its set.
  */
-const perMaterial = new WeakMap<object, [Node, string][]>();
+const perSignature = new Map<string, [Node, string][]>();
 
 /**
  * CSMShadowNode.setup() → _setupFade() / _setupStandard() create the cascade-selection nodes (shadowFar, camera.near and
@@ -82,9 +83,9 @@ function pack(b: Builder) {
       if (!NOT_PLAIN.has(t)) known.set(n, t);
     }
   }
-  const mat = b.material as object;
-  let set = perMaterial.get(mat);
-  if (!set) perMaterial.set(mat, set = [...known]);
+  const sig = g.uniforms.map((u) => u.nodeUniform.node.id).sort((x, y) => x - y).join(',');
+  let set = perSignature.get(sig);
+  if (!set) perSignature.set(sig, set = [...known]);
   for (const [n, t] of set) {
     if (have.has(n)) continue;
     b.getUniformFromNode(n, t, stage, n.name || null);

@@ -46,14 +46,13 @@ describe('renderGroupPack', () => {
     expect(c.map((n) => n.id).sort()).toEqual([1, 2, 3]);
   });
 
-  it('a material keeps the set of its first build: a later rebuild compiles the same shader', async () => {
+  it('a shader keeps the set of its first build: a later rebuild or a cloned material compiles the same code', async () => {
     const { build } = await fakeGpu();
-    const mat = {};
     const cam = node(1), sun = node(2), fog = node(3);
-    expect(build([cam], mat).map((n) => n.id)).toEqual([1]);
+    expect(build([cam], {}).map((n) => n.id)).toEqual([1]);
     build([sun, fog]);
-    expect(build([cam], mat).map((n) => n.id)).toEqual([1]);
-    expect(build([cam]).map((n) => n.id).sort()).toEqual([1, 2, 3]);
+    expect(build([cam], {}).map((n) => n.id)).toEqual([1]);
+    expect(build([cam, sun]).map((n) => n.id).sort()).toEqual([1, 2, 3]);
   });
 
   it('never injects object-group, object-update, texture or buffer uniforms', async () => {
