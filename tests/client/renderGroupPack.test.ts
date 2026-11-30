@@ -25,8 +25,8 @@ async function fakeGpu() {
   const queue: N[][] = [];
   const frame = { updateNode: vi.fn() };
   const gpu = {
-    backend: { createNodeBuilder: () => fakeBuilder(queue.shift()!, built) },
-    _nodes: { nodeFrame: frame, updateGroup: vi.fn(() => true) },
+    backend: { isWebGPUBackend: true, createNodeBuilder: () => fakeBuilder(queue.shift()!, built) },
+    _nodes: { nodeFrame: frame, updateGroup: vi.fn((_b: unknown) => true) },
     contextNode: { needsUpdate: false },
   };
   installRenderGroupPack(gpu as unknown as THREE.WebGPURenderer);

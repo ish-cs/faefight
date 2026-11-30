@@ -29,7 +29,7 @@ type Builder = {
 };
 type Frame = { updateNode(n: Node): void };
 type Nodes = { nodeFrame: Frame; updateGroup(b: UniformsGroup): boolean };
-type Backend = { createNodeBuilder(o: unknown, r: unknown): Builder };
+type Backend = { isWebGPUBackend?: boolean; createNodeBuilder(o: unknown, r: unknown): Builder };
 
 /** cap on injected uniforms (each ≤ 64 B: a 4 KB worst case on top of three's own) */
 const CAP = 128;
@@ -87,6 +87,8 @@ function pack(b: Builder) {
 export function installRenderGroupPack(gpu: THREE.WebGPURenderer) {
   const priv = gpu as unknown as { backend?: Backend; _nodes?: Nodes; contextNode?: { needsUpdate: boolean } };
   const backend = priv.backend, nodes = priv._nodes;
+  // WGSL only: the WebGL2 fallback's GLSL builder lays out its uniform groups differently
+  if (backend && backend.isWebGPUBackend !== true) { console.info('[renderGroupPack] off (WebGL2 backend)'); return; }
   if (!backend || typeof backend.createNodeBuilder !== 'function' || !nodes || typeof nodes.updateGroup !== 'function' || !nodes.nodeFrame || !priv.contextNode) {
     console.warn('[renderGroupPack] three internals changed (no backend.createNodeBuilder / _nodes.updateGroup / contextNode): packing disabled');
     return;
