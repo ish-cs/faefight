@@ -4,6 +4,7 @@ import { clothFrame } from './world/cloth';
 import { windStrength } from './world/wind';
 import { installEmptySkip } from './world/emptySkip';
 import { installRefreshSkip } from './world/refreshSkip';
+import { installRenderGroupPack } from './world/renderGroupPack';
 import * as THREE from 'three/webgpu';
 import { GENERATOR_MAX_LEVEL, LIFECYCLE, PLAYER, WEAPONS } from '../sim/constants';
 import { PROP_HALF } from '../sim/physics';
@@ -194,6 +195,7 @@ export class Renderer {
     installBundleSubmit(r.gpu); // static bundle: staleness guard + placement (bundleSubmit.ts)
     installRefreshSkip(r.gpu);
     installEmptySkip(r.gpu);
+    installRenderGroupPack(r.gpu);
     // compressed PBR maps in place before any material samples them; the baked container + structures before the world builds
     await Promise.all([preloadPbr(r.gpu, loadQuality()), preloadContainerModel(), preloadStructureModel()]);
     r.characters.camera = r.camera;
