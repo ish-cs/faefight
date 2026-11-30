@@ -41,12 +41,49 @@ export function plugSpot(door: Doorway, kind: PieceKind, level: number): Vec3 {
 
 const plugZone = (door: Doorway) => add(door.center, scale(forward(door.yaw), 0.4));
 
+/**
+ * Per pieces list (a bot view's, built once per tick and shared by every bot in it): blocking pieces bucketed on a
+ * DOOR_CELL grid, and each doorway's answer once asked. Big maps have thousands of pieces and hundreds of doorways,
+ * and every rival's open doors were a full scan each. Same result as the scan (same filter, same order).
+ */
+const DOOR_CELL = 4;
+type DoorIndex = { grid: Map<number, PieceState[]>; order: Map<PieceState, number>; byDoor: Map<Doorway, PieceState[]> };
+const doorIndex = new WeakMap<PieceState[], DoorIndex>();
+const cellKey = (cx: number, cz: number) => (cx + 4096) * 8192 + (cz + 4096);
+function indexOf(pieces: PieceState[]): DoorIndex {
+  let ix = doorIndex.get(pieces);
+  if (!ix) {
+    const grid = new Map<number, PieceState[]>(), order = new Map<PieceState, number>();
+    pieces.forEach((p, i) => {
+      if (NON_BLOCKING.includes(p.kind)) return;
+      order.set(p, i);
+      const k = cellKey(Math.floor(p.pos.x / DOOR_CELL), Math.floor(p.pos.z / DOOR_CELL));
+      const l = grid.get(k);
+      if (l) l.push(p); else grid.set(k, [p]);
+    });
+    ix = { grid, order, byDoor: new Map() };
+    doorIndex.set(pieces, ix);
+  }
+  return ix;
+}
+
 /** Pieces in front of a doorway that could stand in a player's way, highest first. */
 export function doorPieces(pieces: PieceState[], door: Doorway): PieceState[] {
+  const ix = indexOf(pieces);
+  const hit = ix.byDoor.get(door);
+  if (hit) return hit;
   const z = plugZone(door);
-  return pieces
-    .filter((p) => !NON_BLOCKING.includes(p.kind) && dist2D(p.pos, z) <= (p.kind === 'container' ? 1.8 : 1.0))
-    .sort((a, b) => b.pos.y - a.pos.y);
+  const cx = Math.floor(z.x / DOOR_CELL), cz = Math.floor(z.z / DOOR_CELL);
+  const near: PieceState[] = [];
+  for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+    const l = ix.grid.get(cellKey(cx + dx, cz + dz));
+    if (l) for (const p of l) near.push(p);
+  }
+  // Back in the list's own order first, so ties in height sort exactly as the full scan did.
+  if (near.length > 1) near.sort((a, b) => ix.order.get(a)! - ix.order.get(b)!);
+  const out = near.filter((p) => dist2D(p.pos, z) <= (p.kind === 'container' ? 1.8 : 1.0)).sort((a, b) => b.pos.y - a.pos.y);
+  ix.byDoor.set(door, out);
+  return out;
 }
 
 export const doorBlocked = (pieces: PieceState[], door: Doorway) =>

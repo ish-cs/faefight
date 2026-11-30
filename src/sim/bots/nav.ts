@@ -379,14 +379,23 @@ export class WalkGrid {
 
 /** Pathing facts derived from a view; bridge scans are cached for `ttl` seconds. */
 export class Nav {
-  private cache = new Map<string, { at: number; f: Frontier }>();
+  private ownCache = new Map<string, { at: number; f: Frontier }>();
+  /** The frontier cache in use: the shared one on big maps (view.navShare), else my own. A getter, so a checkpoint
+   *  doesn't save the shared map once per bot. */
+  private get cache() { return this.view?.navShare?.frontiers ?? this.ownCache; }
   private view!: BotView;
   private nodeList: NavNode[] = [];
   private nodesFor: IslandLayout[] | null = null;
   private grids = new Map<number, WalkGrid>();
   private planned: { node: number; goal: Vec3; at: number; pts: Vec3[] } | null = null;
   /** Finished bridges between node pairs, memoised for the current tick. */
-  private bridges = new Map<number, Lane | null>();
+  private ownBridges = new Map<number, Lane | null>();
+  /** After my invalidate() on a big map: my own bridge memo for the rest of that tick (else the shared one). */
+  private privateBridgesAt = -1;
+  private get bridges() {
+    const sh = this.view?.navShare;
+    return sh && this.privateBridgesAt !== sh.tick ? sh.bridges : this.ownBridges;
+  }
   /** Flat (from, to) node pairs nearestLane looks along (begin). */
   private lanePairs: number[] = [];
   /** Per node, the nodes a bridge from it can reach (same rule; ascending). */
@@ -394,9 +403,12 @@ export class Nav {
 
   constructor(private readonly ttl = 0.5) {}
 
+  /** Shared scans (view.navShare) older than this were made before my last invalidate(): not trusted by me. */
+  private freshAfter = -1e9;
+
   begin(view: BotView) {
     this.view = view;
-    this.bridges.clear();
+    this.ownBridges.clear();
     if (this.nodesFor !== view.map) {
       this.nodesFor = view.map;
       this.nodeList = navNodes(view.map, view.centers ?? view.center?.island);
@@ -409,7 +421,10 @@ export class Nav {
         if (i !== j && (N.length <= 9 || dist2D(N[i].center, N[j].center) - N[i].radius - N[j].radius <= BIG_SPAN)) { this.lanePairs.push(i, j); this.adj[i].push(j); }
     }
   }
-  invalidate() { this.cache.clear(); }
+  invalidate() {
+    const sh = this.view?.navShare;
+    if (sh) { this.freshAfter = this.view.now; this.privateBridgesAt = sh.tick; this.ownBridges.clear(); } else this.ownCache.clear();
+  }
 
   /** Player islands, then the center island (if any). */
   get nodes(): NavNode[] { return this.nodeList; }
@@ -435,7 +450,7 @@ export class Nav {
   frontier(l: Lane): Frontier {
     const key = `${l.from}>${l.to}`;
     const hit = this.cache.get(key);
-    if (hit && this.view.now - hit.at < this.ttl) return hit.f;
+    if (hit && this.view.now - hit.at < this.ttl && hit.at >= this.freshAfter) return hit.f;
     const nodes = this.nodeList;
     let f: Frontier | null = null;
     for (let s = landEdge(nodes[l.from]) - 2; s <= l.length; s += SCAN_STEP) {

@@ -37,7 +37,11 @@ export type StormState = {
 export type StormCircle = { x: number; z: number; r: number };
 
 /** Where the ring closes in: the centre island (`r` = its land radius; 0 = open water, e.g. bare test maps). */
-export type StormCenter = { x: number; z: number; r: number; zones?: { x: number; z: number }[]; zoneR?: number };
+export type StormCenter = {
+  x: number; z: number; r: number; zones?: { x: number; z: number }[]; zoneR?: number;
+  /** Many-cluster maps: the farthest island centre from its cluster's centre (the cluster circle ends just past it). */
+  zoneIn?: number;
+};
 
 export function stormCenterOf(center: { center: { x: number; z: number }; radius: number } | null): StormCenter {
   return center ? { x: center.center.x, z: center.center.z, r: center.radius } : { x: 0, z: 0, r: 0 };
@@ -110,9 +114,10 @@ export function newStorm(map: IslandLayout[], c: StormCenter, startAt: number, s
     nextDamageAt: startAt + 1, nextStrikeAt: startAt + 3, strikes: [],
   };
   if (c.zones && c.zones.length > 1 && c.zoneR) {
-    // Cluster phase: each cluster's circle closes onto its centre (STORM.zoneEnd of its ring), then the one ring
-    // starts round every zone and squeezes the cluster winners onto the middle centre.
-    const zr1 = c.zoneR * STORM.zoneEnd;
+    // Cluster phase: each cluster's circle closes to just past its islands' centres (the outer half of every island is
+    // in the storm: a nudge inward, not a wipe), then the one ring starts round every zone and squeezes the cluster
+    // winners onto the middle centre.
+    const zr1 = Math.min(c.zoneR, (c.zoneIn ?? c.zoneR * 0.85) + STORM.zoneIslandPad);
     st.zones = c.zones.map((z) => ({ x: z.x, z: z.z }));
     st.zr0 = c.zoneR + STORM.startPad;
     st.zr1 = zr1;

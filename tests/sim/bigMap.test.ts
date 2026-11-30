@@ -45,9 +45,12 @@ describe('big maps (more than 10 players: many centres, many circles)', () => {
   it('the storm closes round each cluster first, then one ring onto the middle centre, never faster than a walk', () => {
     const d = buildMapDef(100, 'harbor', 3);
     const cs = mapCenters(d);
-    const c = { ...stormCenterOf(d.center), zones: cs.map((k) => ({ x: k.center.x, z: k.center.z })), zoneR: 151.4 };
+    const c = { ...stormCenterOf(d.center), zones: cs.map((k) => ({ x: k.center.x, z: k.center.z })), zoneR: 151.4, zoneIn: 129.4 };
     const st = newStorm(d.islands, c, 900, 3);
     expect(stormCircles(st, 900)).toHaveLength(10);
+    // The cluster phase ends with every island centre still inside its cluster's circle (a nudge, not a wipe).
+    const end = stormCircles(st, 900 + STORM.shrinkSec - 0.01);
+    for (const i of d.islands) expect(Math.hypot(i.center.x - end[i.cluster!].x, i.center.z - end[i.cluster!].z)).toBeLessThan(end[i.cluster!].r);
     expect(stormCircles(st, 900 + STORM.shrinkSec + 1)).toHaveLength(1);
     expect((st.r0 - st.rf) / stormShrinkSec(st)).toBeLessThanOrEqual(STORM.clusterSpeed + 1e-9);
     expect(stormRadius(st, 1e6)).toBe(stormFinalRadius(c));

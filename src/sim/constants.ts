@@ -334,8 +334,8 @@ export const STORM = {
   maxSpeed: 3,
   /** Many-cluster maps: after the cluster phase the one ring closes at most this fast (m/s), across water and all. */
   clusterSpeed: 2,
-  /** Many-cluster maps: each cluster's circle closes to this fraction of its radius in the cluster phase (shrinkSec). */
-  zoneEnd: 0.4,
+  /** Many-cluster maps: each cluster's circle closes to this far past its farthest island centre in the cluster phase (shrinkSec). */
+  zoneIslandPad: 4,
   finalRadius: 12,
   /** Big maps: the final circle holds at most this much of the centre island's land (an 8-player centre's). */
   bigFinalLand: 14,
