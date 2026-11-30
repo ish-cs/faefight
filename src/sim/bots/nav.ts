@@ -17,7 +17,9 @@ const LOOK = [0.4, 0.8];
 const EDGE = 0.25;
 /** How long safeDir keeps detouring to the same side. */
 const DETOUR_KEEP_SEC = 1.5;
-const DETOURS = [0.4, -0.4, 0.8, -0.8, 1.2, -1.2, 1.6, -1.6];
+// (The half-steps come last: tried only where every coarse step is blocked. Off a bridge's tip ~1.5 m short of the
+// shore the walk across has a ~14° window the coarse steps jump over: mixed ×120 seed 49, a PRO 7:47 to the end.)
+const DETOURS = [0.4, -0.4, 0.8, -0.8, 1.2, -1.2, 1.6, -1.6, 0.2, -0.2, 0.6, -0.6, 1.0, -1.0, 1.4, -1.4];
 /** Highest step the character controller climbs without jumping (autostep 0.3 m). */
 const STEP_UP = 0.35;
 /** A bridge's end this much above its island (a sandbag across it, ffa4-pro seed 5) is hopped onto (bot think(): hop). */
@@ -733,11 +735,43 @@ export class Nav {
   safeJump(dir: Vec3 | null, sprint: boolean): boolean {
     // Strict: solid ground under the whole arc (a hop is never worth crossing open water), and never off a deck
     // (they're 2 m wide: one bad hop and I'm swimming).
-    const me = this.view.self.pos;
-    const onDeck = this.view.pieces.some((p) => p.kind === 'scaffold' && Math.abs(p.pos.y + PIECES.scaffold.h - me.y) < 0.5 &&
+    return !this.onDeck(this.view.self.pos) && this.landsOnGround(dir, sprint, PLAYER.jumpVelocity, true);
+  }
+
+  /** On (or hanging over the edge of, within 0.4 m) a deck at about my height. */
+  private onDeck(me: Vec3): boolean {
+    return this.view.pieces.some((p) => p.kind === 'scaffold' && Math.abs(p.pos.y + PIECES.scaffold.h - me.y) < 0.5 &&
       Math.abs((me.x - p.pos.x) * dm.cos(p.rotY) - (me.z - p.pos.z) * dm.sin(p.rotY)) < PIECES.scaffold.w / 2 + 0.4 &&
       Math.abs((me.x - p.pos.x) * dm.sin(p.rotY) + (me.z - p.pos.z) * dm.cos(p.rotY)) < PIECES.scaffold.d / 2 + 0.4);
-    return !onDeck && this.landsOnGround(dir, sprint, PLAYER.jumpVelocity, true);
+  }
+
+  /**
+   * Standing at a deck's end: would a jump now toward `dir` clear the gap ahead and come down on land, body and all,
+   * no lower than a hurtful drop? (Not landing back on the deck itself: the arc has to pass over open floor first.)
+   * The walk across a short gap (STEP_GAP) is judged from a stride's start; from the very tip the body's edges are
+   * already over the gap and safeDir holds every heading, so the way on is a jump (mixed ×120 seed 49).
+   */
+  landsAcross(dir: Vec3, sprint: boolean): boolean {
+    const me = this.view.self;
+    if (this.view.groundAt(me.pos.x, me.pos.z) === null || !this.onDeck(me.pos)) return false;
+    let x = me.pos.x, z = me.pos.z, y = me.pos.y, vx = me.vel.x, vz = me.vel.z, vy = PLAYER.jumpVelocity, gap = false;
+    const speed = sprint ? PLAYER.sprint : PLAYER.walk, wx = dir.x * speed, wz = dir.z * speed;
+    for (let t = 0; t < 2; t += JUMP_STEP) {
+      const dx = wx - vx, dz = wz - vz, d = Math.hypot(dx, dz), step = MOVE.airAccel * JUMP_STEP;
+      if (d <= step) { vx = wx; vz = wz; } else { vx += dx / d * step; vz += dz / d * step; }
+      vy -= PLAYER.gravity * JUMP_STEP;
+      x += vx * JUMP_STEP; z += vz * JUMP_STEP; y += vy * JUMP_STEP;
+      const g = this.view.groundAt(x, z);
+      if (g === null) gap = true;
+      if (vy > 0) continue;
+      if (g !== null && y <= g + 0.05) {
+        if (!gap || this.deckUnder(v3(x, g, z)) || me.pos.y - g > MAX_DROP) return false;
+        return [[PLAYER.radius, 0], [-PLAYER.radius, 0], [0, PLAYER.radius], [0, -PLAYER.radius]]
+          .filter(([ox, oz]) => this.view.groundAt(x + ox, z + oz) !== null).length >= 3;
+      }
+      if (y < this.view.waterY + 0.2) return false;
+    }
+    return false;
   }
 
   /**
