@@ -4,7 +4,7 @@ import { addKind, canAdd, countOf, emptyHotbar, heldKinds, isGunItem, takeOut } 
 import { spawnYaw, type IslandLayout } from './map';
 import type { Physics } from './physics';
 import { refillStamina, STAMINA } from './movement';
-import { isSealed } from './seal';
+import { blocksNear, isSealed } from './seal';
 import { sealBlocker, sidesLeft } from './teams';
 import { restockFromVault } from './vault';
 import { newStorm, type StormCenter, type StormState } from './storm';
@@ -172,6 +172,7 @@ const sealCache = new WeakMap<MatchStateCore, { count: number; sum: number; byIs
 
 export function islandSealed(s: MatchStateCore, map: IslandLayout[], island: number): boolean {
   if (s.forcedSeal) return true;
+  if (map.length > BIG_SEAL_MAP) return bigIslandSealed(s, map, island);
   let sum = 0;
   for (const id of s.pieces.keys()) sum += id;
   let c = sealCache.get(s);
@@ -196,6 +197,26 @@ function withinWalls(isl: IslandLayout, pos: Vec3): boolean {
 }
 
 /** Pieces that count toward sealing this island's bunker: all but its owner's teammates' (teams.ts sealBlocker). */
+/**
+ * Big maps (100 islands, pieces going down every tick somewhere): cache per island until the set of pieces that can
+ * touch its bunker's seal grid (seal.blocksNear) changes, not until any piece anywhere does. Same answer.
+ */
+const BIG_SEAL_MAP = 10;
+const bigSealCache = new WeakMap<MatchStateCore, Map<number, { count: number; sum: number; sealed: boolean }>>();
+function bigIslandSealed(s: MatchStateCore, map: IslandLayout[], island: number): boolean {
+  const b = map[island].bunker;
+  const near = sealPieces(s, island).filter((p) => blocksNear(b, p));
+  let sum = 0;
+  for (const p of near) sum += p.id;
+  let c = bigSealCache.get(s);
+  if (!c) bigSealCache.set(s, (c = new Map()));
+  const hit = c.get(island);
+  if (hit && hit.count === near.length && hit.sum === sum) return hit.sealed;
+  const sealed = isSealed(b, near);
+  c.set(island, { count: near.length, sum, sealed });
+  return sealed;
+}
+
 export function sealPieces(s: MatchStateCore, island: number): PieceState[] {
   let owner: PlayerState | undefined;
   for (const p of s.players.values()) if (p.island === island) { owner = p; break; }

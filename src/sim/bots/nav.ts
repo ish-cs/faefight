@@ -387,6 +387,10 @@ export class Nav {
   private planned: { node: number; goal: Vec3; at: number; pts: Vec3[] } | null = null;
   /** Finished bridges between node pairs, memoised for the current tick. */
   private bridges = new Map<number, Lane | null>();
+  /** Flat (from, to) node pairs nearestLane looks along (begin). */
+  private lanePairs: number[] = [];
+  /** Per node, the nodes a bridge from it can reach (same rule; ascending). */
+  private adj: number[][] = [];
 
   constructor(private readonly ttl = 0.5) {}
 
@@ -397,6 +401,12 @@ export class Nav {
       this.nodesFor = view.map;
       this.nodeList = navNodes(view.map, view.centers ?? view.center?.island);
       this.grids.clear();
+      // Big maps: the node pairs a lane can matter for (no more than BIG_SPAN m of water apart); ≤9 nodes: all.
+      const N = this.nodeList;
+      this.lanePairs = [];
+      this.adj = N.map(() => []);
+      for (let i = 0; i < N.length; i++) for (let j = 0; j < N.length; j++)
+        if (i !== j && (N.length <= 9 || dist2D(N[i].center, N[j].center) - N[i].radius - N[j].radius <= BIG_SPAN)) { this.lanePairs.push(i, j); this.adj[i].push(j); }
     }
   }
   invalidate() { this.cache.clear(); }
@@ -527,8 +537,8 @@ export class Nav {
       for (let i = 0; i < n; i++) if (!done[i] && d[i] < Infinity && (u < 0 || d[i] < d[u])) u = i;
       if (u < 0 || u === b) break;
       done[u] = true;
-      for (let v = 0; v < n; v++) {
-        if (done[v] || v === u) continue;
+      for (const v of this.adj[u]) {
+        if (done[v]) continue;
         const w = d[u] + dist2D(this.nodeList[u].center, this.nodeList[v].center);
         if (w >= d[v] || !this.bridge(u, v)) continue;
         d[v] = w; prev[v] = u;
@@ -598,9 +608,8 @@ export class Nav {
     const deck = this.deckUnder(p);
     for (const filter of deck ? [true, false] : [false]) {
     if (best) break;
-    for (let i = 0; i < nodes.length; i++) for (let j = 0; j < nodes.length; j++) {
-      if (i === j) continue;
-      const l = this.lane(i, j);
+    for (let k = 0; k < this.lanePairs.length; k += 2) {
+      const l = this.lane(this.lanePairs[k], this.lanePairs[k + 1]);
       const s = laneS(l, p);
       if (s < 0 || s > l.length) continue;
       if (filter && Math.abs(l.dir.x * dm.sin(deck!.rotY) + l.dir.z * dm.cos(deck!.rotY)) < 0.9) continue;

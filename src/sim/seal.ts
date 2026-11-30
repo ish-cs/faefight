@@ -14,7 +14,7 @@ const inside = (f: Footprint, x: number, z: number) => {
 };
 
 /** Could this piece stop a player anywhere on this bunker's seal grid? (Walkable kinds, out-of-reach and off-band pieces can't.) */
-function blocksNear(bunker: Bunker, p: PieceState, margin = 0): boolean {
+export function blocksNear(bunker: Bunker, p: PieceState, margin = 0): boolean {
   if (p.kind === 'ramp' || p.kind === 'scaffold') return false;
   const s = PIECES[p.kind];
   // Skip pieces whose footprint can't reach the grid around this bunker.

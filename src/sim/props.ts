@@ -62,6 +62,8 @@ export type PropSimSave = {
 
 /** Canonical rebuild cadence (sim ticks): bounds a checkpoint's step log. */
 export const PROP_CANON_TICKS = 15;
+/** Big maps (more than BIG_PROPS props: 100 islands' worth): a rebuild is ~1400 bodies and every island's colliders, so less often. */
+const BIG_PROPS = 300, BIG_CANON_TICKS = 60;
 /** Zero-gravity, held-still steps that let a rebuilt world find its contact pairs. */
 const PRIME_STEPS = 12;
 
@@ -93,7 +95,11 @@ export class PropSim {
   private canon!: Canon;
   private log: Step[] = [];
 
+  /** Ticks between canonical rebuilds (PROP_CANON_TICKS; BIG_CANON_TICKS on big maps). */
+  private readonly canonTicks: number;
+
   constructor(private readonly physics: Physics, private readonly islands: IslandLayout[], center: CenterIsland, spawns: PropSpawn[], dt: number, centers?: CenterIsland[]) {
+    this.canonTicks = spawns.length > BIG_PROPS ? BIG_CANON_TICKS : PROP_CANON_TICKS;
     this.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
     this.world.timestep = dt;
     this.zones = propZones({ islands, center, centers });
@@ -305,7 +311,7 @@ export class PropSim {
       if (src) addPieces.push(shapeOf(id, src));
     }
     this.run({ now, waterY, players: new Float64Array(pl), pushes: this.physics.takePushes(), blasts, shots, addPieces, delPieces });
-    if (this.log.length >= PROP_CANON_TICKS) this.canonicalize();
+    if (this.log.length >= this.canonTicks) this.canonicalize();
   }
 
   /** Apply one recorded step (live ticks and checkpoint restores go through here alike). */
