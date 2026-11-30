@@ -107,7 +107,7 @@ export function surge(p: PlayerState, now: number, assist: boolean): void {
 export function resolveEliminations(
   s: MatchStateCore, led: ElimLedger, events: readonly MatchEvent[], now: number, sealedNow: (island: number) => boolean,
 ): MatchEvent[] {
-  const kills = new Map<number, { killer: number | null; bag: number | null }>();
+  const kills = new Map<number, { killer: number | null; bag: number | null; ev: MatchEvent }>();
   for (const e of events) {
     const d = e.data;
     if (e.type === 'hit' && typeof d.by === 'number' && d.by !== d.target) led.lastHit[d.target as number] = { by: d.by, at: e.t };
@@ -115,7 +115,7 @@ export function resolveEliminations(
     else if (e.type === 'kill') {
       const v = d.victim as number, p = s.players.get(v);
       const killer = typeof d.killer === 'number' ? d.killer : null;
-      kills.set(v, { killer, bag: typeof d.bag === 'number' ? d.bag : null });
+      kills.set(v, { killer, bag: typeof d.bag === 'number' ? d.bag : null, ev: e });
       // Player kills only: the breakout running out is a killer-less death that must not hide who killed them before.
       if (p && killer !== null && killer !== v) led.death[v] = { at: e.t, killer, sealed: sealedNow(p.island) };
     }
@@ -128,6 +128,12 @@ export function resolveEliminations(
     const k = kills.get(victim.id);
     const c = creditFor(victim, s.players, led, k?.killer ?? null, now, s.forcedSeal);
     delete led.death[victim.id];
+    // The breakout ran out (lifecycle: killer null, via 'seal'): the kill is the eliminator's too, so the kill feed and
+    // killcam name them (replay 4146f0: "Bean_74 died", killcam skipped). One kill for the one death; spoils stay below.
+    if (k && k.killer === null && k.ev.data.via === 'seal') {
+      if (c.by !== null) { k.ev.data.killer = c.by; s.players.get(c.by)!.kills++; }
+      else delete k.ev.data.via;
+    }
     if (c.by === null) {
       out.push({ t: now, type: 'elimination', data: { victim: victim.id, by: null, assists: [], how: c.how, spoils: 0, shares: [] } });
       continue;

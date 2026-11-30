@@ -429,6 +429,25 @@ describe('shopping with an empty gun', () => {
     expect(() => shoppingPlan(p, needs, 'hard')).not.toThrow();
   });
 
+  test('a plan the shop refuses warns once per (item, reason), not every plan (replay 4146f0: 72 warnings)', async () => {
+    const { shoppingPlan } = await import('../../src/sim/bots/plans');
+    const p = newPlayer(0, 'bot', true, 0, map[0].spawn);
+    p.inv.cash = 5000;
+    p.inv.weapons.pistol = { mag: 12, spare: 36 };
+    p.inv.weapons.smg = { mag: 30, spare: 90 };
+    const fill: PieceKind[] = ['wood', 'metal', 'steel', 'sandbags', 'scaffold', 'ramp', 'container'];
+    for (const k of fill) p.inv.pieces[k] = 1;
+    p.hotbar = ['pistol', 'smg', ...fill].slice(0, p.hotbar.length) as typeof p.hotbar;
+    expect(p.hotbar.includes(null)).toBe(false);
+    const warn = console.warn;
+    const warnings: string[] = [];
+    console.warn = (...a: unknown[]) => { warnings.push(a.join(' ')); };
+    try {
+      for (let i = 0; i < 5; i++) expect(shoppingPlan(p, { scaffolds: 0, kit: 0, charge: true }, 'pro').items).not.toContain('charge');
+    } finally { console.warn = warn; }
+    expect(warnings.filter((w) => w.includes('charge') && w.includes('Hotbar full')).length).toBeLessThanOrEqual(1);
+  });
+
   test('a full hotbar: no medkit / grenade / gun that the shop would refuse (no retry every tick)', async () => {
     const { nextPurchase, shoppingPlan } = await import('../../src/sim/bots/plans');
     const p = newPlayer(0, 'bot', true, 0, map[0].spawn);

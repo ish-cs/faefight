@@ -1832,6 +1832,8 @@ export class Bot {
       const price = PIECES.scaffold.price, k = this.scaffoldsTo(this.nav.nodeAt(me.pos), c.home.index);
       return { items: Array<ShopItem>(k).fill('scaffold'), covered: false, spent: k * price };
     }
+    // A slot to give up for a needed charge (chargeSlot): the charge is the plan until it's carried.
+    if (this.chargeSlot(c) !== null) return { items: ['charge'] as ShopItem[], covered: false, spent: CHARGE.price };
     return shoppingPlan(total, this.needs(c), this.difficulty, this.style);
   }
 
@@ -2748,6 +2750,8 @@ export class Bot {
     // Upgrades and gun locks sell only at my own shop.
     if (item && shop !== c.home.shop && isHomeOnly(item)) { this.buyBlockedUntil.set(item, now + BUY_BACKOFF_SEC); item = null; }
     if (!item || this.buyBlocked(item)) { this.nextScoreAt = now; return walk; }
+    // No slot for the charge yet: deckDrop gives one up first (each refused buy would count toward the backoff).
+    if (item === 'charge' && this.chargeSlot(c) !== null) return walk;
     if (this.difficulty === 'easy' && item in PIECES && item !== 'scaffold' && this.rng() < EASY_MISBUY && me.inv.cash >= PIECES.sandbags.price) item = 'sandbags';
     this.nextBuyAt = now + BUY_GAP[this.difficulty];
     return { ...walk, shop: item };
@@ -3802,15 +3806,31 @@ export class Bot {
     if (node < 0 || node === c.home.index) return null;
     const need = this.scaffoldsTo(node, c.home.index);
     if (need <= 0 || funds(me) < need * PIECES.scaffold.price || !this.shopSpot(c)) return null;
-    const n = this.needs(c);
-    const needed = new Set<HotbarItem>(Object.keys(n.build ?? {}) as PieceKind[]);
-    if (n.grapple === 'cross' || this.strandedSince !== null) needed.add('grapple');
-    if ((n.traps ?? 0) > 0) needed.add('trap');
-    return dropForHeal(me, this.P.heal, needed);
+    return dropForHeal(me, this.P.heal, this.keptKinds(this.needs(c)));
   }
 
   /**
-   * Drop deckSlot's item on reaching the shop (not before: the center's supply station would fill the slot again).
+   * A full hotbar keeping a needed charge out (a hard plug to blow, none carried, the cash, a shop): the least-wanted
+   * slot to give up for it (deckSlot's rule), or null. plan() buys the charge into it; deckDrop drops it at the counter.
+   * Replay 4146f0: a bot with 9/9 slots (pistol, smg, five kinds of pieces, grapple) had the charge buy refused 12 times.
+   */
+  private chargeSlot(c: Ctx): number | null {
+    const me = c.me;
+    if (me.inv.charges > 0 || me.hotbar.includes(null) || me.hotbar.includes('charge') || funds(me) < CHARGE.price || !this.shopSpot(c)) return null;
+    const n = this.needs(c);
+    return n.charge ? dropForHeal(me, this.P.heal, this.keptKinds(n)) : null;
+  }
+
+  /** Hotbar kinds my plans still want (never given up for a heal, decks or a charge). */
+  private keptKinds(n: Needs): Set<HotbarItem> {
+    const needed = new Set<HotbarItem>(Object.keys(n.build ?? {}) as PieceKind[]);
+    if (n.grapple === 'cross' || this.strandedSince !== null) needed.add('grapple');
+    if ((n.traps ?? 0) > 0) needed.add('trap');
+    return needed;
+  }
+
+  /**
+   * Drop deckSlot's (else chargeSlot's) item on reaching the shop (not before: the center's supply station would fill the slot again).
    * Runs with enemies in sight (the caller keeps it out of danger).
    */
   private deckDrop(c: Ctx): number | null {
@@ -3818,11 +3838,11 @@ export class Bot {
     if (now - this.lastHealDropAt < 5) return null;
     const shop = this.shopSpot(c);
     if (!shop || dist2D(me.pos, shop) > USE_RANGE + 2) return null;
-    const slot = this.deckSlot(c);
+    const deck = this.deckSlot(c), slot = deck ?? this.chargeSlot(c);
     if (slot === null) return null;
     this.lastHealDropAt = now;
     this.healDrops.push({ pos: clone(me.pos), t: now });
-    this.healNote = { t: now, text: `dropping ${me.hotbar[slot]} to make room for decks home` };
+    this.healNote = { t: now, text: `dropping ${me.hotbar[slot]} to make room for ${deck !== null ? 'decks home' : 'a charge'}` };
     return slot;
   }
 

@@ -80,7 +80,8 @@ async function siege(d: Difficulty, seed: number, params?: BotParams, victim: Di
     for (const e of snap.events) {
       if (e.type === 'hit' && e.data.target === 2 && e.data.by === 1) sieger++;
       if (e.type === 'hit' && e.data.target === 1 && e.data.by === 2 && p(2).breakoutUntil !== null) out++;
-      if (e.type === 'kill' && e.data.victim === 2 && e.data.killer === 1 && insideBunker(b, p(2).pos)) slitKill = true;
+      // A shot kill: the breakout running out is credited to the sealer too (via 'seal'), not a slit kill.
+      if (e.type === 'kill' && e.data.victim === 2 && e.data.killer === 1 && e.data.via !== 'seal' && insideBunker(b, p(2).pos)) slitKill = true;
     }
     if (ENV.SLIT_TRACE && snap.tick % 10 === 0) {
       const s = p(1), v = p(2);

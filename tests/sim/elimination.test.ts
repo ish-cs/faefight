@@ -55,6 +55,41 @@ describe('elimination credit', () => {
     expect(elims().map((e) => e.data)).toEqual([expect.objectContaining({ victim: 2, by: 1, assists: [3], how: 'trapped' })]);
   });
 
+  test('the breakout runs out → the kill is the eliminator\'s too, credited once (replay 4146f0: "died", no killcam)', async () => {
+    const { m, run, p, outside, seal, elims, events } = await setup();
+    outside();
+    run(0.2);
+    m.debugKill(2, 3);
+    run(1);
+    seal([3, 3, 1]); // player 1 closes it
+    const before = { 1: p(1).kills, 3: p(3).kills };
+    run(LIFECYCLE.respawnSec + LIFECYCLE.breakoutSec);
+    expect(p(2).eliminated).toBe(true);
+    const kills = events.filter((e) => e.type === 'kill' && e.data.victim === 2);
+    expect(kills.map((e) => e.data)).toEqual([
+      expect.objectContaining({ killer: 3 }), expect.objectContaining({ killer: 1, via: 'seal' }),
+    ]);
+    expect(elims().map((e) => e.data)).toEqual([expect.objectContaining({ victim: 2, by: 1, assists: [3], how: 'trapped' })]);
+    expect({ 1: p(1).kills, 3: p(3).kills }).toEqual({ 1: before[1] + 1, 3: before[3] });
+  });
+
+  test('the breakout runs out with nobody to credit (self-sealed) → still killer-less, no via', async () => {
+    const { m, run, p, outside, seal, elims, events } = await setup();
+    outside();
+    run(0.2);
+    m.debugKill(2, null);
+    run(1);
+    seal([2, 2, 2]);
+    const kills0 = [...state(m).players.values()].map((q) => q.kills);
+    run(LIFECYCLE.respawnSec + LIFECYCLE.breakoutSec);
+    expect(p(2).eliminated).toBe(true);
+    const last = events.filter((e) => e.type === 'kill' && e.data.victim === 2).at(-1)!.data;
+    expect(last.killer).toBeNull();
+    expect(last).not.toHaveProperty('via');
+    expect(elims().map((e) => e.data)).toEqual([expect.objectContaining({ victim: 2, by: null })]);
+    expect([...state(m).players.values()].map((q) => q.kills)).toEqual(kills0);
+  });
+
   test('killed during the breakout window → the killer at once; the sealer assists', async () => {
     const { m, run, p, seal, elims } = await setup();
     seal([1, 1, 1]); // victim at spawn, inside: trapped
