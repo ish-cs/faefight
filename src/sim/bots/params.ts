@@ -333,7 +333,8 @@ export type TrapTuning = { carry: Record<Difficulty, number>; rich: number; setS
  * - sneak: odds per turret (hashed) of walking up to it by a spot out of its line (a wall or cover between us).
  * - Endgame (endLeft or fewer players left of more, me included): a new turret is turtling, not pressing the attack (the last
  *   two sat on theirs past sudden death: ffa8-mixed decided 172 vs main 182 over seeds 1-400). endBuy: odds (rolled per
- *   90 s spell, hashed) that I still buy or set one then (good judgement: none). endPush: how much harder I go at enemy
+ *   90 s spell, hashed) that I still buy or set one then (good judgement: none; from 4 left, Hard too: decided 179 vs
+ *   170 with 3 left and Hard 0.15, main 182). endPush: how much harder I go at enemy
  *   turrets then: guard/engage range × (1 + endPush / 2), sealThrough and sneak at least endPush, one boom level up from
  *   0.5 (a rocket, grenade, charge sooner).
  */
@@ -689,7 +690,7 @@ export const TURRET_TUNING: TurretTuning = {
   renewHp: D(0, 0, 0, 60), setScore: 0.5, threatened: D(0, 0, 0, 1),
   counter: D(0, 1, 2, 2), easyShoot: 0.35, engageM: D(30, 32, 90, 90), routeRisk: 80, giveUpSec: 30,
   guardM: D(30, 45, 90, 90), sealThrough: D(1, 0.5, 1, 1), boom: D(1, 2, 3, 3), sneak: D(0, 0.3, 0.7, 1),
-  endLeft: 3, endBuy: D(1, 0.5, 0.15, 0), endPush: D(0, 0.5, 1, 1),
+  endLeft: 4, endBuy: D(1, 0.5, 0, 0), endPush: D(0, 0.5, 1, 1),
 };
 
 export const AIM_PARAMS: AimParams = {
