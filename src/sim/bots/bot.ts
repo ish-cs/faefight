@@ -452,6 +452,9 @@ export class Bot {
   answerNote: { t: number; text: string } | null = null;
   /** Out on a bridge (off every island) with no decks since (tipAct); the swim home when no walk back is left. */
   private tipSince: number | null = null;
+  /** The bridge end the tip rescue last walked toward, and one it was held short of (passed over until `until`). */
+  private tipNode: number | null = null;
+  private tipHeld: { node: number; until: number } | null = null;
   private tipSwim: Vec3 | null = null;
   /** A loot bag I've been walking to without getting closer (doLoot), and bags given up on that way until `until`. */
   private lootTry: { pos: Vec3; best: number; at: number; seen: number } | null = null;
@@ -856,7 +859,13 @@ export class Bot {
     if (dir && !dodge) dir = this.stormFence(me, view, dir);
     turned(was, dir, 'stormFence'); was = dir;
     if (dir) dir = this.nav.safeDir(dir);
+    // Held at a deck's end with every heading blocked (the body's edges already out over a short gap to the shore, a
+    // bridge nav counts finished): jump it when the arc comes down on land. Mixed ×120 seed 49: a PRO 7:47 to the end
+    // of the game on the tip of its finished bridge, every goal walking at the shore 1.5 m off.
+    const leap = !dir && !!was && !jump && Math.abs(me.vel.y) <= 0.05 && this.nav.landsAcross(was, true);
+    if (leap) { dir = was; jump = true; act = { ...act, sprint: true }; }
     turned(was, dir, 'safeDir'); was = dir;
+    if (leap) this.moveSrc = 'leap';
     // A low piece right in my way, nobody near (a sandbag across my bridge's start, ffa4-pro seed 5: 76 s pressed
     // into it): hop it, the way escape() hops one in a doorway. Nav counts a bridge end up to HOP_UP as walkable.
     // (On a deck too, which safeJump never hops from: the arc itself must come down on something solid.)
@@ -896,7 +905,7 @@ export class Bot {
     // Stuck means pushing and not moving; held back at an edge by safeDir isn't stuck (a hop there goes in the water).
     this.trackStuck(now, me, dir);
     // Only jump where the arc comes down on something solid (never sideways off a deck or an island edge).
-    if (jump && !hop && !this.nav.safeJump(dir, !!act.sprint)) jump = false;
+    if (jump && !hop && !leap && !this.nav.safeJump(dir, !!act.sprint)) jump = false;
     if (rope || grapple) jump = false; // a jump lets go of the rope
     if (rope && !grapple) {
       // On the rope: time the release, letting go near the anchor when the fling lands me on the ledge.
@@ -4258,11 +4267,17 @@ export class Bot {
     // Idle by what I actually did: a goal walk that safeDir held at the tip's edge last tick is no walk (mixed ×120 r7
     // seed 7: a PRO 498 s on a deckless tip, 'collect' pushing at the water, rivals 30-60 m off in sight the whole time).
     if ((act.dir && this.moveDir && now - this.tipWalkAt > 0.5) || act.build || act.shootAt || act.shop || now - this.tipSince < (c.enemy ? 4 * S : S)) return null;
-    let best: Vec3 | null = null, bestD = Infinity;
-    for (const n of this.nav.standNodes(me.pos)) {
+    // The nearest end; but one my last tip walk toward went nowhere (held at the deck's end: no way across from here
+    // that the walk or a jump finds) is passed over for a while, for the other end, back along the bridge.
+    if (this.tipNode !== null && !this.moveDir && now - this.tipWalkAt < S) this.tipHeld = { node: this.tipNode, until: now + 4 * S };
+    const held = this.tipHeld && now < this.tipHeld.until ? this.tipHeld.node : -1;
+    let best: Vec3 | null = null, bestD = Infinity, bestN: number | null = null;
+    const ends = this.nav.standNodes(me.pos), pick = ends.length > 1 ? ends.filter((n) => n !== held) : ends;
+    for (const n of pick) {
       const isl = this.nav.nodes[n], d = dist2D(isl.center, me.pos);
-      if (d < bestD) { bestD = d; best = v3(isl.center.x, isl.groundY, isl.center.z); }
+      if (d < bestD) { bestD = d; best = v3(isl.center.x, isl.groundY, isl.center.z); bestN = n; }
     }
+    this.tipNode = bestN;
     const walk = best ? this.goTo(best, isl0R(this.nav, best)) : null;
     this.tipWalkAt = now;
     if (walk?.dir) return { ...walk, sprint: true };
