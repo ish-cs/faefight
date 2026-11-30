@@ -73,3 +73,48 @@ test('vs bot /spectate: follow the bot, see its hotbar, gun, stamina and brain; 
   await expect(brain).toBeHidden();
   expect(errors, errors.join('\n')).toEqual([]);
 });
+
+test('vs bot /playas takes over the followed bot (its kit kept), /endgame starts sudden death, /flyspeed is saved', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto('/?debug=1');
+  await page.getByTestId('play-easy').click();
+  await expect(page.getByTestId('cash')).toHaveText(/\$\d+/, { timeout: 60_000 });
+  await page.locator('canvas.game').focus();
+  const say = async (text: string) => { await page.keyboard.press('Enter'); await page.keyboard.type(text); await page.keyboard.press('Enter'); };
+
+  // Not while playing.
+  await say('/playas');
+  expect(await dbg<number>(page, 'humanId')).toBe(1);
+
+  await say('/spectate');
+  await expect.poll(() => dbg<number>(page, 'humanId'), { timeout: 15_000 }).toBe(0);
+  await dbg(page, 'give', { cash: 777, grenades: 3 }, 2);
+  await page.keyboard.press('Digit2');
+  await expect.poll(async () => (await dbg<{ followId: number | null }>(page, 'spectator')).followId, { timeout: 10_000 }).toBe(2);
+  const before = (await dbg<Snap>(page, 'snapshot')).players.find((p) => p.id === 2)!;
+  expect(before.isBot).toBe(true);
+
+  await say('/playas');
+  await expect.poll(() => dbg<number>(page, 'humanId'), { timeout: 10_000 }).toBe(2);
+  await expect.poll(async () => (await dbg<Snap>(page, 'snapshot')).players.find((p) => p.id === 2)!.isBot, { timeout: 10_000 }).toBe(false);
+  // Our old player is still a bot, and the HUD is ours again (not watching).
+  expect((await dbg<Snap>(page, 'snapshot')).players.find((p) => p.id === 1)!.isBot).toBe(true);
+  await expect(page.locator('.hud')).not.toHaveClass(/watching/);
+  await expect(page.locator('[data-testid^="hotbar-slot-"][data-item="grenade"]')).toHaveCount(1, { timeout: 10_000 });
+  // We drive it now: walking forward moves it.
+  const p0 = (await dbg<Snap & { players: { pos: { x: number; z: number } }[] }>(page, 'snapshot')).players.find((p) => p.id === 2)!;
+  await page.keyboard.down('KeyW'); await page.waitForTimeout(1200); await page.keyboard.up('KeyW');
+  const p1 = (await dbg<Snap & { players: { pos: { x: number; z: number } }[] }>(page, 'snapshot')).players.find((p) => p.id === 2)!;
+  expect(Math.hypot((p1 as any).pos.x - (p0 as any).pos.x, (p1 as any).pos.z - (p0 as any).pos.z)).toBeGreaterThan(1);
+
+  await say('/endgame');
+  await expect.poll(async () => (await dbg<{ suddenDeath: boolean }>(page, 'snapshot')).suddenDeath, { timeout: 10_000 }).toBe(true);
+
+  await say('/flyspeed 30');
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('faefight.prefs.v1') ?? '{}').flySpeed)).toBe(30);
+  await say('/help');
+  expect(errors, errors.join('\n')).toEqual([]);
+});
