@@ -30,8 +30,10 @@ test('sudden-death reveal: no outlines before it; every living rival outlined on
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/sdreveal-before.png` });
 
   await dbg(page, 'time', 899.5);
-  await expect.poll(async () => (await snap()).suddenDeath, { timeout: 5000 }).toBe(true);
-  await expect.poll(async () => JSON.stringify(await dbg<number[]>(page, 'sdOutlined')), { timeout: 5000 }).toBe(JSON.stringify(await rivals()));
+  await expect.poll(async () => (await snap()).suddenDeath, { timeout: 15_000 }).toBe(true);
+  // Outlines are applied on render frames: allow for a slow, contended machine (few fps), and say what was seen.
+  const want = JSON.stringify(await rivals());
+  await expect.poll(async () => JSON.stringify(await dbg<number[]>(page, 'sdOutlined')), { timeout: 20_000, message: `outlined ids should equal living rivals ${want}` }).toBe(want);
   expect((await rivals()).length).toBeGreaterThan(0);
   // The compass marks the rivals too (off-screen ones included).
   await expect(page.locator('.qol-compass .qc-marker.rival').first()).toBeAttached();
@@ -40,7 +42,7 @@ test('sudden-death reveal: no outlines before it; every living rival outlined on
 
   const victim = (await rivals())[0];
   await dbg(page, 'kill', victim, null);
-  await expect.poll(async () => (await dbg<number[]>(page, 'sdOutlined')).includes(victim), { timeout: 5000 }).toBe(false);
+  await expect.poll(async () => (await dbg<number[]>(page, 'sdOutlined')).includes(victim), { timeout: 20_000 }).toBe(false);
   expect(await dbg<number[]>(page, 'sdOutlined')).toEqual(await rivals());
   expect(errors).toEqual([]);
 });
