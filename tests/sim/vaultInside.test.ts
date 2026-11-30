@@ -219,7 +219,8 @@ describe('bots and the vault inside the bunker', () => {
     expect(nextPurchase(p, needs, 'hard', { ...PLAIN_STYLE, buildFirst: true })).toBe('charge');
     expect(nextPurchase(p, needs, 'hard', PLAIN_STYLE)).toBe('charge');
     expect(nextPurchase(p, { ...needs, stashCharge: false }, 'hard', PLAIN_STYLE)).toBe('scaffold');
-    expect(VAULT.stashAt.hard).toBeLessThanOrEqual(450);
+    // (stashAt gates the funds a stash needs in total; the surplus rule above decides when. r3's 700 kept decided games.)
+    expect(VAULT.stashAt.hard).toBeLessThanOrEqual(700);
     // Kit still to buy and cash tight: the essentials first, no charge.
     p.inv.pieces.metal = 0;
     expect(nextPurchase(p, needs, 'hard', PLAIN_STYLE)).toBe('scaffold');
