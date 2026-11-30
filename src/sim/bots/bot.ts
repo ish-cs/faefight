@@ -785,9 +785,10 @@ export class Bot {
       look = r;
       fire = r.ready && r.onTarget && gunReady(foeDist) && !scratch && !across && !this.burstRest(now, me, foeDist);
       // (Not while getting away, building or closing in: those shots go out on the move.)
-      // In a trade (they've hit me lately) the feet keep moving: a moving body is the harder one to track.
+      // Only when the fight is what I'm doing (a chore or a trip doesn't stop for a potshot), and not in a trade (they've
+      // hit me lately): a moving body is the harder one to track.
       const plant = (me.equipped === 'rifle' || me.equipped === 'smg' || me.equipped === 'pistol') && foeDist >= g.longM && !hittingMe &&
-        this.goal !== 'disengage' && this.goal !== 'storm' && this.goal !== 'cover' && !act.build && !act.approach && this.healHideAt === null;
+        this.goal === 'fight' && !act.build && !act.approach && this.healHideAt === null;
       if (plant && r.ready && gunReady(foeDist) && !scratch && !across) this.plantFor = now;
       if (fire && plant && Math.hypot(me.vel.x, me.vel.z) > PLANT_SPEED) fire = false;
       // A long shot I'd likely miss (gunSkill.minHit) isn't worth the round or my position, unless they're on me.
@@ -2672,6 +2673,8 @@ export class Bot {
     if (s <= 0 || pressure < UNDER_FIRE_MIN) return s;
     const J = this.P.drive.underFire[this.difficulty];
     if (!(J > 0)) return s;
+    // Answering it: cover from the shooter (when it's up) gains like shooting back does, so the two keep their order.
+    if (g === 'cover') return s + J * pressure * UNDER_FIRE_ANSWER;
     if (g === 'fight') {
       const by = this.mem.lastHurtBy;
       return by !== null && this.answering(c.view, by) ? s + J * pressure * UNDER_FIRE_ANSWER : s;
