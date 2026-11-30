@@ -705,7 +705,7 @@ export const WEAPON: WeaponParams = { holdSec: 0.6, rocketHoldSec: 2.5, threatM:
 export const VAULT: VaultParams = {
   medkits: D(0, 1, 2, 2), scaffolds: D(0, 0, 0, 0), keep: D(0, 0, 40, 40), buy: D(0, 0, 1, 1), carry: D(400, 400, 25, 25), bankMin: 80,
   upgradeAt: D(Infinity, 500, 200, 100), upgradeScore: 0.75, upgradeNear: 0.3, healSlot: 1,
-  stashCharge: D(0.15, 0.45, 0.85, 1), stashMed: D(0.1, 0.35, 0.8, 1), stashAt: D(1400, 1000, 700, 600), stashScore: 0.8,
+  stashCharge: D(0.15, 0.45, 0.85, 1), stashMed: D(0.1, 0.35, 0.8, 1), stashAt: D(900, 650, 450, 400), stashScore: 0.8,
   grabSec: D(2.5, 1.2, 0.4, 0),
 };
 

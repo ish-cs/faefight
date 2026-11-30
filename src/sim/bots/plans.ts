@@ -161,6 +161,11 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   // A ramp in the pocket for fights (skilled players): cheap, never saved up for.
   for (const [k, n] of Object.entries(needs.combatKit ?? {}) as [PieceKind, number][])
     if ((inv.pieces[k] ?? 0) < n && room(k) && cash >= PIECES[k].price) return k;
+  // A charge to keep in the vault for a trapped respawn (VaultParams.stashCharge: needs.stashCharge is on only once
+  // funds reach stashAt): before the building pieces and the decks, never saved up for (it leaves the hotbar again at
+  // the vault). Replay 7430d6: turtles bought metal / scaffolds every visit and a bot wanting 28 decks never had
+  // $250 + their price spare: no bot stored one in 730 s.
+  if (needs.stashCharge && inv.charges === 0 && room('charge') && cash >= CHARGE.price) return 'charge';
   if (style.buildFirst) { const b = buildPurchase(inv, needs, room); if (b) return cash >= PIECES[b].price ? b : null; }
   // The first heal before bridging gear when the cash covers the decks too (it never holds up a crossing).
   const heals = inv.medkits + (inv.potions.healPotion ?? 0);
@@ -170,9 +175,6 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   if ((inv.pieces.scaffold ?? 0) < needs.scaffolds + (needs.build?.scaffold ?? 0) && room('scaffold')) return cash >= PIECES.scaffold.price ? 'scaffold' : null;
   // Otherwise right after the decks (before the seal kit): a strong player never heads out without one.
   if (heals === 0 && (needs.medkits ?? 0) > 0 && room('medkit') && cash >= MEDKIT.price) return 'medkit';
-  // A charge to keep in the vault for a trapped respawn (VaultParams.stashCharge), once the decks and a heal are in
-  // hand: never saved up for (it leaves the hotbar again at the vault).
-  if (needs.stashCharge && inv.charges === 0 && room('charge') && cash >= CHARGE.price + deckCost) return 'charge';
   // The medkit to store beside it (VaultParams.stashMed): bought here too, so the stash trip carries both.
   if (needs.stashMed && heals > 0 && inv.medkits < 2 && room('medkit') && cash >= MEDKIT.price + deckCost) return 'medkit';
   // One smoke (then one flash) right after the first heal, when the decks are paid for too: cheap, never saved up for

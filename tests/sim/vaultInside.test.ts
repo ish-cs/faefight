@@ -1,10 +1,12 @@
 import { describe, expect, test } from 'vitest';
-import { CHARGE, ECONOMY, LIFECYCLE, MAP, PIECES, PLAYER } from '../../src/sim/constants';
+import { CHARGE, ECONOMY, LIFECYCLE, MAP, MEDKIT, PIECES, PLAYER } from '../../src/sim/constants';
+import { nextPurchase, PLAIN_STYLE } from '../../src/sim/bots/plans';
+import { newPlayer } from '../../src/sim/player';
 import { buildMapDef, VAULT_HALF, withinWalls, type IslandLayout, type MapTemplate } from '../../src/sim/map';
 import { Match } from '../../src/sim/match';
 import { Physics } from '../../src/sim/physics';
 import { freeSpawnSpot } from '../../src/sim/lifecycle';
-import { atOwnVault } from '../../src/sim/vault';
+import { atOwnVault, vaultUpgradePrice } from '../../src/sim/vault';
 import { VAULT, withParams } from '../../src/sim/bots/params';
 import { Bot } from '../../src/sim/bots/bot';
 import { NO_INPUT, type Difficulty, type PieceKind, type PlayerInput, type Snapshot } from '../../src/sim/types';
@@ -185,20 +187,55 @@ describe('bots and the vault inside the bunker', () => {
   for (const d of ['hard', 'pro'] as Difficulty[]) {
 
     // This life's stash rolls forced on (Hard rolls 0.85 / 0.8 per life; the tier test below checks the chances):
-    // the test is about the trips, not the dice.
-    test(`${d}: rich at home, buys a charge and a medkit and stores them in the vault`, async () => {
+    // the test is about the trips, not the dice. With cash banked the respawn restock buys the loadout's medkits
+    // (VaultParams.buy), so no medkit is stored: it would only be pulled out at the respawn and put back (replay 7430d6).
+    test(`${d}: rich at home, buys a charge and stores it in the vault; no medkit churn while the restock covers it`, async () => {
       const P = withParams({ [`vault.stashCharge.${d}`]: 1, [`vault.stashMed.${d}`]: 1 });
       const m = await Match.create(bots(d), { makeBot: (id, diff, rng) => new Bot(id, diff, rng, undefined, P) });
       for (let i = 0; i < 30; i++) m.tick(new Map());
       m.debugGive(1, { cash: 5000 });
       let snap = m.tick(new Map());
       const me = () => snap.players.find((p) => p.id === 1)!;
-      for (let i = 0; i < 30 * 90 && !(me().vault.charges > 0 && me().vault.medkits > 0); i++) snap = m.tick(new Map());
+      for (let i = 0; i < 30 * 90 && !(me().vault.charges > 0); i++) snap = m.tick(new Map());
       expect(me().vault.charges).toBe(1);
-      expect(me().vault.medkits).toBe(1);
+      for (let i = 0; i < 30 * 20; i++) snap = m.tick(new Map());
+      expect(me().vault.cash).toBeGreaterThan(VAULT.medkits[d] * MEDKIT.price);
+      expect(me().vault.medkits).toBe(0);
       m.dispose();
     });
   }
+
+  // Turtles (buildFirst) bought metal / scaffolds on every visit and a bot wanting 28 decks never had $250 + their
+  // price spare: once funds reach stashAt the charge comes first (replay 7430d6: no bot stored one in 730 s).
+  test('the stash charge comes before a turtle\'s building pieces and the decks', () => {
+    const p = newPlayer(1, 'p', false, 0, v3());
+    p.inv.weapons.smg = { mag: 30, spare: 90 };
+    p.equipped = 'smg';
+    p.inv.cash = 450;
+    const needs = { scaffolds: 28, kit: 3, charge: false, stashCharge: true, build: { metal: 6 } };
+    expect(nextPurchase(p, needs, 'hard', { ...PLAIN_STYLE, buildFirst: true })).toBe('charge');
+    expect(nextPurchase(p, needs, 'hard', PLAIN_STYLE)).toBe('charge');
+    expect(nextPurchase(p, { ...needs, stashCharge: false }, 'hard', PLAIN_STYLE)).toBe('scaffold');
+    expect(VAULT.stashAt.hard).toBeLessThanOrEqual(450);
+  });
+
+  // Replay 7430d6: a Hard bot bought vault Lv2 for $250 at ~$530 and later died sealed in with no charge stored.
+  test('the vault upgrade waits until the breakout charge is stored (or its price is spare too)', async () => {
+    const P = withParams({ 'vault.stashCharge.hard': 1 });
+    const m = await Match.create(bots('hard'), { makeBot: (id, diff, rng) => new Bot(id, diff, rng, undefined, P) });
+    const bot = (m as unknown as { bots: Map<number, Bot> }).bots.get(1)!;
+    const snap = m.tick(new Map());
+    const me = structuredClone(snap.players.find((p) => p.id === 1)!);
+    me.inv.medkits = 1;
+    const price = vaultUpgradePrice(1)!;
+    me.vault.cash = 0; me.inv.cash = price + VAULT.upgradeAt.hard + 30;
+    expect(bot.wantsVaultUpgrade(me)).toBe(false);
+    me.vault.charges = 1;
+    expect(bot.wantsVaultUpgrade(me)).toBe(true);
+    me.vault.charges = 0; me.inv.cash += CHARGE.price;
+    expect(bot.wantsVaultUpgrade(me)).toBe(true);
+    m.dispose();
+  });
 
   test('every tier may store and grab; tiers differ in how often and how fast', () => {
     const v = VAULT;

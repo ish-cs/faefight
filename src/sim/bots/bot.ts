@@ -2183,13 +2183,14 @@ export class Bot {
         if (!this.vaultOpen(c) && !vaultSpec(me).remote) return 0;
         if (c.on !== home.index) return Math.max(this.bankAway(c), this.bankRisk(c));
         if (view.suddenDeath || this.stormPrep(view)) return 0;
-        // Rich (discipline.bankTripAt): bank before anything risky.
-        const risk = this.bankRisk(c);
-        if (risk > 0) return risk;
         // A charge / medkit to keep in the vault for a trapped respawn (VaultParams.stashCharge): a trip into the bunker.
-        // (Heading out: put it in first, it is no use in my pocket over there.)
+        // (Heading out: put it in first, it is no use in my pocket over there.) Bought off my island, it goes in on the
+        // next visit home.
         const leavingNow = c.reach || (me.inv.pieces.scaffold ?? 0) >= this.scaffoldsNeeded(c);
         const stash = this.vaultOpen(c) && this.stashDeposit(c) ? this.P.vault.stashScore + (leavingNow ? 0.3 : 0) - dist2D(me.pos, home.vault) / 200 : 0;
+        // Rich (discipline.bankTripAt): bank before anything risky (the same trip puts the stash in).
+        const risk = this.bankRisk(c);
+        if (risk > 0) return Math.max(risk, stash);
         // Death insurance: before heading out, leave enough in the vault to rebuy a gun after a death.
         const leavingSoon = c.reach || ((me.inv.pieces.scaffold ?? 0) > 0 && (me.inv.pieces.scaffold ?? 0) >= this.scaffoldsNeeded(c));
         if (leavingSoon && this.insuranceDue(me) > 0 && !(c.enemy && c.enemyDist < 8)) return Math.max(0.8, stash);
@@ -2808,14 +2809,26 @@ export class Bot {
     let room = vaultSpec(me).storage - itemUnits(me.vault);
     const out: { charges?: number; medkits?: number } = {};
     if (this.stashOn(me, 'charge') && me.vault.charges === 0 && me.inv.charges > 0 && room > 0 && this.blockers(c).length === 0) { out.charges = 1; room--; }
-    if (this.stashOn(me, 'medkit') && me.vault.medkits === 0 && me.inv.medkits >= 2 && room > 0) out.medkits = 1;
+    if (this.stashOn(me, 'medkit') && this.stashMedUseful(me) && me.vault.medkits === 0 && me.inv.medkits >= 2 && room > 0) out.medkits = 1;
     return out.charges || out.medkits ? out : null;
   }
 
   /** Buy a charge (or a medkit) to keep in the vault: stashing is on, none stored, and funds (carried + banked) reach stashAt. */
   private stashBuy(me: PlayerState, kind: 'charge' | 'medkit'): boolean {
     const stored = kind === 'charge' ? me.vault.charges : me.vault.medkits;
+    if (kind === 'medkit' && !this.stashMedUseful(me)) return false;
     return stored === 0 && me.inv.cash + me.vault.cash >= this.P.vault.stashAt[this.difficulty] && this.stashOn(me, kind);
+  }
+
+  /**
+   * Is a stored medkit worth a trip? Not when the respawn restock covers it anyway: it buys my loadout's medkits with
+   * vault cash (VaultParams.buy, Hard/PRO), so a stored one only gets pulled out at the respawn and put back after
+   * (replay 7430d6: 5 deposits of the same medkit, no use).
+   */
+  private stashMedUseful(me: PlayerState): boolean {
+    const v = this.P.vault, d = this.difficulty;
+    // (Carried cash counts: a trip that stores the medkit banks it too.)
+    return !(v.medkits[d] > 0 && v.buy[d] >= 0.5 && me.vault.cash + me.inv.cash >= v.medkits[d] * MEDKIT.price);
   }
 
   /** Thinking ahead this life about keeping a charge / medkit in the vault (VaultParams.stashCharge / stashMed, rolled once per life). */
@@ -2870,7 +2883,10 @@ export class Bot {
     // a vault trip started and dropped).
     if (healStock(me.inv.cash + me.vault.cash, this.difficulty, this.P.heal) > 0 && hpHealsHeld(me) === 0) return false;
     const price = vaultUpgradePrice(vaultLevel(me));
-    return price !== null && funds(me) >= price + this.P.vault.upgradeAt[this.difficulty];
+    // The breakout charge first (VaultParams.stashCharge): none stored or carried, its price stays spare too (replay
+    // 7430d6: a Hard bot bought vault Lv2 for $250 at ~$530, then died sealed in with no charge).
+    const charge = this.stashOn(me, 'charge') && me.vault.charges === 0 && me.inv.charges === 0 ? CHARGE.price : 0;
+    return price !== null && funds(me) >= price + this.P.vault.upgradeAt[this.difficulty] + charge;
   }
 
   /** Grab the center island's gold (and free pieces, when they fit). */
