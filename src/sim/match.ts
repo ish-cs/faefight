@@ -57,7 +57,7 @@ const SIGHT_RANGE = 120;
  * crack give them away), line of sight and smoke permitting. Their tracers count too, however far they came from.
  */
 const ATTACKER_SEC = 3;
-const ATTACKER_SIGHT = 260;
+const ATTACKER_SIGHT = 120;
 /** How long hits/tracers stay in a bot's short-term memory, and how long the kill feed is. */
 const RECENT_SEC = 4;
 const FEED_SEC = 30;
@@ -985,7 +985,7 @@ export class Match implements MatchApi {
       genLevels: [...this.s.genLevels],
       sealed: [...this.sealed],
       hurt: this.hits.filter((h) => h.target === self.id).map(({ t, by, amount }) => ({ t, by, amount })),
-      shots: this.shots.filter((s) => s.by !== self.id && (dist(s.from, eye) <= SIGHT_RANGE || dist(s.to, eye) <= 4)),
+      shots: this.shots.filter((s) => s.by !== self.id && dist(s.from, eye) <= SIGHT_RANGE),
       feed: [...this.feed],
       // Only bags I'd take something from: crate ammo for a gun I own, nothing a full hotbar can't hold, not my own
       // drop while its pickup delay runs (canPickUp).
