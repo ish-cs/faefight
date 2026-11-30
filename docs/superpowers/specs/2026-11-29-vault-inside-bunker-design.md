@@ -35,6 +35,12 @@ loss, but a fast, prepared one can grab a stored charge and blow the seal inside
   escape (blast the plug, hide on the far side). The stash medkit is bought right after the stash charge, and a stash
   trip is not "idle banking" (not halved), so it isn't lost to the bridge. The per-life rolls use their own rng stream
   (like aim / heal / gaze), so the stash never shifts the bot's other random rolls.
+- **Round 4 (user's game, replay 7430d6: no bot stored a charge in 730 s):** once funds (carried + banked) reach
+  stashAt (Easy $900 / Medium $650 / Hard $450 / PRO $400) the stash charge is bought before a turtle's building pieces
+  and the decks, at whichever shop the bot uses; it goes in on the next visit home (a rich bank trip carries it too). The
+  vault upgrade waits until a charge is stored (or its price is spare as well). No stored medkit while the respawn
+  restock buys the loadout's medkits with vault cash (Hard/PRO): it was pulled out at each respawn and put back.
+  Vault panel: the cash fields step by $25; a note says stored items beyond the refill amounts stay in the vault.
 - Old replays play back on their own build (the replay header carries `build`, same as every earlier map change).
 
 ## Approaches considered
