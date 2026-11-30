@@ -294,7 +294,8 @@ export class QolHud {
     show(this.net, false);
     const tc = hudRoot.querySelector('.tc');
     if (tc) tc.prepend(this.compass.root); else { console.warn('[qol] HUD top-centre not found; compass on its own'); hudRoot.append(this.compass.root); }
-    hudRoot.append(this.ammo, this.net);
+    hudRoot.append(this.ammo);
+    (hudRoot.querySelector('.tr') ?? hudRoot).append(this.net); // the top-right column (hud.ts), never over the fps / minimap
     this.alerts = new AlertHud(hudRoot, (c) => act.play(c));
     netStatus.online = opts.online;
     netStatus.isHost = opts.isHost;
