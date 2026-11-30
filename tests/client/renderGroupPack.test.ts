@@ -8,10 +8,10 @@ const node = (id: number, groupNode: unknown = renderGroup, type = 'float', upda
   ({ id, groupNode, isUniformNode: true, updateType, getInputType: () => type });
 
 /** Minimal stand-in for three's WGSLNodeBuilder: a 'render' uniforms group and getUniformFromNode adding to it. */
-function fakeBuilder(nodes: N[], built: N[][]) {
+function fakeBuilder(nodes: N[], built: N[][], mat?: object) {
   const group = { groupNode: renderGroup, uniforms: nodes.map((n) => ({ nodeUniform: { node: n } })) as U[] };
   return {
-    material: {}, uniformGroups: { render: group } as Record<string, typeof group>, bindings: { vertex: { render: [group] }, fragment: {} },
+    material: mat ?? {}, uniformGroups: { render: group } as Record<string, typeof group>, bindings: { vertex: { render: [group] }, fragment: {} },
     getUniformFromNode(n: N) { group.uniforms.push({ nodeUniform: { node: n } }); },
     buildCode() { built.push(group.uniforms.map((u) => u.nodeUniform.node)); },
   };
@@ -22,15 +22,15 @@ async function fakeGpu() {
   vi.resetModules();
   const { installRenderGroupPack } = await import('../../src/client/world/renderGroupPack');
   const built: N[][] = [];
-  const queue: N[][] = [];
+  const queue: [N[], object | undefined][] = [];
   const frame = { updateNode: vi.fn() };
   const gpu = {
-    backend: { isWebGPUBackend: true, createNodeBuilder: () => fakeBuilder(queue.shift()!, built) },
+    backend: { isWebGPUBackend: true, createNodeBuilder: () => { const [n, m] = queue.shift()!; return fakeBuilder(n, built, m); } },
     _nodes: { nodeFrame: frame, updateGroup: vi.fn((_b: unknown) => true) },
     contextNode: { needsUpdate: false },
   };
   installRenderGroupPack(gpu as unknown as THREE.WebGPURenderer);
-  const build = (nodes: N[]) => { queue.push(nodes); (gpu.backend.createNodeBuilder as (o: unknown, r: unknown) => { buildCode(): void })(null, null).buildCode(); return built.at(-1)!; };
+  const build = (nodes: N[], mat?: object) => { queue.push([nodes, mat]); (gpu.backend.createNodeBuilder as (o: unknown, r: unknown) => { buildCode(): void })(null, null).buildCode(); return built.at(-1)!; };
   return { gpu, build, frame };
 }
 
@@ -44,6 +44,16 @@ describe('renderGroupPack', () => {
     expect(b.map((n) => n.id).sort()).toEqual([1, 2, 3]);
     const c = build([sun]);
     expect(c.map((n) => n.id).sort()).toEqual([1, 2, 3]);
+  });
+
+  it('a material keeps the set of its first build: a later rebuild compiles the same shader', async () => {
+    const { build } = await fakeGpu();
+    const mat = {};
+    const cam = node(1), sun = node(2), fog = node(3);
+    expect(build([cam], mat).map((n) => n.id)).toEqual([1]);
+    build([sun, fog]);
+    expect(build([cam], mat).map((n) => n.id)).toEqual([1]);
+    expect(build([cam]).map((n) => n.id).sort()).toEqual([1, 2, 3]);
   });
 
   it('never injects object-group, object-update, texture or buffer uniforms', async () => {
