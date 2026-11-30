@@ -142,6 +142,8 @@ const REDUCED_MOTION = typeof matchMedia === 'function' && matchMedia('(prefers-
  * half a dozen live animations on one node, each ticked every frame though only the newest shows.
  */
 const lastAnim = new WeakMap<HTMLElement, Animation>();
+/** Shortest gap between two restarts of a hit flash (Hud.flash). */
+const FLASH_GAP_MS = 100;
 const restart = (e: HTMLElement, kf: Keyframe[], o: KeyframeAnimationOptions) => {
   lastAnim.get(e)?.cancel();
   lastAnim.set(e, e.animate(kf, o));
@@ -301,6 +303,8 @@ export class Hud {
   private chargeShown = -2;
   private scope = el('div', 'scope');
   private damage = el('div', 'damage-flash');
+  /** When each hit flash last restarted (rate limit, see flash). */
+  private flashAt = new WeakMap<HTMLElement, number>();
   private endScreen = el('div', 'end-screen');
   private fps = el('div', 'fps');
   /** Shift+F3 perf detail under the counter (frame/GPU ms, draw calls, triangles, governor rung). */
@@ -1007,6 +1011,13 @@ export class Hud {
 
   private flash(node: HTMLElement, kind: keyof typeof HUD_FX) {
     const f = HUD_FX[kind];
+    // Hit flashes restart at most every 100 ms: a sentry turret hits ~14 times a second, and each restart of the
+    // full-screen damage flash repaints it (the eye can't tell the difference at that rate).
+    if (kind === 'damage' || kind === 'hurt') {
+      const now = performance.now();
+      if (now - (this.flashAt.get(node) ?? -Infinity) < FLASH_GAP_MS) return;
+      this.flashAt.set(node, now);
+    }
     restart(node, f.kf, f.o);
     // Can't afford: the cash also blinks red (its ::after tint).
     if (kind === 'deny' && node === this.cash) node.animate([{ opacity: 0.55 }, { opacity: 0.55, offset: 0.3 }, { opacity: 0 }], { duration: 600, easing: 'ease-out', pseudoElement: '::after' });
