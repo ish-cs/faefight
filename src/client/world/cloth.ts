@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { abs, float, fract, min, mix, positionLocal, sin, step, time, uniform, uv, vec3, vertexColor } from 'three/tsl';
+import { abs, float, fract, min, mix, positionLocal, renderGroup, sin, step, time, uniform, uv, vec3, vertexColor } from 'three/tsl';
 import type { StaticBatch } from './geo';
 import { mat } from './geo';
 import { mats } from './materials';
@@ -14,9 +14,12 @@ import { WIND_DIR, WIND_X, WIND_Z } from './wind';
  * (the hoist / the windsock's mouth) → 1 at the free end; uv.y in 0..1 = a flag, 2..3 = a windsock.
  */
 
-/** Eased wind strength (1 = breeze, wind.ts STORM_WIND in the storm) and the flutter level (0 in the power saver). */
-const strengthU = uniform(1);
-const flutterU = uniform(1);
+/**
+ * Eased wind strength (1 = breeze, wind.ts STORM_WIND in the storm) and the flutter level (0 in the power saver).
+ * Global, changing between frames → renderGroup (refreshSkip.ts: a frozen mesh's object-group uniforms are not refreshed).
+ */
+const strengthU = uniform(1).setGroup(renderGroup);
+const flutterU = uniform(1).setGroup(renderGroup);
 let target = 1;
 
 /** Per frame: ease toward `strength` over a few seconds; `saver` drops the fast flutter (slow sway stays). */
