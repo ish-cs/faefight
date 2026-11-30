@@ -39,5 +39,6 @@ export default defineConfig({
     }) }] }] },
     ...(CI ? { trace: 'retain-on-failure' as const } : {}),
   },
-  webServer: { command: `pnpm vite --port ${port} --strictPort`, url: `http://localhost:${port}`, reuseExistingServer: false, timeout: 120_000 },
+  // VITE_MATCH_SEED: every e2e match uses seed 1 (same bot names, layout and bots each run); players get a random one.
+  webServer: { command: `pnpm vite --port ${port} --strictPort`, url: `http://localhost:${port}`, reuseExistingServer: false, timeout: 120_000, env: { VITE_MATCH_SEED: '1' } },
 });
