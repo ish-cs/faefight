@@ -182,11 +182,14 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   // surplus (STASH_SLACK). Short of it: the usual order below, the charge on a later, richer visit.
   if (needs.stashCharge && inv.charges === 0 && room('charge')) {
     const healFirst = heals === 0 && (needs.medkits ?? 0) > 0 && room('medkit');
-    const smokeFirst = !style.buildFirst && !rifleFirst && !inv.smokes && (needs.smokes ?? 0) > 0 && room('smoke');
+    // (The smoke's price stays spare for a turtle / a rifle saver too, who buy it later: seed 12, a turtle PRO's charge
+    // took the cash its smoke would have had after the kit.)
+    const smokeWant = !inv.smokes && (needs.smokes ?? 0) > 0 && room('smoke');
+    const smokeFirst = smokeWant && !style.buildFirst && !rifleFirst;
     const kitShort = Math.max(0, needs.kit - (sealKit(inv) - reservedBagPlugs(inv, needs)));
     const kitPiece: PieceKind = style.steel || needs.steel ? 'steel'
       : difficulty !== 'easy' || style.metal ? 'metal' : 'wood';
-    const reserve = (healFirst ? MEDKIT.price : 0) + (smokeFirst ? SMOKE.price : 0) + kitShort * PIECES[kitPiece].price
+    const reserve = (healFirst ? MEDKIT.price : 0) + (smokeWant ? SMOKE.price : 0) + kitShort * PIECES[kitPiece].price
       + Math.min(deckCost, STASH_DECKS * PIECES.scaffold.price);
     if (cash - reserve >= CHARGE.price * (1 + STASH_SLACK[difficulty]))
       return healFirst ? 'medkit' : smokeFirst ? 'smoke' : 'charge';
