@@ -341,6 +341,7 @@ export class World {
     this.fire.setQuality(this.sky.quality);
     this.fire.update(Math.min(0.05, dt), this.sky.camera);
     this.hazards?.update(now, this.pieceFx.particles);
+    this.sky.followInteriors(this.sky.camera.position.x, this.sky.camera.position.z);
     this.sky.render(); // cascaded shadows follow the camera themselves
   }
 }

@@ -256,8 +256,11 @@ export class Grass {
   update(cam: THREE.Vector3, feet: THREE.Vector3[]) {
     if (!this.root.visible) return;
     const p = PRESET[this.quality];
+    // Big matches: the MAX_PUSHERS feet nearest the camera bend the grass (the rest are too far to see it).
+    const near = feet.length <= MAX_PUSHERS ? feet
+      : [...feet].sort((a, b) => Math.hypot(a.x - cam.x, a.z - cam.z) - Math.hypot(b.x - cam.x, b.z - cam.z));
     for (let i = 0; i < MAX_PUSHERS; i++) {
-      const f = feet[i];
+      const f = near[i];
       if (f) this.pushers[i].value.set(f.x, f.y, f.z, 1);
       else this.pushers[i].value.set(1e6, -100, 1e6, 0);
     }

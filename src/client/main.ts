@@ -976,7 +976,7 @@ async function watchBots(d: Difficulty, count: number, choice: MapChoice, menu: 
   const settings = sanitizeSettings({ ...loadPrefs().settings, teamMode: 0 }); // free-for-all: teams would hand everyone a side to root for
   console.info(`[main] watch bots: ${n} ${d} bots on ${map}`);
   const backend = workerBackend(() => ({
-    setup: { players: Array.from({ length: n }, (_, i) => ({ name: `${BOT_NAMES[i % BOT_NAMES.length]}${i >= BOT_NAMES.length ? ` ${Math.floor(i / BOT_NAMES.length) + 1}` : ''} (${d})`, isBot: true, difficulty: d })), map, settings },
+    setup: { players: Array.from({ length: n }, (_, i) => ({ name: `${botName(i)} (${d})`, isBot: true, difficulty: d })), map, settings },
     humanId: 0,
   }), null);
   let game: Game | null = null;
@@ -997,6 +997,14 @@ async function watchBots(d: Difficulty, count: number, choice: MapChoice, menu: 
   });
 }
 const BOT_NAMES = ['Ash', 'Briar', 'Cinder', 'Dusk', 'Ember', 'Fern', 'Gale', 'Hollow'];
+/** Watch-mode names: the 8 above, then (big matches) a fixed pool of 100 more, then numbered. All unique. */
+const MORE_BOT_NAMES = ('Alder Aspen Basil Birch Bramble Brook Cedar Clover Coral Cove Crag Cress Dale Dawn Delta Drift Elm Fable Fallow Finch '
+  + 'Flint Frost Gorse Grove Hazel Heath Heron Holly Iris Ivy Juniper Kestrel Lark Laurel Linden Lotus Lynx Maple Marsh Meadow '
+  + 'Mire Moss Moth Nettle Oak Onyx Orchid Otter Pebble Pine Plum Quill Rain Raven Reed Ridge Robin Rook Rowan Rush '
+  + 'Sable Sage Sedge Shale Shore Sky Slate Sloe Sorrel Sparrow Spruce Stone Storm Swift Tansy Teal Thistle Thorn Tide Timber '
+  + 'Vale Vetch Willow Wren Yarrow Yew Zephyr Acorn Bracken Canyon Dune Echo Glade Harbor Jasper Kelp Loch Mica Nimbus Pike').split(' ');
+const botName = (i: number) => i < BOT_NAMES.length ? BOT_NAMES[i]
+  : i - BOT_NAMES.length < MORE_BOT_NAMES.length ? MORE_BOT_NAMES[i - BOT_NAMES.length] : `Bot ${i + 1}`;
 
 /** Practice range: you alone on the range layout (sim/practice.ts); no timer, no result, Esc → Quit to menu. */
 async function playPractice(menu: HTMLElement) {
