@@ -133,6 +133,8 @@ export const PLAIN_STYLE: ShopStyle = { upgradeFirst: false, longGun: false, clo
 
 /** Decks of a crossing kept spare before the stash charge (a longer bridge's bulk comes after it). */
 const STASH_DECKS = 8;
+/** Extra surplus (share of the charge's price) a tier wants spare before it stashes one: weaker players hold cash tighter. */
+const STASH_SLACK: Record<Difficulty, number> = { easy: 0.6, medium: 0.3, hard: 0, pro: 0 };
 
 /** Next thing worth buying right now (null = nothing, or saving up for the top priority). */
 export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficulty, style: ShopStyle = PLAIN_STYLE): ShopItem | null {
@@ -168,20 +170,26 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   // funds reach stashAt): before a turtle's building pieces and a long bridge's decks, never saved up for (it leaves the
   // hotbar again at the vault). Replay 7430d6: turtles bought metal / scaffolds every visit and a bot wanting 28 decks
   // never had $250 + their price spare: no bot stored one in 730 s. Only a short crossing's decks (STASH_DECKS) stay
-  // spare, and the first heal and a wanted first smoke / flash (cheap) come just before it, the cash covering them too
+  // spare, and the first heal and a wanted first smoke (cheap) come just before it, the cash covering them too
   // (the charge displaced the smoke: botUtility seeds 1-16; a turtle buys no utility before its pieces).
   const heals = inv.medkits + (inv.potions.healPotion ?? 0);
   const deckCost = Math.max(0, needs.scaffolds + (needs.build?.scaffold ?? 0) - (inv.pieces.scaffold ?? 0)) * PIECES.scaffold.price;
   // (Not while a wanted rifle is still to buy: that cash is the rifle's, for the smoke / flash rules below too.)
   const rifleFirst = (!!needs.rifle || !!needs.rifleSlot) && !inv.weapons.rifle;
+  // Spend when rich, not early: the charge only out of the surplus over what this trip still needs (first heal, first
+  // smoke, the rest of the seal kit, a short crossing's decks), so the essentials keep their r3 order (mixed x120: a
+  // charge ahead of the kit and smoke cost decided games 54 -> 36-44 and a 460 s freeze). Weaker tiers want a fatter
+  // surplus (STASH_SLACK). Short of it: the usual order below, the charge on a later, richer visit.
   if (needs.stashCharge && inv.charges === 0 && room('charge')) {
-    const keep = CHARGE.price + Math.min(deckCost, STASH_DECKS * PIECES.scaffold.price);
-    const util = !style.buildFirst && !rifleFirst;
     const healFirst = heals === 0 && (needs.medkits ?? 0) > 0 && room('medkit');
-    const smokeFirst = util && !inv.smokes && (needs.smokes ?? 0) > 0 && room('smoke');
-    const flashFirst = util && !inv.flashes && (needs.flashes ?? 0) > 0 && room('flash');
-    if (cash >= keep + (healFirst ? MEDKIT.price : 0) + (smokeFirst ? SMOKE.price : 0) + (flashFirst ? FLASH.price : 0))
-      return healFirst ? 'medkit' : smokeFirst ? 'smoke' : flashFirst ? 'flash' : 'charge';
+    const smokeFirst = !style.buildFirst && !rifleFirst && !inv.smokes && (needs.smokes ?? 0) > 0 && room('smoke');
+    const kitShort = Math.max(0, needs.kit - (sealKit(inv) - reservedBagPlugs(inv, needs)));
+    const kitPiece: PieceKind = style.steel || needs.steel ? 'steel'
+      : difficulty !== 'easy' || style.metal ? 'metal' : 'wood';
+    const reserve = (healFirst ? MEDKIT.price : 0) + (smokeFirst ? SMOKE.price : 0) + kitShort * PIECES[kitPiece].price
+      + Math.min(deckCost, STASH_DECKS * PIECES.scaffold.price);
+    if (cash - reserve >= CHARGE.price * (1 + STASH_SLACK[difficulty]))
+      return healFirst ? 'medkit' : smokeFirst ? 'smoke' : 'charge';
   }
   if (style.buildFirst) { const b = buildPurchase(inv, needs, room); if (b) return cash >= PIECES[b].price ? b : null; }
   // The first heal before bridging gear when the cash covers the decks too (it never holds up a crossing).
