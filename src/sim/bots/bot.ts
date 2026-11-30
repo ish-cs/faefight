@@ -1687,6 +1687,7 @@ export class Bot {
     const skilled = this.difficulty === 'hard' || this.difficulty === 'pro';
     const wooden = this.difficulty !== 'easy' && total >= TORCH_RICH &&
       c.view.pieces.some((p) => p.owner !== c.me.id && p.owner > 0 && isFlammable(p.kind) && this.woodNear(c.view.pieces, p) >= 3);
+    const stashHome = c.on === c.home.index;
     const sniperNext = this.sniperTaste(c) && (this.P.strength.rifleAt[this.difficulty] >= 1e6 || hasAmmo(c.me.inv, 'rifle'));
     return {
       rocket: wooden,
@@ -1703,11 +1704,12 @@ export class Bot {
       flashes: total >= this.P.util.buyAt[this.difficulty] ? this.P.util.carryFlash[this.difficulty] : 0,
       // Heals to carry; with the storm coming in, no new ones (the decks and getting inside the ring come first).
       medkits: (this.healWant = this.stormPrep(c.view) ? Math.min(hpHealsHeld(c.me), healStock(total, this.difficulty, this.P.heal))
-        : healStock(total, this.difficulty, this.P.heal)) + (!this.stormPrep(c.view) && this.stashBuy(c.me, 'medkit') ? 1 : 0),
+        : healStock(total, this.difficulty, this.P.heal)) + (!this.stormPrep(c.view) && stashHome && this.stashBuy(c.me, 'medkit') ? 1 : 0),
       // One more charge to keep in the vault for a trapped respawn (VaultParams.stashCharge): never saved up for.
-      stashCharge: !c.view.suddenDeath && this.stashBuy(c.me, 'charge'),
+      // Only shopping at home (stashHome): the vault is a few steps off, no cash or slot tied up on a trip out.
+      stashCharge: !c.view.suddenDeath && stashHome && this.stashBuy(c.me, 'charge'),
       // ...and the medkit to keep beside it (VaultParams.stashMed), bought with it: the hotbar keeps its own heal.
-      stashMed: !c.view.suddenDeath && !this.stormPrep(c.view) && this.stashBuy(c.me, 'medkit'),
+      stashMed: !c.view.suddenDeath && !this.stormPrep(c.view) && stashHome && this.stashBuy(c.me, 'medkit'),
       traps: total >= this.P.trap.rich && !c.danger ? Math.max(0, this.P.trap.carry[this.difficulty] - this.myTraps(c.view).length) : 0,
       steel: skilled && total >= this.P.drive.steelRich,
       hardKit: this.P.drive.hardKit[this.difficulty],

@@ -207,16 +207,25 @@ describe('bots and the vault inside the bunker', () => {
 
   // Turtles (buildFirst) bought metal / scaffolds on every visit and a bot wanting 28 decks never had $250 + their
   // price spare: once funds reach stashAt the charge comes first (replay 7430d6: no bot stored one in 730 s).
-  test('the stash charge comes before a turtle\'s building pieces and the decks', () => {
+  // Coordinator ruling (r7): the charge only from the surplus over the trip's essentials (seal kit, first heal / smoke,
+  // a short crossing's decks): with the kit in hand it still beats a turtle's pieces and a long bridge's bulk.
+  test('the stash charge comes before a turtle\'s building pieces and the decks, after the seal kit', () => {
     const p = newPlayer(1, 'p', false, 0, v3());
     p.inv.weapons.smg = { mag: 30, spare: 90 };
     p.equipped = 'smg';
     p.inv.cash = 450;
+    p.inv.pieces.metal = 3;
     const needs = { scaffolds: 28, kit: 3, charge: false, stashCharge: true, build: { metal: 6 } };
     expect(nextPurchase(p, needs, 'hard', { ...PLAIN_STYLE, buildFirst: true })).toBe('charge');
     expect(nextPurchase(p, needs, 'hard', PLAIN_STYLE)).toBe('charge');
     expect(nextPurchase(p, { ...needs, stashCharge: false }, 'hard', PLAIN_STYLE)).toBe('scaffold');
     expect(VAULT.stashAt.hard).toBeLessThanOrEqual(450);
+    // Kit still to buy and cash tight: the essentials first, no charge.
+    p.inv.pieces.metal = 0;
+    expect(nextPurchase(p, needs, 'hard', PLAIN_STYLE)).toBe('scaffold');
+    // Rich enough to cover the kit and a short crossing too: the charge.
+    p.inv.cash = 600;
+    expect(nextPurchase(p, needs, 'hard', PLAIN_STYLE)).toBe('charge');
   });
 
   // Replay 7430d6: a Hard bot bought vault Lv2 for $250 at ~$530 and later died sealed in with no charge stored.
