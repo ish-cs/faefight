@@ -229,6 +229,27 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
         match.setHuman(msg.playerId);
         recordOp({ k: 'setHuman', id: msg.playerId });
         break;
+      case 'playAs': {
+        // The page checked this against its newest snapshot; the sim's state is the authority.
+        if (!match) throw new Error('playAs before start');
+        const island = match.takeOver(msg.playerId);
+        if (island === null) {
+          post({ type: 'error', message: `/playas: player ${msg.playerId} is not a living bot any more` });
+          break;
+        }
+        recordOp({ k: 'setHuman', id: msg.playerId });
+        inputs.set(msg.playerId, new InputAccumulator());
+        moveQueues.set(msg.playerId, new MoveQueue());
+        humanId = msg.playerId;
+        humanIsland = island;
+        console.info(`[worker] local player is now ${humanId} (/playas)`);
+        break;
+      }
+      case 'endgame':
+        if (!match) throw new Error('endgame before start');
+        if (match.startSuddenDeath()) { recordOp({ k: 'suddenDeath' }); console.info('[worker] sudden death started (/endgame)'); }
+        else console.warn('[worker] /endgame ignored: practice, already sudden death, or decided');
+        break;
       case 'brainWatch':
         setBrainWatch(msg.ids.filter((id) => Number.isInteger(id)).slice(0, 8));
         break;

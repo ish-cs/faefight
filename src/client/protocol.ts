@@ -33,6 +33,10 @@ export type ToWorker =
   | { type: 'botify'; playerId: number }
   /** A reconnected friend takes their seat back from the bot. */
   | { type: 'humanize'; playerId: number }
+  /** /playas: the local player becomes `playerId` (a living bot seat; its bot stops). Recorded as setHuman. */
+  | { type: 'playAs'; playerId: number }
+  /** /endgame: sudden death now (recorded op 'suddenDeath'). */
+  | { type: 'endgame' }
   /** Vs bot only: stop / restart ticking (pause card). */
   | { type: 'pause'; paused: boolean }
   /** Bots someone is spectating (local camera or a guest): their brain digests come back at BRAIN_HZ. Never recorded. */

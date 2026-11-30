@@ -223,18 +223,21 @@ export function freeSpawnSpot(physics: Physics, isl: IslandLayout): Vec3 {
   return sp;
 }
 
+/** Sudden death begins: every bunker sealed for good, the storm (started at `startAt`) closes in. */
+export function enterSuddenDeath(s: MatchStateCore, map: IslandLayout[], now: number, startAt: number): MatchEvent {
+  s.suddenDeath = true;
+  s.forcedSeal = true;
+  s.storm = newStorm(map, s.stormCenter, startAt, s.seed);
+  return ev(now, 'suddenDeath', {});
+}
+
 export function tickLifecycle(
   s: MatchStateCore, physics: Physics, map: IslandLayout[], now: number, dt: number,
   suddenDeathAt: number = LIFECYCLE.suddenDeathAt,
 ): MatchEvent[] {
   const out: MatchEvent[] = [];
 
-  if (!s.practice && !s.suddenDeath && now >= suddenDeathAt) {
-    s.suddenDeath = true;
-    s.forcedSeal = true;
-    s.storm = newStorm(map, s.stormCenter, suddenDeathAt, s.seed);
-    out.push(ev(now, 'suddenDeath', {}));
-  }
+  if (!s.practice && !s.suddenDeath && now >= suddenDeathAt) out.push(enterSuddenDeath(s, map, now, suddenDeathAt));
 
   // Drowned: a grappling hook yank just before it makes it the yanker's kill ("X via grapple"); else a player
   // who hurt them or broke their floor just before ("X via water").

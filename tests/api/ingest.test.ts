@@ -32,6 +32,15 @@ describe('replay upload', () => {
     expect([...d.store.blobs.keys()]).toEqual(['replays/2026-11-20/id-1.faereplay']);
   });
 
+  it('accepts every replay format this build writes and reads (format.ts READ_FORMATS)', async () => {
+    const { READ_FORMATS, REPLAY_FORMAT } = await import('../../src/sim/replay/format');
+    expect([...READ_FORMATS]).toContain(REPLAY_FORMAT);
+    for (const f of READ_FORMATS) {
+      const b = replayBytes(); b[4] = f;
+      expect(validateReplay(b), `format ${f}`).toBeNull();
+    }
+  });
+
   it('rejects the wrong content type, bad magic, bad version and oversize bodies', async () => {
     const d = deps();
     expect((await handleReplays(post(replayBytes(), { 'content-type': 'text/plain' }), d, validateReplay)).status).toBe(415);

@@ -39,3 +39,12 @@ describe('spectator follow order', () => {
     expect(followOrder(ps, 2)).toEqual([1, 3, 4]);
   });
 });
+
+describe('/flyspeed', () => {
+  test('flyStep takes the chosen speed (sprint still multiplies it); the default is SPECTATE.speed = FLY_SPEED.def', async () => {
+    const { FLY_SPEED } = await import('../../src/client/commands');
+    expect(SPECTATE.speed).toBe(FLY_SPEED.def);
+    expect(flyStep({ x: 0, y: 10, z: 0 }, 0, 0, keys({ right: true }), 1, 40).x).toBeCloseTo(40);
+    expect(flyStep({ x: 0, y: 10, z: 0 }, 0, 0, keys({ right: true, fast: true }), 0.5, 40).x).toBeCloseTo(40 * SPECTATE.fastMul * 0.5);
+  });
+});

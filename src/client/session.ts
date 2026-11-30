@@ -17,7 +17,7 @@ import type { ViewExtras } from '../net/protocol';
 import { clampSettings, DEFAULT_SETTINGS, type GameSettings } from '../sim/settings';
 import { isTeamMode, modeSeats } from '../sim/teams';
 import type { ToWorker } from './protocol';
-import { MONEY_MAX, MONEY_NOT_IN_MATCH, MONEY_USAGE, moneyGiven } from './commands';
+import { ENDGAME_NOT_IN_MATCH, ENDGAME_STARTED, MONEY_MAX, MONEY_NOT_IN_MATCH, MONEY_USAGE, moneyGiven, PLAYAS_NOT_IN_MATCH, playingAs } from './commands';
 import { PING_EVERY_MS, PingTracker, TickMonitor, type HostTick } from './qol/netQuality';
 import { newRejoinToken, REJOIN_GRACE_MS } from './qol/rejoin';
 import { quipLines, WheelLimiter, type WheelId } from '../sim/emotes';
@@ -282,6 +282,37 @@ export class HostSession {
     this.worker.postMessage({ type: 'debug', cmd: 'give', inv: { cash: amount }, id: this.hostPlayerId });
     console.info(`[host] /money +$${amount} to host player ${this.hostPlayerId}`);
     return moneyGiven(amount);
+  }
+
+  /**
+   * Host's /playas while spectating: the host takes over player `id` (the caller checked it's a living bot in the
+   * newest snapshot and sends the worker its 'playAs'). Only a lobby bot's seat or the host's own old one (handed
+   * to a bot by /spectate): never a guest's, even one a bot holds while they reconnect. The host's seat and that
+   * seat swap player ids (islands stay keyed by player id), so host migration botifies the player the host now plays and a rematch
+   * seats the host again.
+   */
+  playAs(id: number, name: string): { text: string; ok: boolean } {
+    if (!this.started) return { text: PLAYAS_NOT_IN_MATCH, ok: false };
+    if (!this.worker) throw new Error('HostSession.playAs: match started without a worker');
+    const seat = this.seatIds.indexOf(id);
+    const slot = seat < 0 ? undefined : this.lobby.slots()[seat];
+    if (seat !== 0 && slot?.kind !== 'bot') return { text: `/playas: ${name} is a friend's seat, not a bot's`, ok: false };
+    if (seat !== 0) [this.seatIds[0], this.seatIds[seat]] = [this.seatIds[seat], this.seatIds[0]];
+    this.hostPlayerId = id;
+    this.lobby.setHostSpectator(false);
+    console.info(`[host] host plays player ${id} (seat ${seat}) via /playas`);
+    this.system(`${this.hostName} took over ${name}`);
+    return { text: playingAs(name), ok: true };
+  }
+
+  /** Host's /endgame: sudden death now, for everyone (the caller checked it hasn't begun and nobody has won). */
+  endgame(): string {
+    if (!this.started) return ENDGAME_NOT_IN_MATCH;
+    if (!this.worker) throw new Error('HostSession.endgame: match started without a worker');
+    this.worker.postMessage({ type: 'endgame' });
+    console.info('[host] /endgame: sudden death now');
+    this.system(`${this.hostName} started sudden death`);
+    return ENDGAME_STARTED;
   }
 
   /** Player id of a seat in the running match (null: the spectating host, or not started). */

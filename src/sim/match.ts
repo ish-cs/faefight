@@ -5,7 +5,7 @@ import { BUILD, DT, ECONOMY, TICK_HZ, VAULT_INTEREST_SEC, GRAPPLE, LIFECYCLE, MA
 import { equippedFor, isGunItem, swapSlots, syncFromInventory, takeOut, validSlot } from './hotbar';
 import { payInterest, sanitizeLoadout, upgradeVault, vaultMove, vaultSpec } from './vault';
 import { dropBarriers } from './barriers';
-import { canPickUp, envKiller, islandSealed, killPlayer, sealPieces, newMatchState, tickLifecycle, type MatchStateCore } from './lifecycle';
+import { canPickUp, enterSuddenDeath, envKiller, islandSealed, killPlayer, sealPieces, newMatchState, tickLifecycle, type MatchStateCore } from './lifecycle';
 import { buildMapDef, grappleRange, spawnYaw, type IslandLayout, type MapDef } from './map';
 import { collectGold, collectSupply, inShieldWell, newCenterState, refillShield, tickCenter, type CenterState } from './center';
 import { Cosmetics } from './cosmetics';
@@ -455,6 +455,28 @@ export class Match implements MatchApi {
     const b = this.bots.get(playerId);
     if (!b?.setIntent) { console.warn(`[match] intent for player ${playerId} ignored: not a bot seat`); return; }
     b.setIntent(intent);
+  }
+
+  /**
+   * Host /endgame: sudden death now instead of at settings.suddenDeathSec (the storm starts at the current time).
+   * Recorded as the replay op {k:'suddenDeath'} and applied between ticks; its event lands in the next tick's
+   * events. False (nothing done) on the practice range, once sudden death has begun, or after the result.
+   */
+  startSuddenDeath(): boolean {
+    if (this.s.practice || this.s.suddenDeath || this.s.winner !== null) return false;
+    this.debugEvents.push(enterSuddenDeath(this.s, this.map, this.s.time, this.s.time));
+    return true;
+  }
+
+  /**
+   * /playas: a person takes over a living bot seat (same player: inventory, hp, position; its bot stops). Returns the
+   * seat's island, or null (nothing done) if it isn't a living bot. Replays record it as {k:'setHuman'}.
+   */
+  takeOver(playerId: number): number | null {
+    const p = this.mustPlayer(playerId);
+    if (!p.alive || p.eliminated || !this.bots.has(playerId)) return null;
+    this.setHuman(playerId);
+    return p.island;
   }
 
   /** A seat's human came back (reconnect grace): drop the bot; their movement numbering starts over. */
@@ -1010,7 +1032,8 @@ export class Match implements MatchApi {
       suddenDeath: this.s.suddenDeath,
       fires: fireZones(this.s.pieces.values(), this.fire.snapshotFires()),
       storm: this.s.storm ? { ...stormSnap(this.s.storm, this.s.time), rate: stormRate(this.s.storm, this.s.time) } : null,
-      suddenDeathAt: this.settings.suddenDeathSec,
+      // When it really began (/endgame can start it early); the setting until then. Equal for an ordinary match.
+      suddenDeathAt: this.s.storm ? this.s.storm.startAt : this.settings.suddenDeathSec,
       potionShops: this.potionShops.map((sh) => clone(sh.pos)),
       groundAt: (x, z) => this.physics.isGroundAt(x, z),
       canPlace: (kind, pos, rotY) => validatePlacement(this.physics, kind, pos, rotY, self.pos),
