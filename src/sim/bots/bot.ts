@@ -944,7 +944,13 @@ export class Bot {
     if (dir && !dodge) dir = this.stormFence(me, view, dir);
     turned(was, dir, 'stormFence'); was = dir;
     if (dir) dir = this.nav.safeDir(dir);
+    // Held at a deck's end with every heading blocked (the body's edges already out over a short gap to the shore, a
+    // bridge nav counts finished): jump it when the arc comes down on land. Mixed ×120 seed 49: a PRO 7:47 to the end
+    // of the game on the tip of its finished bridge, every goal walking at the shore 1.5 m off.
+    const leap = !dir && !!was && !jump && Math.abs(me.vel.y) <= 0.05 && this.nav.landsAcross(was, true);
+    if (leap) { dir = was; jump = true; act = { ...act, sprint: true }; }
     turned(was, dir, 'safeDir'); was = dir;
+    if (leap) this.moveSrc = 'leap';
     // A low piece right in my way, nobody near (a sandbag across my bridge's start, ffa4-pro seed 5: 76 s pressed
     // into it): hop it, the way escape() hops one in a doorway. Nav counts a bridge end up to HOP_UP as walkable.
     // (On a deck too, which safeJump never hops from: the arc itself must come down on something solid.)
@@ -998,7 +1004,7 @@ export class Bot {
     this.trackStuck(now, me, dir);
     // Only jump where the arc comes down on something solid (never sideways off a deck or an island edge).
     const rimHop = jump && !!unstick && view.groundAt(me.pos.x, me.pos.z) === null && this.nav.landsOnGround(dir, !!act.sprint, PLAYER.jumpVelocity);
-    if (jump && !hop && !rimHop && !this.nav.safeJump(dir, !!act.sprint)) jump = false;
+    if (jump && !hop && !rimHop && !leap && !this.nav.safeJump(dir, !!act.sprint)) jump = false;
     if (rope || grapple) jump = false; // a jump lets go of the rope
     if (rope && !grapple) {
       // On the rope: time the release, letting go near the anchor when the fling lands me on the ledge.
