@@ -5,6 +5,9 @@ import type { Vec3 } from './types';
 import * as dm from './dmath';
 import { add, dist2D, forward, right, rotateY, scale, v3 } from './vec';
 
+/** map.ts mapCenters (inlined: map.ts imports this module). */
+const mapCenters = (w: { center: CenterIsland; centers?: CenterIsland[] }): CenterIsland[] => w.centers ?? [w.center];
+
 /**
  * Tier A gameplay props, the Rapier-free half: kinds, spawn placement and the zones props keep out of. MapDef
  * builds call placeProps (the menu bundle builds maps, so nothing here may import Rapier); the rigid-body sim is
@@ -137,15 +140,16 @@ export function laneGap(lx: number, lz: number): number {
 }
 
 /** `avoid`: other things props keep ≥ PROPS.avoidM from (e.g. MapDef.hazards positions, once that lands). */
-export type PlacementWorld = { islands: IslandLayout[]; center: CenterIsland; statics: StaticBox[]; cosmetics: CosmeticDef[]; seed: number; avoid?: Vec3[] };
+export type PlacementWorld = { islands: IslandLayout[]; center: CenterIsland; centers?: CenterIsland[]; statics: StaticBox[]; cosmetics: CosmeticDef[]; seed: number; avoid?: Vec3[] };
 
 /** Zones props keep out of: no-build zones of every island and the center stations. */
-export function propZones(def: Pick<PlacementWorld, 'islands' | 'center'>): NoBuildZone[] {
-  const c = def.center;
-  const face = (p: Vec3) => dm.atan2(p.x - c.center.x, p.z - c.center.z);
+export function propZones(def: Pick<PlacementWorld, 'islands' | 'center' | 'centers'>): NoBuildZone[] {
   return [
     ...def.islands.flatMap(islandNoBuildZones),
-    generatorZone(c.goldGen, face(c.goldGen)), generatorZone(c.supplyGen, face(c.supplyGen)), potionZone(c.potionShop),
+    ...mapCenters(def).flatMap((c) => {
+      const face = (p: Vec3) => dm.atan2(p.x - c.center.x, p.z - c.center.z);
+      return [generatorZone(c.goldGen, face(c.goldGen)), generatorZone(c.supplyGen, face(c.supplyGen)), potionZone(c.potionShop)];
+    }),
   ];
 }
 
@@ -160,10 +164,13 @@ export function inBunkerArea(islands: IslandLayout[], p: Vec3, pad = 0): boolean
   return false;
 }
 
+/** Farther than any zone or cover box's half-diagonal plus a prop's. */
+const FAR_M = 40;
+
 /** Why a prop of `kind` at `pos` (body centre, yaw) is not allowed, or null. */
-export function propBlockedBy(w: Pick<PlacementWorld, 'islands' | 'center' | 'statics' | 'cosmetics' | 'avoid'>, kind: PropKind, pos: Vec3, yaw: number, zones = propZones(w)): string | null {
+export function propBlockedBy(w: Pick<PlacementWorld, 'islands' | 'center' | 'centers' | 'statics' | 'cosmetics' | 'avoid'>, kind: PropKind, pos: Vec3, yaw: number, zones = propZones(w)): string | null {
   const e = PROP_KINDS[kind].ext, r = Math.hypot(e.x, e.z);
-  const islandOf = [...w.islands.map((i) => ({ c: i.center, R: i.radius })), { c: w.center.center, R: w.center.radius }]
+  const islandOf = [...w.islands.map((i) => ({ c: i.center, R: i.radius })), ...mapCenters(w).map((c) => ({ c: c.center, R: c.radius }))]
     .find((i) => dist2D(i.c, pos) < i.R);
   if (!islandOf || dist2D(islandOf.c, pos) > islandOf.R - r - 1) return 'edge';
   if (inBunkerArea(w.islands, pos, r)) return 'bunker';
@@ -179,10 +186,11 @@ export function propBlockedBy(w: Pick<PlacementWorld, 'islands' | 'center' | 'st
     }
   }
   const half = v3(e.x + PROPS.clear, e.y, e.z + PROPS.clear);
-  for (const z of zones) if (boxesOverlap(pos, half, yaw, z)) return `zone:${z.reason}`;
-  for (const s of w.statics) if (boxesOverlap(pos, half, yaw, { center: s.center, half: s.half, rotY: s.rotY, reason: 'static' })) return 'static';
+  // (Boxes more than FAR_M away can't touch a prop: skipped unchecked, the same answer, cheap on a 100-island map.)
+  for (const z of zones) if (dist2D(z.center, pos) < FAR_M && boxesOverlap(pos, half, yaw, z)) return `zone:${z.reason}`;
+  for (const s of w.statics) if (dist2D(s.center, pos) < FAR_M && boxesOverlap(pos, half, yaw, { center: s.center, half: s.half, rotY: s.rotY, reason: 'static' })) return 'static';
   for (const c of w.cosmetics) if (dist2D(c.pos, pos) < r + 1.1) return `cosmetic:${c.kind}`;
-  if (dist2D(w.center.shieldWell, pos) < r + 2.2) return 'well';
+  if (mapCenters(w).some((c) => dist2D(c.shieldWell, pos) < r + 2.2)) return 'well';
   for (const a of w.avoid ?? []) if (dist2D(a, pos) < r + PROPS.avoidM) return 'avoid';
   return null;
 }
@@ -229,14 +237,13 @@ export function placeProps(w: PlacementWorld): PropSpawn[] {
     tryPlace([ex.kind], ex.spots);
     for (const c of EDGE_CLUSTERS) tryPlace(c.kinds, c.spots);
   }
-  const c = w.center;
-  for (const s of CENTER_SPOTS) {
+  mapCenters(w).forEach((c, k) => { for (const s of CENTER_SPOTS) {
     const a = (s.deg * Math.PI) / 180, e = PROP_KINDS[s.kind].ext;
     const pos = v3(c.center.x + dm.cos(a) * s.rad, c.groundY + e.y, c.center.z + dm.sin(a) * s.rad);
     const yaw = rng() * Math.PI * 2;
     if (propBlockedBy(w, s.kind, pos, yaw, zones) || !free(pos, Math.hypot(e.x, e.z))) continue;
-    push(s.kind, pos, yaw, -1);
+    push(s.kind, pos, yaw, -1 - k);
     taken.push({ pos, r: Math.hypot(e.x, e.z) });
-  }
+  } });
   return out;
 }

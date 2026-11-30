@@ -332,6 +332,10 @@ export const STORM = {
   shrinkSec: 180,
   /** Big maps (>8 players): the ring never closes faster than this (m/s; about a jog), so shrinking takes longer. */
   maxSpeed: 3,
+  /** Many-cluster maps: after the cluster phase the one ring closes at most this fast (m/s), across water and all. */
+  clusterSpeed: 2,
+  /** Many-cluster maps: each cluster's circle closes to this fraction of its radius in the cluster phase (shrinkSec). */
+  zoneEnd: 0.4,
   finalRadius: 12,
   /** Big maps: the final circle holds at most this much of the centre island's land (an 8-player centre's). */
   bigFinalLand: 14,

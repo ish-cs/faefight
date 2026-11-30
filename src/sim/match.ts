@@ -5,8 +5,8 @@ import { BUILD, DT, ECONOMY, TICK_HZ, VAULT_INTEREST_SEC, GRAPPLE, LIFECYCLE, MA
 import { equippedFor, isGunItem, swapSlots, syncFromInventory, takeOut, validSlot } from './hotbar';
 import { payInterest, sanitizeLoadout, upgradeVault, vaultMove, vaultSpec } from './vault';
 import { dropBarriers } from './barriers';
-import { canPickUp, enterSuddenDeath, envKiller, islandSealed, killPlayer, sealPieces, newMatchState, tickLifecycle, type MatchStateCore } from './lifecycle';
-import { MAX_MAP_PLAYERS, buildMapDef, grappleRange, spawnYaw, type DockDef, type IslandLayout, type MapDef } from './map';
+import { canPickUp, envKiller, islandSealed, killPlayer, sealPieces, newMatchState, tickLifecycle, type MatchStateCore, enterSuddenDeath } from './lifecycle';
+import { MAX_MAP_PLAYERS, buildMapDef, clusterOf, grappleRange, mapCenters, spawnYaw, type IslandLayout, type MapDef, type DockDef } from './map';
 import { collectGold, collectSupply, inShieldWell, newCenterState, refillShield, tickCenter, type CenterState } from './center';
 import { Cosmetics } from './cosmetics';
 import { Docks, overDock } from './docks';
@@ -25,8 +25,8 @@ import { PropSim } from './props';
 import { HitboxHistory, LAG_COMP, rayPlayer } from './lagComp';
 import { newMoveState, stepMove, type MoveCmd } from './movement';
 import { adsMoveCmd, adsSpeed } from './gunplay';
-import { TOUCH_EPS, unsupportedPieces } from './support';
-import { addStrike, ringStormCenter, stormCenterOf, stormRate, stormSnap, tickStorm } from './storm';
+import { unsupportedPieces, TOUCH_EPS } from './support';
+import { addStrike, inZonePhase, localStorm, stormCenterOf, stormRate, stormSnap, tickStorm } from './storm';
 import { newPlayer } from './player';
 import { MatchStats } from './stats';
 import { PracticeRange, practiceMapDef, type PracticeCmd } from './practice';
@@ -102,6 +102,8 @@ export class Match implements MatchApi {
   private feed: FeedLine[] = [];
   readonly map: IslandLayout[];
   private center: CenterState = newCenterState();
+  /** Many-cluster maps: the stations of centres 1.. (centre 0's are `center`). */
+  private moreCenters: CenterState[] = [];
   private cosmetics: Cosmetics;
   /** Explosive barrels / propane tanks and lootable crates (hazards.ts). */
   private hazards: Hazards;
@@ -162,11 +164,17 @@ export class Match implements MatchApi {
     this.docks = new Docks(def.docks ?? []);
     this.hazardSeed = setup.seed ?? 1;
     this.fire = new Fire(def, setup.seed ?? 1, () => this.s.nextId++);
-    this.props = def.props?.length ? new PropSim(physics, map, def.center, def.props, DT) : null;
-    this.potionShops = potionShopsAt([def.center.potionShop]);
+    this.props = def.props?.length ? new PropSim(physics, map, def.center, def.props, DT, def.centers) : null;
+    this.potionShops = potionShopsAt(mapCenters(def).map((c) => c.potionShop));
+    this.moreCenters = mapCenters(def).slice(1).map(() => newCenterState());
     this.s = newMatchState(map, setup.seed ?? 1);
     this.s.waterY = def.waterY;
-    this.s.stormCenter = def.islands.length > 8 ? ringStormCenter(def.islands, def.seed) : stormCenterOf(def.center);
+    // Many-cluster maps: the storm starts as a circle round each cluster (storm.ts), ending on centre 0 (the middle).
+    const cs = mapCenters(def);
+    this.s.stormCenter = cs.length > 1
+      ? { ...stormCenterOf(def.center), zones: cs.map((c) => ({ x: c.center.x, z: c.center.z })),
+        zoneR: Math.max(...map.map((i) => dist2D(i.center, cs[clusterOf(i)].center) + i.radius)) }
+      : stormCenterOf(def.center);
     this.sealed = map.map(() => false);
     this.elim = newElimLedger(map.length);
     this.doors = new DoorwayTracker(map.map((isl) => isl.bunker));
@@ -393,10 +401,11 @@ export class Match implements MatchApi {
     this.props?.tick(now, this.s.players.values(), this.s.pieces, this.events, this.s.waterY);
     for (const g of this.s.generators) g.stored = tickGenerator(g.stored, DT * this.settings.genMult, !this.s.suddenDeath, this.s.genLevels[g.island] ?? 1);
     tickCenter(this.center, DT * this.settings.genMult, !this.s.suddenDeath);
+    for (const c of this.moreCenters) tickCenter(c, DT * this.settings.genMult, !this.s.suddenDeath);
     // Vault interest (sim/vault.ts): every VAULT_INTEREST_SEC, like the generators none in sudden death.
     if (!this.s.suddenDeath && this.tickNo > 0 && this.tickNo % (VAULT_INTEREST_SEC * TICK_HZ) === 0)
       for (const p of this.s.players.values()) if (!p.eliminated) payInterest(p, this.settings.genMult);
-    for (const p of this.s.players.values()) if (p.alive && inShieldWell(this.def.center, p.pos)) refillShield(p, DT);
+    for (const p of this.s.players.values()) if (p.alive && mapCenters(this.def).some((c) => inShieldWell(c, p.pos))) refillShield(p, DT);
     this.events.push(...this.cosmetics.onEvents(this.events, now));
     this.events.push(...tickLifecycle(this.s, this.physics, this.map, now, DT, this.settings.suddenDeathSec));
     if (this.s.forcedSeal && this.barrierAt === null) this.dropBarriers(now);
@@ -788,18 +797,20 @@ export class Match implements MatchApi {
         collect(p, g);
         this.stats.earned(p.id, p.inv.cash - before);
       }
-      const c = this.def.center;
+      mapCenters(this.def).forEach((c, k) => {
+      const st = this.centerState(k);
       if (near(c.goldGen)) {
-        const cash = collectGold(p, this.center);
+        const cash = collectGold(p, st);
         if (cash > 0) {
           this.stats.earned(p.id, cash);
           this.events.push({ t: now, type: 'centerCollect', data: { by: p.id, station: 'gold', cash } });
         }
       }
       if (near(c.supplyGen)) {
-        const got = collectSupply(p, this.center);
+        const got = collectSupply(p, st);
         if (got.sandbags + got.steel > 0) this.events.push({ t: now, type: 'centerCollect', data: { by: p.id, station: 'supply', ...got } });
       }
+      });
     }
     // Shop NPCs serve anyone standing at them, on any island (vaults stay owner-only); potions only at the
     // potion seller; generator upgrades and gun locks only at your own island's shop.
@@ -997,6 +1008,21 @@ export class Match implements MatchApi {
     this.feed = keep(this.feed, FEED_SEC);
   }
 
+  private centerState(k: number): CenterState {
+    return k === 0 ? this.center : this.moreCenters[k - 1];
+  }
+
+  /** A bot's "centre": its own cluster's (many-cluster maps), plus every centre for its walk graph. */
+  private botCenter(self: PlayerState): Pick<BotView, 'center' | 'centers'> {
+    const all = mapCenters(this.def), storm = this.s.storm;
+    // Once the storm is past its cluster phase, "the centre" is the middle one, where the ring ends.
+    const k = all.length > 1 && !(storm && !inZonePhase(storm, this.s.time)) ? clusterOf(this.map[self.island]) : 0, st = this.centerState(k);
+    return {
+      center: { island: all[k], gold: st.gold, bags: st.bags, steel: st.steel },
+      ...(all.length > 1 ? { centers: all } : {}),
+    };
+  }
+
   private botView(self: PlayerState): BotView {
     const eye = eyePos(self);
     const enemies: PlayerState[] = [];
@@ -1031,7 +1057,7 @@ export class Match implements MatchApi {
       ...(this.s.suddenDeath ? { revealed: [...this.s.players.values()].filter((o) => o.alive && o.id !== self.id && !isAlly(o, self))
         .map((o) => ({ id: o.id, pos: clone(o.pos), hp: o.hp, armed: o.equipped !== 'fists' })) } : {}),
       map: this.map,
-      center: { island: this.def.center, gold: this.center.gold, bags: this.center.bags, steel: this.center.steel },
+      ...this.botCenter(self),
       statics: this.def.statics,
       pieces: [...this.s.pieces.values()],
       generators: this.s.generators.map((g) => g.stored),
@@ -1069,7 +1095,7 @@ export class Match implements MatchApi {
       waterY: this.s.waterY,
       suddenDeath: this.s.suddenDeath,
       fires: fireZones(this.s.pieces.values(), this.fire.snapshotFires()),
-      storm: this.s.storm ? { ...stormSnap(this.s.storm, this.s.time), rate: stormRate(this.s.storm, this.s.time) } : null,
+      storm: this.s.storm ? localStorm({ ...stormSnap(this.s.storm, this.s.time), rate: stormRate(this.s.storm, this.s.time) }, self.pos.x, self.pos.z) : null,
       // When it really began (/endgame can start it early); the setting until then. Equal for an ordinary match.
       suddenDeathAt: this.s.storm ? this.s.storm.startAt : this.settings.suddenDeathSec,
       potionShops: this.potionShops.map((sh) => clone(sh.pos)),
@@ -1119,6 +1145,7 @@ export class Match implements MatchApi {
       ...(this.fire.patchCount ? { fires: this.fire.snapshotFires() } : {}),
       generators: this.s.generators,
       center: { gold: this.center.gold, bags: this.center.bags, steel: this.center.steel },
+      ...(this.moreCenters.length ? { centers: [this.center, ...this.moreCenters].map((c) => ({ gold: c.gold, bags: c.bags, steel: c.steel })) } : {}),
       broken: this.cosmetics.broken,
       ...(this.props ? { props: this.props.poses() } : {}),
       ...(this.docks.broken.length ? { docks: this.docks.broken } : {}),

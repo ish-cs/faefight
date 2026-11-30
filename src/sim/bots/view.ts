@@ -59,6 +59,8 @@ export type BotView = {
   map: IslandLayout[];
   /** Neutral center island and what its bonus stations hold (absent in hand-made test views). */
   center?: { island: CenterIsland; gold: number; bags: number; steel: number };
+  /** Many-cluster maps: every centre island (MapDef.centers); `center` is my own cluster's. Walk graph nodes. */
+  centers?: CenterIsland[];
   /** Built-in indestructible cover (obstacles for walking). */
   statics?: StaticBox[];
   pieces: PieceState[];

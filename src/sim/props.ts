@@ -93,10 +93,10 @@ export class PropSim {
   private canon!: Canon;
   private log: Step[] = [];
 
-  constructor(private readonly physics: Physics, private readonly islands: IslandLayout[], center: CenterIsland, spawns: PropSpawn[], dt: number) {
+  constructor(private readonly physics: Physics, private readonly islands: IslandLayout[], center: CenterIsland, spawns: PropSpawn[], dt: number, centers?: CenterIsland[]) {
     this.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
     this.world.timestep = dt;
-    this.zones = propZones({ islands, center });
+    this.zones = propZones({ islands, center, centers });
     physics.forEachStaticCollider((shape, pos, rot) => {
       this.world.createCollider(new RAPIER.ColliderDesc(shape).setTranslation(pos.x, pos.y, pos.z).setRotation(rot));
     });

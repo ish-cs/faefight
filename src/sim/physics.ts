@@ -185,23 +185,23 @@ export class Physics {
   /** A full map, or (tests) bare player islands with no center island or cover. */
   static async create(mapOrIslands: MapDef | IslandLayout[]): Promise<Physics> {
     await ensureInit();
-    const def: Pick<MapDef, 'islands' | 'statics'> & { center: MapDef['center'] | null } = Array.isArray(mapOrIslands)
+    const def: Pick<MapDef, 'islands' | 'statics' | 'centers'> & { center: MapDef['center'] | null } = Array.isArray(mapOrIslands)
       ? { islands: mapOrIslands, statics: [], center: null }
       : mapOrIslands;
+    const centers = def.center ? def.centers ?? [def.center] : [];
     const ph = new Physics();
     ph.setNoBuildZones('islands', [
       ...def.islands.flatMap(islandNoBuildZones),
-      ...(def.center ? [generatorZone(def.center.goldGen, centerPropYaw(def.center.goldGen, def.center.center)),
-        generatorZone(def.center.supplyGen, centerPropYaw(def.center.supplyGen, def.center.center))] : []),
+      ...centers.flatMap((c) => [generatorZone(c.goldGen, centerPropYaw(c.goldGen, c.center)),
+        generatorZone(c.supplyGen, centerPropYaw(c.supplyGen, c.center))]),
     ]);
-    ph.setPotionShops(def.center ? [def.center.potionShop] : defaultPotionShops().map((s) => s.pos));
+    ph.setPotionShops(centers.length ? centers.map((c) => c.potionShop) : defaultPotionShops().map((s) => s.pos));
     const disc = (center: Vec3, radius: number, groundY: number) => {
       const desc = RAPIER.ColliderDesc.cylinder(ISLAND_DEPTH / 2, radius)
         .setTranslation(center.x, groundY - ISLAND_DEPTH / 2, center.z);
       ph.track(ph.world.createCollider(desc), { type: 'world' });
     };
-    const c = def.center;
-    if (c) {
+    for (const c of centers) {
       disc(c.center, c.radius, c.groundY);
       for (const key of ['goldGen', 'supplyGen', 'potionShop'] as const) {
         const p = c[key], h = CENTER_PROP_HALF[key];

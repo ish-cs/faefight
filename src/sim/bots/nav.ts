@@ -64,9 +64,11 @@ export type Lane = { from: number; to: number; origin: Vec3; dir: Vec3; length: 
 export type Frontier = { s: number; complete: boolean };
 
 /** Player islands plus, when the map has one, the center island as the last node. */
-export function navNodes(map: IslandLayout[], center?: CenterIsland | null): NavNode[] {
+export function navNodes(map: IslandLayout[], center?: CenterIsland | CenterIsland[] | null): NavNode[] {
   const nodes: NavNode[] = map.map((i) => ({ index: i.index, center: i.center, radius: i.radius, groundY: i.groundY, bunker: i.bunker }));
-  if (center) nodes.push({ index: map.length, center: center.center, radius: center.radius, groundY: center.groundY, bunker: null });
+  // Many-cluster maps: every centre, cluster k's at map.length + k.
+  for (const c of Array.isArray(center) ? center : center ? [center] : [])
+    nodes.push({ index: nodes.length, center: c.center, radius: c.radius, groundY: c.groundY, bunker: null });
   return nodes;
 }
 
@@ -393,7 +395,7 @@ export class Nav {
     this.bridges.clear();
     if (this.nodesFor !== view.map) {
       this.nodesFor = view.map;
-      this.nodeList = navNodes(view.map, view.center?.island);
+      this.nodeList = navNodes(view.map, view.centers ?? view.center?.island);
       this.grids.clear();
     }
   }
@@ -402,14 +404,17 @@ export class Nav {
   /** Player islands, then the center island (if any). */
   get nodes(): NavNode[] { return this.nodeList; }
   /** Node index of the center island, or -1. */
-  get centerNode(): number { return this.view.center ? this.view.map.length : -1; }
+  get centerNode(): number {
+    const v = this.view;
+    return v.center ? v.map.length + (v.centers ? Math.max(0, v.centers.indexOf(v.center.island)) : 0) : -1;
+  }
   nodeAt(p: Vec3): number { return nodeAt(this.nodeList, p); }
   /** Walk grid of a node, built on first use (a 100-island map would otherwise build 101 per bot up front). */
   grid(node: number): WalkGrid | undefined {
     let g = this.grids.get(node);
     const n = this.nodeList[node];
     if (!g && n && n.index === node) {
-      const own: Box[] = (this.view.statics ?? []).filter((s: StaticBox) => (s.island < 0 ? this.view.map.length : s.island) === n.index);
+      const own: Box[] = (this.view.statics ?? []).filter((s: StaticBox) => (s.island < 0 ? this.view.map.length - 1 - s.island : s.island) === n.index);
       g = new WalkGrid(n, own);
       this.grids.set(node, g);
     }

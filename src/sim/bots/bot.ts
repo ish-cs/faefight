@@ -4,7 +4,7 @@ import { THROW, AMMO_BOX, CHARGE, DT, ECONOMY, GRAPPLE, GRENADE, HEAD, LIFECYCLE
 import { eyePos, glintsAt, nearestOnPiece, throwSpeed } from '../combat';
 import { isFlammable, steerFromFire } from '../fire';
 import { friendly, trapCenter } from '../traps';
-import type { Box, DockDef, Doorway, IslandLayout } from '../map';
+import { clusterOf, type Box, type DockDef, type Doorway, type IslandLayout } from '../map';
 import { overDock } from '../docks';
 import { isHomeOnly } from '../economy';
 import { NO_INPUT } from '../types';
@@ -1304,7 +1304,10 @@ export class Bot {
     let alive = view.others.filter((o) => !o.eliminated && o.island !== home);
     // Big maps (more than 8 islands): only rivals whose island is within BIG_RIVAL_M (or I saw lately) are weighed,
     // else the nearest BIG_RIVAL_K: scoring all 99 rivals scans ~200 bridge lanes per think.
-    if (view.map.length > 8) {
+    // Many-cluster maps: rivals in my own cluster (or seen lately) first; once they are gone, the nearest elsewhere.
+    const mine = view.centers ? alive.filter((o) => clusterOf(view.map[o.island]) === clusterOf(view.map[home]) || this.mem.recent(o.id, now, WHEREABOUTS_SEC)) : [];
+    if (mine.length) alive = mine;
+    else if (view.map.length > 8) {
       const d = (o: { island: number }) => dist2D(me.pos, view.map[o.island].center);
       const near = alive.filter((o) => d(o) <= BIG_RIVAL_M || this.mem.recent(o.id, now, WHEREABOUTS_SEC));
       alive = near.length ? near : [...alive].sort((a, b) => d(a) - d(b) || a.id - b.id).slice(0, BIG_RIVAL_K);

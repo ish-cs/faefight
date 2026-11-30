@@ -23,25 +23,24 @@ export type StormState = {
   nextStrikeAt: number;
   /** Announced strikes that haven't landed yet. */
   strikes: StormStrike[];
+  /**
+   * Many-cluster maps: phase 1 (the first zoneSec) is a circle round each cluster's centre, closing from zr0 to zr1;
+   * then the one ring (cx, cz, r0 → rf) takes over, from round every zone down onto the middle centre.
+   */
+  zones?: { x: number; z: number }[];
+  zr0?: number;
+  zr1?: number;
+  zoneSec?: number;
 };
 
+/** One circle of safe ground. */
+export type StormCircle = { x: number; z: number; r: number };
+
 /** Where the ring closes in: the centre island (`r` = its land radius; 0 = open water, e.g. bare test maps). */
-export type StormCenter = { x: number; z: number; r: number };
+export type StormCenter = { x: number; z: number; r: number; zones?: { x: number; z: number }[]; zoneR?: number };
 
 export function stormCenterOf(center: { center: { x: number; z: number }; radius: number } | null): StormCenter {
   return center ? { x: center.center.x, z: center.center.z, r: center.radius } : { x: 0, z: 0, r: 0 };
-}
-
-/**
- * Big ring maps (more than 8 islands): the ring closes on a player island picked from the match seed, not the
- * far-off centre (1 km+ of open water at 100 players, user ruling 2026-11-30 option A). Neighbours stay bridgeable.
- */
-export function ringStormCenter(islands: readonly { center: { x: number; z: number }; radius: number }[], seed: number): StormCenter {
-  let h = Math.imul((seed | 0) ^ 0x9e3779b9, 0x85ebca6b);
-  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
-  h ^= h >>> 16;
-  const isl = islands[(h >>> 0) % islands.length];
-  return { x: isl.center.x, z: isl.center.z, r: isl.radius };
 }
 
 export function stormStartRadius(map: IslandLayout[], c: StormCenter): number {
@@ -59,14 +58,44 @@ export function stormFinalRadius(c: StormCenter): number {
  * How long the ring takes to close: STORM.shrinkSec, or longer on a big map so the wall never moves faster than
  * STORM.maxSpeed (≤8-player maps close at under 1 m/s, so they keep shrinkSec exactly).
  */
-export function stormShrinkSec(st: Pick<StormState, 'r0' | 'rf'>): number {
-  return Math.max(STORM.shrinkSec, (st.r0 - st.rf) / STORM.maxSpeed);
+export function stormShrinkSec(st: Pick<StormState, 'r0' | 'rf' | 'zones'>): number {
+  return Math.max(STORM.shrinkSec, (st.r0 - st.rf) / (st.zones ? STORM.clusterSpeed : STORM.maxSpeed));
 }
 
-/** Linear close from r0 to the final circle over shrinkSec, then hold. */
-export function stormRadius(st: Pick<StormState, 'r0' | 'rf' | 'startAt'>, now: number): number {
-  const k = Math.min(1, Math.max(0, (now - st.startAt) / stormShrinkSec(st)));
+/** Linear close from r0 to the final circle over shrinkSec (after the cluster phase, if any), then hold. */
+export function stormRadius(st: Pick<StormState, 'r0' | 'rf' | 'startAt' | 'zones' | 'zoneSec'>, now: number): number {
+  const k = Math.min(1, Math.max(0, (now - st.startAt - (st.zoneSec ?? 0)) / stormShrinkSec(st)));
   return st.r0 + (st.rf - st.r0) * k;
+}
+
+/** Still in the cluster phase (a circle per cluster)? */
+export const inZonePhase = (st: Pick<StormState, 'zones' | 'zoneSec' | 'startAt'>, now: number): boolean =>
+  !!st.zones && now - st.startAt < (st.zoneSec ?? 0);
+
+/** The safe circles right now: one per cluster in the cluster phase, else the one ring. */
+export function stormCircles(st: StormState, now: number): StormCircle[] {
+  if (st.zones && inZonePhase(st, now)) {
+    const k = Math.min(1, Math.max(0, (now - st.startAt) / st.zoneSec!));
+    const r = st.zr0! + (st.zr1! - st.zr0!) * k;
+    return st.zones.map((z) => ({ x: z.x, z: z.z, r }));
+  }
+  return [{ x: st.cx, z: st.cz, r: stormRadius(st, now) }];
+}
+
+/** The circle that matters to someone at (x, z): the one they are deepest in (or nearest the inside of). */
+export function circleAt(cs: readonly StormCircle[], x: number, z: number): StormCircle {
+  let best = cs[0], bestIn = -Infinity;
+  for (const c of cs) { const inside = c.r - Math.hypot(x - c.x, z - c.z); if (inside > bestIn) { bestIn = inside; best = c; } }
+  return best;
+}
+
+const outsideAll = (cs: readonly StormCircle[], x: number, z: number) => cs.every((c) => Math.hypot(x - c.x, z - c.z) > c.r);
+
+/** A snapshot's storm as someone at (x, z) sees it: x/z/r of the circle that matters to them (circleAt). */
+export function localStorm<T extends StormSnap>(snap: T, x: number, z: number): T {
+  if (!snap.zones) return snap;
+  const c = circleAt(snap.zones, x, z);
+  return { ...snap, x: c.x, z: c.z, r: c.r };
 }
 
 /** Storm hp loss per second outside the ring, t s into it. */
@@ -75,11 +104,22 @@ export function stormDps(t: number): number {
 }
 
 export function newStorm(map: IslandLayout[], c: StormCenter, startAt: number, seed: number): StormState {
-  return {
+  const st: StormState = {
     startAt, cx: c.x, cz: c.z, r0: stormStartRadius(map, c), rf: stormFinalRadius(c),
     rng: (Math.imul(seed | 0, 0x9e3779b1) ^ 0x51f15e) >>> 0,
     nextDamageAt: startAt + 1, nextStrikeAt: startAt + 3, strikes: [],
   };
+  if (c.zones && c.zones.length > 1 && c.zoneR) {
+    // Cluster phase: each cluster's circle closes onto its centre (STORM.zoneEnd of its ring), then the one ring
+    // starts round every zone and squeezes the cluster winners onto the middle centre.
+    const zr1 = c.zoneR * STORM.zoneEnd;
+    st.zones = c.zones.map((z) => ({ x: z.x, z: z.z }));
+    st.zr0 = c.zoneR + STORM.startPad;
+    st.zr1 = zr1;
+    st.zoneSec = STORM.shrinkSec;
+    st.r0 = Math.max(...c.zones.map((z) => Math.hypot(z.x - c.x, z.z - c.z))) + zr1;
+  }
+  return st;
 }
 
 /** One draw from the storm's mulberry32 stream. */
@@ -100,14 +140,18 @@ export function addStrike(st: StormState, x: number, z: number, at: number): voi
 }
 
 function placeStrike(ctx: CombatCtx, st: StormState, at: number): void {
-  const r = stormRadius(st, at);
-  const ring = (d: number, a: number) => addStrike(st, st.cx + dm.cos(a) * d, st.cz + dm.sin(a) * d, at);
+  // Cluster phase: a strike at one of the cluster circles (an extra draw only on those maps).
+  const cs = st.zones ? stormCircles(st, at) : null;
+  const zc = cs && cs.length > 1 ? cs[Math.min(cs.length - 1, Math.floor(rand(st) * cs.length))] : null;
+  const r = zc ? zc.r : stormRadius(st, at);
+  const cx = zc ? zc.x : st.cx, cz = zc ? zc.z : st.cz;
+  const ring = (d: number, a: number) => addStrike(st, cx + dm.cos(a) * d, cz + dm.sin(a) * d, at);
   if (rand(st) < STORM.edgeStrikeFrac) {
     // Pressure on whoever hugs the edge: just inside the ring.
     ring(Math.max(0, r - 0.5 - rand(st) * (STORM.edgeStrikeDepth - 0.5)), rand(st) * Math.PI * 2);
     return;
   }
-  const out = [...ctx.players.values()].filter((p) => p.alive && Math.hypot(p.pos.x - st.cx, p.pos.z - st.cz) > r);
+  const out = [...ctx.players.values()].filter((p) => p.alive && (cs ? outsideAll(cs, p.pos.x, p.pos.z) : Math.hypot(p.pos.x - st.cx, p.pos.z - st.cz) > r));
   if (out.length && rand(st) < STORM.playerStrikeFrac) {
     // Near someone standing in the storm (never on top of them: the telegraph gives them a chance).
     const p = out[Math.min(out.length - 1, Math.floor(rand(st) * out.length))];
@@ -122,12 +166,13 @@ function placeStrike(ctx: CombatCtx, st: StormState, at: number): void {
 export function tickStorm(ctx: CombatCtx, st: StormState, now: number): MatchEvent[] {
   const out: MatchEvent[] = [];
   const r = stormRadius(st, now);
+  const cs = st.zones ? stormCircles(st, now) : null;
 
   if (now >= st.nextDamageAt) {
     st.nextDamageAt = now + 1;
     const dmg = stormDps(now - st.startAt);
     for (const p of ctx.players.values())
-      if (p.alive && Math.hypot(p.pos.x - st.cx, p.pos.z - st.cz) > r)
+      if (p.alive && (cs ? outsideAll(cs, p.pos.x, p.pos.z) : Math.hypot(p.pos.x - st.cx, p.pos.z - st.cz) > r))
         out.push(...applyPlayerDamage(ctx, p, dmg, null, now, { bypassShield: true, weapon: 'storm' }));
   }
 
@@ -136,7 +181,7 @@ export function tickStorm(ctx: CombatCtx, st: StormState, now: number): MatchEve
   while (now >= st.nextStrikeAt - STORM.telegraphSec) {
     const at = st.nextStrikeAt;
     placeStrike(ctx, st, at);
-    const k = Math.min(1, (at - st.startAt) / stormShrinkSec(st));
+    const k = Math.min(1, (at - st.startAt) / (stormShrinkSec(st) + (st.zoneSec ?? 0)));
     const gap = STORM.strikeGap + (STORM.strikeGapMin - STORM.strikeGap) * k;
     st.nextStrikeAt = at + gap * (0.6 + 0.8 * rand(st));
   }
@@ -157,11 +202,16 @@ export function tickStorm(ctx: CombatCtx, st: StormState, now: number): MatchEve
 }
 
 export function stormSnap(st: StormState, now: number): StormSnap {
-  return { x: st.cx, z: st.cz, r: r2(stormRadius(st, now)), rf: r2(st.rf), strikes: st.strikes.map((s) => ({ ...s })) };
+  const base = { x: st.cx, z: st.cz, r: r2(stormRadius(st, now)), rf: r2(st.rf), strikes: st.strikes.map((s) => ({ ...s })) };
+  if (!st.zones || !inZonePhase(st, now)) return base;
+  // Cluster phase: x/z/r are cluster 0's circle (the middle one); every circle in `zones`.
+  const zones = stormCircles(st, now).map((c) => ({ x: c.x, z: c.z, r: r2(c.r) }));
+  return { ...base, x: zones[0].x, z: zones[0].z, r: zones[0].r, zones };
 }
 
 /** How fast the ring is closing right now (m/s; 0 once it holds the final circle). */
 export function stormRate(st: StormState, now: number): number {
-  const sec = stormShrinkSec(st);
-  return now - st.startAt < sec ? (st.r0 - st.rf) / sec : 0;
+  if (st.zones && inZonePhase(st, now)) return (st.zr0! - st.zr1!) / st.zoneSec!;
+  const sec = stormShrinkSec(st), t = now - st.startAt - (st.zoneSec ?? 0);
+  return t < sec ? (st.r0 - st.rf) / sec : 0;
 }

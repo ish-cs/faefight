@@ -324,10 +324,12 @@ export class Hazards {
 }
 
 /** Why a hazard can't stand here (null = fine): bunker, doorway, no-build zone, station, cover, off the island. */
-export function hazardSpotProblem(def: Pick<MapDef, 'islands' | 'center' | 'statics'>, pos: Vec3, kind: HazardKind): string | null {
+export function hazardSpotProblem(def: Pick<MapDef, 'islands' | 'center' | 'centers' | 'statics'>, pos: Vec3, kind: HazardKind): string | null {
   const r = HAZARD[kind].r;
   const isl = def.islands.find((i) => dist2D(i.center, pos) < i.radius + 1);
-  const c: CenterIsland = def.center;
+  const all = def.centers ?? [def.center];
+  let c: CenterIsland = all[0];
+  for (const o of all) if (dist2D(o.center, pos) < dist2D(c.center, pos)) c = o;
   if (isl) {
     if (dist2D(isl.center, pos) > isl.radius - 1.5 - r) return 'too close to the island edge';
     const b = isl.bunker;

@@ -295,6 +295,8 @@ export type Snapshot = {
   generators: { island: number; stored: number }[];
   /** Center island bonus stations: cash at the gold generator, free pieces at the supply generator. */
   center?: { gold: number; bags: number; steel: number };
+  /** Many-cluster maps only: every centre's stations, by cluster (MapDef.centers; [0] is `center`). */
+  centers?: { gold: number; bags: number; steel: number }[];
   /** Ids of broken cosmetic props (MapDef.cosmetics), in the order they broke. */
   broken?: number[];
   /** Tier A props away from their spawn pose (props.ts), ascending id; absent ids are at their spawn. */
@@ -339,7 +341,8 @@ export type PotionShop = { id: number; pos: Vec3 };
 export type StormStrike = { x: number; z: number; at: number };
 /** Sudden-death storm as clients see it: ring centre and radius, and the strikes being telegraphed. */
 /** `rf`: the final circle the ring closes to. */
-export type StormSnap = { x: number; z: number; r: number; rf: number; strikes: StormStrike[] };
+/** `zones`: many-cluster maps in the storm's cluster phase only, every safe circle (x/z/r = the first). */
+export type StormSnap = { x: number; z: number; r: number; rf: number; strikes: StormStrike[]; zones?: { x: number; z: number; r: number }[] };
 /** Per-player match totals for the end-screen summary (sent only once the match has a result). */
 export type PlayerStats = {
   id: number;

@@ -31,6 +31,8 @@ export type IslandLayout = {
   generator: Vec3;
   vault: Vec3;
   shop: Vec3;
+  /** Which cluster (index into mapCenters) the island rings; absent on a one-cluster map (= 0). */
+  cluster?: number;
 };
 export type Box = { center: Vec3; half: Vec3; rotY: number };
 
@@ -114,7 +116,10 @@ export type MapDef = {
   /** Kill plane (sea); constant all match (sudden death brings the storm, not a tide). */
   waterY: number;
   islands: IslandLayout[];
+  /** The centre island (cluster 0's on a many-cluster map: the middle one, where the storm ends). */
   center: CenterIsland;
+  /** Many-cluster maps only: every cluster's centre island, by cluster (centers[0] === center). See mapCenters. */
+  centers?: CenterIsland[];
   statics: StaticBox[];
   cosmetics: CosmeticDef[];
   hazards: HazardDef[];
@@ -159,173 +164,210 @@ export function buildMapDef(playerCount: number, template: MapTemplate = 'harbor
   if (!spec) throw new Error(`buildMap: unknown template ${String(template)}`);
   const r = spec.radius;
   const g = MAP.groundY;
-  const base = (r + spec.gap / 2) / dm.sin(Math.PI / playerCount);
-  // 3+ players: the center island sits at the ring's centre (the only point equally far from every island), and the
-  // ring grows if needed to keep it clear. 2 players: it sits off to the side on the bisector, so it is not a
-  // stepping stone on the direct route; island→center is half the island gap, so going via the center costs the
-  // same bridging as going direct.
-  const two = playerCount === 2;
-  // Big rings (more than 8 players, 100-player design 2026-11-30): one large circle of islands round a centre that
-  // grows gently with the count (√(n/8) × the template's largest 8-player centre, at most BIG_CENTER_MAX ×). ≤8: today's maps.
-  const big = playerCount > 8;
-  const ring = two ? base : Math.max(base, r + spec.centerR[0] + spec.minCenterGap);
-  const centerR = two ? spec.centerR[0] : big ? spec.centerR[1] * Math.min(BIG_CENTER_MAX, Math.sqrt(playerCount / 8)) : Math.min(spec.centerR[1], Math.max(spec.centerR[0], ring - r - spec.centerGap));
-  const centerDist = r + centerR + Math.max(spec.minCenterGap, spec.gap / 2);
-  const c0 = two ? v3(0, 0, Math.sqrt(centerDist * centerDist - ring * ring)) : v3(0, 0, 0);
+  // Many centres, many circles (100-player design 2026-11-30): more than CLUSTER_MAX players split evenly into
+  // clusters, each today's map for its own count (a ring of islands round its own centre island), laid out on a
+  // hex grid a bridgeable island gap apart. ≤ CLUSTER_MAX players: one cluster at the origin = today's map exactly.
+  const sizes = clusterSizes(playerCount);
+  const multi = sizes.length > 1;
+  const geo = sizes.map((m) => clusterGeo(spec, m));
+  const places = multi ? clusterPlaces(geo, sizes, r, spec.gap) : [{ x: 0, z: 0, phi: 0 }];
   const islands: IslandLayout[] = [];
   const statics: StaticBox[] = [];
   const cosmetics: CosmeticDef[] = [];
   const cosmetic = (kind: CosmeticKind, pos: Vec3, rotY: number) => cosmetics.push({ id: cosmetics.length + 1, kind, pos, rotY });
   const hazards: HazardDef[] = [];
   const hazard = (kind: HazardKind, pos: Vec3, rotY: number, island: number) => hazards.push({ id: hazards.length + 1, kind, pos, rotY, island });
+  const centers: CenterIsland[] = [];
 
-  for (let i = 0; i < playerCount; i++) {
-    const a = Math.PI + (2 * Math.PI * i) / playerCount;
-    const center = v3(dm.cos(a) * ring, 0, dm.sin(a) * ring);
-    const inward = v3(-dm.cos(a), 0, -dm.sin(a));
-    const facingYaw = yawOf(inward);
-    const lat = right(facingYaw);
-    const at = (fwd: number, side: number): Vec3 => {
-      const p = add(add(center, scale(inward, fwd)), scale(lat, side));
-      return v3(p.x, g, p.z);
-    };
-    const bunkerCenter = at(-(r - 7), 0);
-    const off = MAP.bunker.interior / 2 + MAP.bunker.wall / 2;
-    const doorways: Doorway[] = [0, Math.PI / 2, -Math.PI / 2].map((d) => {
-      const yaw = facingYaw + d;
-      const c = add(bunkerCenter, scale(forward(yaw), off));
-      return { center: v3(c.x, g, c.z), yaw, width: MAP.bunker.doorWidth };
-    });
-    islands.push({
-      index: i,
-      center,
-      radius: r,
-      groundY: g,
-      bunker: { center: bunkerCenter, facingYaw, doorways },
-      spawn: bunkerCenter,
-      generator: at(6, -6),
-      vault: at(8, 0),
-      shop: at(6, 6),
-    });
+  for (let k = 0; k < sizes.length; k++) {
+    const m = sizes[k], { ring, centerR, centerDist, two } = geo[k], P = places[k];
+    // 3+ players: the center island sits at the ring's centre (the only point equally far from every island).
+    // 2 players: it sits off to the side on the bisector, so it is not a stepping stone on the direct route;
+    // island→center is half the island gap, so going via the center costs the same bridging as going direct.
+    const c0 = two ? v3(0, 0, Math.sqrt(centerDist * centerDist - ring * ring)) : v3(P.x, 0, P.z);
+    for (let j = 0; j < m; j++) {
+      const i = islands.length;
+      const a = Math.PI + (2 * Math.PI * j) / m + P.phi;
+      const center = v3(P.x + dm.cos(a) * ring, 0, P.z + dm.sin(a) * ring);
+      const inward = v3(-dm.cos(a), 0, -dm.sin(a));
+      const facingYaw = yawOf(inward);
+      const lat = right(facingYaw);
+      const at = (fwd: number, side: number): Vec3 => {
+        const p = add(add(center, scale(inward, fwd)), scale(lat, side));
+        return v3(p.x, g, p.z);
+      };
+      const bunkerCenter = at(-(r - 7), 0);
+      const off = MAP.bunker.interior / 2 + MAP.bunker.wall / 2;
+      const doorways: Doorway[] = [0, Math.PI / 2, -Math.PI / 2].map((d) => {
+        const yaw = facingYaw + d;
+        const c = add(bunkerCenter, scale(forward(yaw), off));
+        return { center: v3(c.x, g, c.z), yaw, width: MAP.bunker.doorWidth };
+      });
+      islands.push({
+        index: i,
+        center,
+        radius: r,
+        groundY: g,
+        bunker: { center: bunkerCenter, facingYaw, doorways },
+        spawn: bunkerCenter,
+        generator: at(6, -6),
+        vault: at(8, 0),
+        shop: at(6, 6),
+        ...(multi ? { cluster: k } : {}),
+      });
 
-    // Island-local statics and cosmetics: identical on every island, rotated with it.
-    // Box local X runs along the island's lateral axis, local Z along -forward (toward the bunker).
-    const stat = (fwd: number, side: number, half: Vec3) => {
-      const c = at(fwd, side);
-      statics.push({ center: v3(c.x, g + half.y, c.z), half, rotY: facingYaw, role: 'cover', island: i, look: 'container' });
-    };
-    const cos = (kind: CosmeticKind, fwd: number, side: number, rot = 0) => cosmetic(kind, at(fwd, side), facingYaw + rot);
-    const haz = (kind: HazardKind, fwd: number, side: number, rot = 0) => hazard(kind, at(fwd, side), facingYaw + rot, i);
-    const CH = 2.59 / 2, CL = 6.06 / 2, CW = 2.44 / 2;
-    if (template === 'yard') {
-      // Container cover: a 1-high stack and a 2-high stack (high ground) on the flanks, a 1-high wall at the front.
-      stat(1, -9.5, v3(CW, CH, CL));
-      stat(1, 9.5, v3(CW, 2 * CH, CL));
-      stat(13.5, 0, v3(CL, CH, CW));
-      for (const s of [-1, 1]) {
-        cos('lamp', -4, s * 13);
-        cos('fence', -r + 1.4, s * 6.5);
-        cos('fence', -r + 1.9, s * 8.6, s * 0.25);
+      // Island-local statics and cosmetics: identical on every island, rotated with it.
+      // Box local X runs along the island's lateral axis, local Z along -forward (toward the bunker).
+      const stat = (fwd: number, side: number, half: Vec3) => {
+        const c = at(fwd, side);
+        statics.push({ center: v3(c.x, g + half.y, c.z), half, rotY: facingYaw, role: 'cover', island: i, look: 'container' });
+      };
+      const cos = (kind: CosmeticKind, fwd: number, side: number, rot = 0) => cosmetic(kind, at(fwd, side), facingYaw + rot);
+      const haz = (kind: HazardKind, fwd: number, side: number, rot = 0) => hazard(kind, at(fwd, side), facingYaw + rot, i);
+      const CH = 2.59 / 2, CL = 6.06 / 2, CW = 2.44 / 2;
+      if (template === 'yard') {
+        // Container cover: a 1-high stack and a 2-high stack (high ground) on the flanks, a 1-high wall at the front.
+        stat(1, -9.5, v3(CW, CH, CL));
+        stat(1, 9.5, v3(CW, 2 * CH, CL));
+        stat(13.5, 0, v3(CL, CH, CW));
+        for (const s of [-1, 1]) {
+          cos('lamp', -4, s * 13);
+          cos('fence', -r + 1.4, s * 6.5);
+          cos('fence', -r + 1.9, s * 8.6, s * 0.25);
+        }
+        cos('barrel', -2, 12.5); cos('barrel', -2.8, 13.1); cos('barrel', -2.2, 13.8);
+        cos('crate', -3, -12.5, 0.2); cos('crate', -3.9, -12.9, -0.1);
+        cos('crate', 9, -4.5, 0.4); cos('barrel', 10, 4.2);
+        for (let q = 0; q < 10; q++) {
+          const t = ((q + 0.5) / 10) * Math.PI * 2;
+          cos('bollard', dm.cos(t) * (r - 0.45), dm.sin(t) * (r - 0.45));
+        }
+        // Hazards: a fuel barrel + propane pair on the front quay (they chain), a lone barrel on the far flank,
+        // two supply crates (back corner by the lamp, beside the shop).
+        haz('barrel', 7, 12.5); haz('propane', 8.6, 13.9, 0.4); haz('barrel', 6, -13);
+        haz('crate', -6, 14.5, 0.3); haz('crate', 10.5, 7, -0.2);
+      } else {
+        // Harbor: the mooring bollards along the coping, plus a little yard clutter.
+        for (let q = 0; q < 14; q++) {
+          const t = ((q + 0.5) / 14) * Math.PI * 2;
+          cos('bollard', dm.cos(t) * (r - 0.45), dm.sin(t) * (r - 0.45));
+        }
+        for (const s of [-1, 1]) { cos('palm', -14, s * 11, s); cos('lamp', 3, s * 15); }
+        cos('barrel', -4, 10); cos('barrel', -4.7, 10.6); cos('barrel', -3.9, 10.9);
+        cos('crate', -3, -11, 0.3); cos('crate', -3.8, -11.5, -0.2);
+        cos('fence', -r + 1.4, 8); cos('fence', -r + 1.4, -8);
+        // Hazards: a fuel barrel + propane pair on the quay toward the lamp (they chain), a lone propane tank on
+        // the other side, two supply crates (back left by the palm, front right past the vault).
+        haz('barrel', -1.5, 13.5); haz('propane', 0.6, 14.8, 0.5); haz('propane', 10, -13.5);
+        haz('crate', -7, -15, 0.3); haz('crate', 13, -3, -0.2);
       }
-      cos('barrel', -2, 12.5); cos('barrel', -2.8, 13.1); cos('barrel', -2.2, 13.8);
-      cos('crate', -3, -12.5, 0.2); cos('crate', -3.9, -12.9, -0.1);
-      cos('crate', 9, -4.5, 0.4); cos('barrel', 10, 4.2);
-      for (let k = 0; k < 10; k++) {
-        const t = ((k + 0.5) / 10) * Math.PI * 2;
-        cos('bollard', dm.cos(t) * (r - 0.45), dm.sin(t) * (r - 0.45));
-      }
-      // Hazards: a fuel barrel + propane pair on the front quay (they chain), a lone barrel on the far flank,
-      // two supply crates (back corner by the lamp, beside the shop).
-      haz('barrel', 7, 12.5); haz('propane', 8.6, 13.9, 0.4); haz('barrel', 6, -13);
-      haz('crate', -6, 14.5, 0.3); haz('crate', 10.5, 7, -0.2);
-    } else {
-      // Harbor: the mooring bollards along the coping, plus a little yard clutter.
-      for (let k = 0; k < 14; k++) {
-        const t = ((k + 0.5) / 14) * Math.PI * 2;
-        cos('bollard', dm.cos(t) * (r - 0.45), dm.sin(t) * (r - 0.45));
-      }
-      for (const s of [-1, 1]) { cos('palm', -14, s * 11, s); cos('lamp', 3, s * 15); }
-      cos('barrel', -4, 10); cos('barrel', -4.7, 10.6); cos('barrel', -3.9, 10.9);
-      cos('crate', -3, -11, 0.3); cos('crate', -3.8, -11.5, -0.2);
-      cos('fence', -r + 1.4, 8); cos('fence', -r + 1.4, -8);
-      // Hazards: a fuel barrel + propane pair on the quay toward the lamp (they chain), a lone propane tank on
-      // the other side, two supply crates (back left by the palm, front right past the vault).
-      haz('barrel', -1.5, 13.5); haz('propane', 0.6, 14.8, 0.5); haz('propane', 10, -13.5);
-      haz('crate', -7, -15, 0.3); haz('crate', 13, -3, -0.2);
     }
+
+    // Center island: shield well in the middle, three stations around it, low concrete barriers between them.
+    // Its statics and hazards carry island -1 - k (cluster k's centre; -1 on a one-cluster map).
+    const own = -1 - k;
+    const polar = (rad: number, deg: number, y = g) => v3(c0.x + dm.cos((deg * Math.PI) / 180) * rad, y, c0.z + dm.sin((deg * Math.PI) / 180) * rad);
+    centers.push({
+      center: c0, radius: centerR, groundY: g,
+      shieldWell: v3(c0.x, g, c0.z),
+      goldGen: polar(CENTER.stationRadius, 90),
+      supplyGen: polar(CENTER.stationRadius, 210),
+      potionShop: polar(CENTER.stationRadius, 330),
+    });
+    for (const deg of [30, 150, 270]) {
+      // Long side (local X) tangential, so the barrier faces the middle.
+      statics.push({ center: polar(7.3, deg, g + 0.55), half: v3(1.1, 0.55, 0.32), rotY: -(deg * Math.PI) / 180 + Math.PI / 2, role: 'cover', island: own, look: 'barrier' });
+    }
+    for (const deg of [60, 180, 300]) cosmetic('lamp', polar(centerR - 1.2, deg), 0);
+    for (const [rad, deg, kind] of [[8.2, 112, 'barrel'], [8.5, 120, 'barrel'], [8.2, 240, 'crate'], [8.6, 0, 'crate']] as const)
+      cosmetic(kind, polar(rad, deg), (deg * Math.PI) / 180);
+    // Center hazards: a barrel + propane pair and a lone barrel near the rim, three supply crates between stations.
+    const hr = Math.min(8.6, centerR - 1.8);
+    for (const [deg, kind] of [[65, 'barrel'], [72, 'propane'], [190, 'barrel'], [125, 'crate'], [245, 'crate'], [345, 'crate']] as const)
+      hazard(kind, polar(hr, deg), (deg * Math.PI) / 180, own);
   }
 
-  // Center island: shield well in the middle, three stations around it, low concrete barriers between them.
-  const polar = (rad: number, deg: number, y = g) => v3(c0.x + dm.cos((deg * Math.PI) / 180) * rad, y, c0.z + dm.sin((deg * Math.PI) / 180) * rad);
-  const center: CenterIsland = {
-    center: c0, radius: centerR, groundY: g,
-    shieldWell: v3(c0.x, g, c0.z),
-    goldGen: polar(CENTER.stationRadius, 90),
-    supplyGen: polar(CENTER.stationRadius, 210),
-    potionShop: polar(CENTER.stationRadius, 330),
-  };
-  for (const deg of [30, 150, 270]) {
-    // Long side (local X) tangential, so the barrier faces the middle.
-    statics.push({ center: polar(7.3, deg, g + 0.55), half: v3(1.1, 0.55, 0.32), rotY: -(deg * Math.PI) / 180 + Math.PI / 2, role: 'cover', island: -1, look: 'barrier' });
-  }
-  for (const deg of [60, 180, 300]) cosmetic('lamp', polar(centerR - 1.2, deg), 0);
-  for (const [rad, deg, kind] of [[8.2, 112, 'barrel'], [8.5, 120, 'barrel'], [8.2, 240, 'crate'], [8.6, 0, 'crate']] as const)
-    cosmetic(kind, polar(rad, deg), (deg * Math.PI) / 180);
-  // Center hazards: a barrel + propane pair and a lone barrel near the rim, three supply crates between stations.
-  const hr = Math.min(8.6, centerR - 1.8);
-  for (const [deg, kind] of [[65, 'barrel'], [72, 'propane'], [190, 'barrel'], [125, 'crate'], [245, 'crate'], [345, 'crate']] as const)
-    hazard(kind, polar(hr, deg), (deg * Math.PI) / 180, -1);
-  if (big) bigCenterCover(playerCount, centerR, polar, g, statics, cosmetic, hazard);
-
+  const center = centers[0];
   return {
     template, name: MAP_NAMES[template], seed,
     waterY: MAP.waterY,
     islands, center, statics, cosmetics, hazards,
-    props: placeProps({ islands, center, statics, cosmetics, seed, avoid: hazards.map((h) => h.pos) }),
-    docks: buildDocks(islands, center),
+    props: placeProps({ islands, center, ...(multi ? { centers } : {}), statics, cosmetics, seed, avoid: hazards.map((h) => h.pos) }),
+    docks: buildDocks(islands, centers),
+    ...(multi ? { centers } : {}),
   };
 }
-
-/** Big ring maps: the centre island is at most this many times an 8-player centre. */
-const BIG_CENTER_MAX = 3;
 
 /** Most players a generated map holds (one island + bunker each). */
 export const MAX_MAP_PLAYERS = 100;
 
-/**
- * Cover on a big centre island (more than 8 players): an outpost just inside the rim facing each player island
- * (a container and two barriers, a supply crate), and camps (a container between two barriers) on rings every
- * CAMP_STEP m toward the middle, CAMP_STEP apart round each ring. Deterministic in the player count alone.
- */
-const CAMP_STEP = 150;
-function bigCenterCover(
-  n: number, centerR: number, polar: (rad: number, deg: number, y?: number) => Vec3, g: number, statics: StaticBox[],
-  cosmetic: (kind: CosmeticKind, pos: Vec3, rotY: number) => void, hazard: (kind: HazardKind, pos: Vec3, rotY: number, island: number) => void,
-) {
-  const CH = 2.59 / 2, CL = 6.06 / 2, CW = 2.44 / 2;
-  // A cluster at (rad, deg): the container tangential across the line to the middle, a barrier either side of it.
-  const camp = (rad: number, deg: number) => {
-    const rot = -(deg * Math.PI) / 180 + Math.PI / 2;
-    const c = polar(rad, deg, g + CH);
-    statics.push({ center: c, half: v3(CL, CH, CW), rotY: rot, role: 'cover', island: -1, look: 'container' });
-    const da = (6 / rad) * (180 / Math.PI);
-    for (const s of [-1, 1]) statics.push({ center: polar(rad - 3, deg + s * da, g + 0.55), half: v3(1.1, 0.55, 0.32), rotY: rot, role: 'cover', island: -1, look: 'barrier' });
-  };
-  // Outposts round the rim, ~20 m apart (at most one per island), starting toward island 0 (angle 180°).
-  // (None on a centre under 28 m: the rim is too close to the middle stations.)
-  const k = centerR < 28 ? 0 : Math.min(n, Math.max(3, Math.floor((2 * Math.PI * (centerR - 12)) / 20)));
-  for (let i = 0; i < k; i++) {
-    const deg = 180 + (360 * i) / k;
-    camp(centerR - 12, deg);
-    hazard('crate', polar(centerR - 7, deg + (4 / centerR) * (180 / Math.PI)), (deg * Math.PI) / 180, -1);
-    cosmetic('lamp', polar(centerR - 1.2, deg + 180 / k), 0);
-  }
-  for (let rad = CAMP_STEP; rad < centerR - 60; rad += CAMP_STEP) {
-    const k = Math.max(3, Math.floor((2 * Math.PI * rad) / CAMP_STEP));
-    const off = (rad / CAMP_STEP) * 23;
-    for (let j = 0; j < k; j++) camp(rad, off + (360 * j) / k);
-  }
+/** Up to this many players share one centre (today's map); more split into clusters of about this size. */
+export const CLUSTER_MAX = 10;
+
+/** Players per cluster: [n] up to CLUSTER_MAX, else ⌈n / CLUSTER_MAX⌉ clusters as even as can be (16 → 8+8, 100 → 10×10). */
+export function clusterSizes(n: number): number[] {
+  if (n <= CLUSTER_MAX) return [n];
+  const k = Math.ceil(n / CLUSTER_MAX), base = Math.floor(n / k);
+  return Array.from({ length: k }, (_, i) => base + (i < n % k ? 1 : 0));
 }
+
+/** One cluster's ring and centre for m players: today's whole-map formula. */
+function clusterGeo(spec: TemplateSpec, m: number) {
+  const r = spec.radius;
+  const two = m === 2;
+  const base = (r + spec.gap / 2) / dm.sin(Math.PI / m);
+  const ring = two ? base : Math.max(base, r + spec.centerR[0] + spec.minCenterGap);
+  const centerR = two ? spec.centerR[0] : Math.min(spec.centerR[1], Math.max(spec.centerR[0], ring - r - spec.centerGap));
+  const centerDist = r + centerR + Math.max(spec.minCenterGap, spec.gap / 2);
+  return { ring, centerR, centerDist, two };
+}
+
+/** Hex-grid slots (unit spacing) in the order clusters fill them: the middle, its 6 neighbours, then the next ring. */
+const HEX_SLOTS: [number, number][] = (() => {
+  const s3 = Math.sqrt(3);
+  const at = (d: number, deg: number): [number, number] => [d * dm.cos((deg * Math.PI) / 180), d * dm.sin((deg * Math.PI) / 180)];
+  return [[0, 0], ...[0, 60, 120, 180, 240, 300].map((a) => at(1, a)), ...[30, 150, 270, 90, 210, 330].map((a) => at(s3, a)),
+    ...[0, 120, 240, 60, 180, 300].map((a) => at(2, a))];
+})();
+
+/**
+ * Where each cluster's centre sits (and its turn, so one island faces the middle cluster): hex slots scaled so the
+ * narrowest water between islands of different clusters is exactly `gap` (today's island gap: bridgeable, and as
+ * hookable as any other gap).
+ */
+function clusterPlaces(geo: { ring: number }[], sizes: number[], r: number, gap: number): { x: number; z: number; phi: number }[] {
+  if (sizes.length > HEX_SLOTS.length) throw new Error(`buildMap: ${sizes.length} clusters, at most ${HEX_SLOTS.length}`);
+  const slots = HEX_SLOTS.slice(0, sizes.length);
+  const phis = slots.map(([x, z], k) => (k === 0 ? 0 : dm.atan2(-z, -x) - Math.PI));
+  const local = sizes.map((m, k) => Array.from({ length: m }, (_, j) => {
+    const a = Math.PI + (2 * Math.PI * j) / m + phis[k];
+    return [dm.cos(a) * geo[k].ring, dm.sin(a) * geo[k].ring] as const;
+  }));
+  const minGap = (D: number) => {
+    let best = Infinity;
+    for (let a = 0; a < slots.length; a++) for (let b = a + 1; b < slots.length; b++)
+      for (const [ax, az] of local[a]) for (const [bx, bz] of local[b]) {
+        const dx = slots[a][0] * D + ax - slots[b][0] * D - bx, dz = slots[a][1] * D + az - slots[b][1] * D - bz;
+        best = Math.min(best, Math.sqrt(dx * dx + dz * dz) - 2 * r);
+      }
+    return best;
+  };
+  const maxRing = Math.max(...geo.map((c) => c.ring));
+  let lo = 2 * maxRing, hi = 2 * (maxRing + r) + 2 * gap;
+  for (let it = 0; it < 60; it++) { const mid = (lo + hi) / 2; if (minGap(mid) < gap) lo = mid; else hi = mid; }
+  return slots.map(([x, z], k) => ({ x: x * hi, z: z * hi, phi: phis[k] }));
+}
+
+/** Every centre island of a map (one per cluster; one on a ≤ CLUSTER_MAX map and on hand-made maps). */
+export function mapCenters(def: { center: CenterIsland; centers?: CenterIsland[] }): CenterIsland[] {
+  return def.centers ?? [def.center];
+}
+
+/** Cluster (= index into mapCenters) an island belongs to. */
+export const clusterOf = (isl: { cluster?: number }): number => isl.cluster ?? 0;
+
+/** Index into mapCenters of the centre a static / hazard / prop `island` code (-1 - k) names, or -1 for a player island. */
+export const centerOfCode = (island: number): number => (island < 0 ? -1 - island : -1);
 
 /** Lateral offset of the bots' bridge lanes (bots/nav.ts LANE_OFFSET): each pier runs along one. */
 const PIER_SIDE = 3;
@@ -336,10 +378,11 @@ const PIER_SIDE = 3;
  * a gap the bridge has to span. Its length leaves at least DOCK.minWater to the far shore (no pier when that
  * leaves less than DOCK.minLen).
  */
-function buildDocks(islands: IslandLayout[], center: CenterIsland): DockDef[] {
+function buildDocks(islands: IslandLayout[], centers: CenterIsland[]): DockDef[] {
   const out: DockDef[] = [];
   const two = islands.length === 2;
   for (const isl of islands) {
+    const center = centers[clusterOf(isl)];
     const target = two ? islands[1 - isl.index] : { center: center.center, radius: center.radius };
     const r = isl.radius, yaw = isl.bunker.facingYaw;
     const inward = forward(yaw), lat = right(yaw);
@@ -461,6 +504,8 @@ export function craneBoxes(base: Vec3, yaw: number): Box[] {
 
 /** The harbor crane behind each island (client: `crane(b, at(hw * 0.55, top, z0 + 9))` in islands.ts). */
 export function harborCraneBoxes(islands: readonly IslandLayout[]): Box[] {
+  // Many-cluster maps have no backdrop quays (they would stand in the water between clusters).
+  if (islands.some((i) => i.cluster !== undefined)) return [];
   return islands.flatMap((isl) => {
     const { z0, hw, top } = harborBackdropFrame(isl, islands.length);
     const yaw = isl.bunker.facingYaw;
