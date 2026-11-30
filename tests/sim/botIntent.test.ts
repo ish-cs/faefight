@@ -149,7 +149,7 @@ describe('replay op {k:intent}', { timeout: 300_000 }, () => {
     expect(withOp.got).toMatchObject({ macro: 'hunt', target: 1, src: 'planner' });
     expect(withOp.hashes).not.toEqual(without.hashes);
     const replay = await decodeReplay(withOp.bytes);
-    expect(replay.header.format).toBe(3);
+    expect(replay.header.format).toBe(4); // 3 added the intent op; 4 the suddenDeath op (/endgame)
     expect(replay.ops.filter((o) => o.op.k === 'intent')).toEqual([{ tick: 30 * 20 - 1, op: { k: 'intent', id: 3, intent } }]);
     const runner = await ReplayRunner.create(replay, { checkpointEvery: 0 });
     for (let i = 0; i < withOp.hashes.length; i++) {
