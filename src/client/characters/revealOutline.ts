@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { abs, dot, float, materialColor, normalLocal, normalView, positionLocal, positionViewDirection, sin, time } from 'three/tsl';
+import { abs, clamp, dot, float, materialColor, modelViewPosition, normalLocal, normalView, positionLocal, positionViewDirection, sin, smoothstep, time } from 'three/tsl';
 import type { PlayerState } from '../../sim/types';
 
 /**
@@ -8,7 +8,11 @@ import type { PlayerState } from '../../sim/types';
  * normals, drawn last with no depth test, glowing at its silhouette (fresnel) with a faint fill and a slow pulse,
  * so it reads as an outline in the player's colour through anything.
  */
-export const REVEAL = { shellM: 0.035, fill: 0.14, rimPow: 2.2, pulseHz: 0.9, pulse: 0.18, renderOrder: 8 };
+export const REVEAL = {
+  shellM: 0.035, fill: 0.14, rimPow: 2.2, pulseHz: 0.9, pulse: 0.18, renderOrder: 8,
+  /** Far away the shell thickens (up to shellFarMul at shellFarM) and fills in (farFill from farFillM.x to .y): still readable at range. */
+  shellFarM: 15, shellFarMul: 6, farFill: 0.6, farFillM: [20, 90] as const,
+};
 
 /** Ids to outline this frame: in sudden death, every living player but the one whose eyes we are. */
 export function revealIds(snap: { suddenDeath: boolean; players: readonly PlayerState[] }, viewerId: number): Set<number> {
@@ -27,7 +31,9 @@ export function revealMaterial(color: number, meshScale: number): THREE.MeshBasi
   if (m) return m;
   m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthTest: false, depthWrite: false, fog: false, blending: THREE.AdditiveBlending, side: THREE.FrontSide });
   // Shell: positionLocal is already skinned here (NodeMaterial applies positionNode after skinning), so is normalLocal.
-  m.positionNode = positionLocal.add(normalLocal.mul(REVEAL.shellM / Math.max(1e-6, meshScale)));
+  const dist = modelViewPosition.length();
+  const thick = clamp(dist.div(REVEAL.shellFarM), 1, REVEAL.shellFarMul);
+  m.positionNode = positionLocal.add(normalLocal.mul(thick.mul(REVEAL.shellM / Math.max(1e-6, meshScale))));
   // Colour through the material's colour uniform (not a baked constant): every colour shares one shader.
   m.color.set(color);
   // Toward white at the rim, so dark team colours still glow.
@@ -35,7 +41,8 @@ export function revealMaterial(color: number, meshScale: number): THREE.MeshBasi
   const facing = abs(dot(normalView, positionViewDirection));
   const rim = float(1).sub(facing).pow(REVEAL.rimPow);
   const pulse = float(1 - REVEAL.pulse).add(sin(time.mul(Math.PI * 2 * REVEAL.pulseHz)).mul(0.5).add(0.5).mul(REVEAL.pulse));
-  m.opacityNode = rim.mul(1 - REVEAL.fill).add(REVEAL.fill).mul(pulse);
+  const fill = float(REVEAL.fill).add(smoothstep(REVEAL.farFillM[0], REVEAL.farFillM[1], dist).mul(REVEAL.farFill - REVEAL.fill));
+  m.opacityNode = rim.mul(float(1).sub(fill)).add(fill).mul(pulse);
   m.name = 'sdReveal';
   mats.set(key, m);
   return m;
