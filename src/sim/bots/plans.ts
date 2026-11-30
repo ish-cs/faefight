@@ -165,17 +165,19 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   // funds reach stashAt): before the building pieces and the decks, never saved up for (it leaves the hotbar again at
   // the vault). Replay 7430d6: turtles bought metal / scaffolds every visit and a bot wanting 28 decks never had
   // $250 + their price spare: no bot stored one in 730 s.
-  // A wanted first smoke / flash (cheap, normally right after the first heal) comes on the same visit, just before it
-  // (the charge displaced it: botUtility seeds 1-16); a turtle buys neither before its pieces anyway.
+  // The first heal, and a wanted first smoke / flash (cheap, normally right after the heal), come on the same visit,
+  // just before it (the charge displaced the smoke: botUtility seeds 1-16; a turtle buys no utility before its pieces).
+  const heals = inv.medkits + (inv.potions.healPotion ?? 0);
+  const healFirst = heals === 0 && (needs.medkits ?? 0) > 0 && room('medkit');
   const rifleFirst = (!!needs.rifle || !!needs.rifleSlot) && !inv.weapons.rifle;
   const util = !style.buildFirst && !rifleFirst;
   const smokeFirst = util && !inv.smokes && (needs.smokes ?? 0) > 0 && room('smoke');
   const flashFirst = util && !inv.flashes && (needs.flashes ?? 0) > 0 && room('flash');
   if (needs.stashCharge && inv.charges === 0 && room('charge') &&
-    cash >= CHARGE.price + (smokeFirst ? SMOKE.price : 0) + (flashFirst ? FLASH.price : 0)) return smokeFirst ? 'smoke' : flashFirst ? 'flash' : 'charge';
+    cash >= CHARGE.price + (healFirst ? MEDKIT.price : 0) + (smokeFirst ? SMOKE.price : 0) + (flashFirst ? FLASH.price : 0))
+    return healFirst ? 'medkit' : smokeFirst ? 'smoke' : flashFirst ? 'flash' : 'charge';
   if (style.buildFirst) { const b = buildPurchase(inv, needs, room); if (b) return cash >= PIECES[b].price ? b : null; }
   // The first heal before bridging gear when the cash covers the decks too (it never holds up a crossing).
-  const heals = inv.medkits + (inv.potions.healPotion ?? 0);
   const deckCost = Math.max(0, needs.scaffolds + (needs.build?.scaffold ?? 0) - (inv.pieces.scaffold ?? 0)) * PIECES.scaffold.price;
   if (heals === 0 && (needs.medkits ?? 0) > 0 && room('medkit') && cash >= MEDKIT.price + deckCost) return 'medkit';
   if (needs.grapple === 'cross' && !inv.grapples && room('grapple')) return cash >= GRAPPLE.price ? 'grapple' : null;
