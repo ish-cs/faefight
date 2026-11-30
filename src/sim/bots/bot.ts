@@ -58,8 +58,11 @@ const UNDER_FIRE_SEC = 2.5;
 const UNDER_FIRE_MIN = 0.08;
 const UNDER_FIRE_CHORE = 1.0;
 const UNDER_FIRE_RISK_MAX = 1.5;
-/** Seconds assumed for a chore with no better estimate (building, trapping, looting, bridging, raiding, the center). */
+/** Seconds assumed for a chore with no better estimate (building, trapping, looting). */
 const UNDER_FIRE_CHORE_SEC = 4;
+/** A push's work at the spot (decks, a generator, the center's gold), and how close to their bunker a seal is "at the door". */
+const UNDER_FIRE_PUSH_SEC = 1.5;
+const SEAL_AT_DOOR_M = 12;
 const UNDER_FIRE_ANSWER = 0.6;
 const CHORES = new Set<Goal>(['collect', 'bank', 'shop', 'fortify', 'trap', 'loot', 'seal', 'bridge', 'raid', 'contest']);
 /** Shot-odds discipline (gunSkill.minHit) from this range on (m). */
@@ -2686,14 +2689,20 @@ export class Bot {
     return s - J * UNDER_FIRE_CHORE * risk;
   }
 
-  /** Rough seconds a chore still takes from here: the walk at a run, plus the work (a plug ~1.5 s a doorway). */
+  /**
+   * Rough seconds a chore keeps me exposed from here. Errands at home (collect, bank, shop): the walk at a run plus the
+   * pickup. A push (seal, bridge, raid, the center): only the work at the spot (a plug ~1.5 s a doorway, once at their
+   * bunker); on the way there I shoot back as I go, and a push is how games get won (mixed ×120: weighing the walk to a
+   * seal too cost 13 of 54 decided games).
+   */
   private choreSec(g: Goal, c: Ctx): number {
     const me = c.me, run = PLAYER.walk;
     switch (g) {
       case 'collect': return dist2D(me.pos, c.home.generator) / run + 0.3;
       case 'bank': return (vaultSpec(me).remote ? 0 : dist2D(me.pos, c.home.vault) / run) + 0.3;
       case 'shop': return dist2D(me.pos, c.home.shop) / run + 1;
-      case 'seal': return (c.rivalIsl ? Math.max(0, dist2D(me.pos, c.rivalIsl.bunker.center) - 4) / run : 4) + 1.5 * Math.max(1, c.openDoors.length);
+      case 'seal': return c.rivalIsl && dist2D(me.pos, c.rivalIsl.bunker.center) < SEAL_AT_DOOR_M ? 1.5 * Math.max(1, c.openDoors.length) : 0;
+      case 'bridge': case 'raid': case 'contest': return UNDER_FIRE_PUSH_SEC;
       default: return UNDER_FIRE_CHORE_SEC;
     }
   }
