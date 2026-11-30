@@ -54,6 +54,14 @@ const CONTEST_AT = 150;
 /** How often a bot reconsiders what to do, and how long it hesitates after changing plans (human thinking time). */
 const RESCORE_SEC: Record<Difficulty, number> = { easy: 1.6, medium: 1.0, hard: 0.5, pro: 0.3 };
 const HESITATE_SEC: Record<Difficulty, number> = { easy: 1.2, medium: 0.6, hard: 0.15, pro: 0.05 };
+/** Under fire (drive.underFire): hits counted over this window (s), ignored below this pressure, and the weights. */
+const UNDER_FIRE_SEC = 2.5;
+const UNDER_FIRE_MIN = 0.08;
+const UNDER_FIRE_CHORE = 1.2;
+const UNDER_FIRE_ANSWER = 0.6;
+const CHORES = new Set<Goal>(['collect', 'bank', 'shop', 'fortify', 'trap', 'loot', 'seal', 'bridge', 'raid', 'contest']);
+/** Planted for a long shot: squeeze only once the walk has slowed to this (m/s; the move spread is mostly gone). */
+const PLANT_SPEED = 1.2;
 /** Going back to the goal I left less than this ago skips the thinking pause; goal misjudgements last about this. */
 const FLIP_BACK_SEC = 5, NOISE_HOLD_SEC = 3;
 /** Off the seal goal this long and the next seal is a new attempt (discipline.sealAbortSec). */
@@ -470,6 +478,8 @@ export class Bot {
   private nextDockRollAt = 0;
   /** Burst discipline (params.ts gunSkill): shots fired in the current burst, and the pause after it. */
   private burstN = 0;
+  /** Last time a long shot was lined up (gunSkill.longM): the feet stay planted a moment for it. */
+  private plantFor = -Infinity;
   private burstRestUntil = -Infinity;
   private seenShotAt = -Infinity;
   /** Weapon in hand (params.ts weapon): what I want and why (spectators), and when the hand last changed (hold). */
@@ -532,7 +542,7 @@ export class Bot {
     if (me.lastShotAt !== this.seenShotAt) { this.seenShotAt = me.lastShotAt; if (me.lastShotAt > 0) this.burstN++; }
     if (now < this.burstRestUntil) return true;
     if (WEAPONS[me.equipped].rps < 5 || dist <= g.sprayRange) { this.burstN = 0; return false; }
-    if (this.burstN >= g.burstShots) { this.burstN = 0; this.burstRestUntil = now + g.burstPause; return true; }
+    if (this.burstN >= (dist >= g.longM ? g.longShots : g.burstShots)) { this.burstN = 0; this.burstRestUntil = now + g.burstPause; return true; }
     return false;
   }
 
@@ -763,9 +773,18 @@ export class Bot {
       const aimY = view.peeking?.includes(foe.id) ? HEAD.y : CHEST;
       // Looking through a sniper scope steadies the hand (sniper.scopeAim shrinks the aim cone).
       const scoped = me.equipped === 'sniper' && me.ads;
-      const r = this.aim.track(now, dt, eye, add(foe.pos, v3(0, aimY, 0)), foe.id, cur, scoped ? this.P.sniper.scopeAim[this.difficulty] : 1);
+      // Far off (gunSkill.longM on): a skilled hand holds a slow-crawling target steadier (longAim), plants its feet
+      // for the shot and lets the walk's spread settle before squeezing.
+      const g = this.P.gunSkill[this.difficulty];
+      const longK = 1 - (1 - g.longAim) * Math.max(0, Math.min(1, (foeDist - g.longM) / 40));
+      const r = this.aim.track(now, dt, eye, add(foe.pos, v3(0, aimY, 0)), foe.id, cur, (scoped ? this.P.sniper.scopeAim[this.difficulty] : 1) * (me.equipped === 'sniper' ? 1 : longK));
       look = r;
       fire = r.ready && r.onTarget && gunReady(foeDist) && !scratch && !across && !this.burstRest(now, me, foeDist);
+      // (Not while getting away, building or closing in: those shots go out on the move.)
+      const plant = (me.equipped === 'rifle' || me.equipped === 'smg' || me.equipped === 'pistol') && foeDist >= g.longM &&
+        this.goal !== 'disengage' && this.goal !== 'storm' && this.goal !== 'cover' && !act.build && !act.approach && this.healHideAt === null;
+      if (plant && r.ready && gunReady(foeDist) && !scratch && !across) this.plantFor = now;
+      if (fire && plant && Math.hypot(me.vel.x, me.vel.z) > PLANT_SPEED) fire = false;
       // Sniper: scoped in, then on target for sniper.steadySec before the shot (a steady shot, not a hip flick).
       if (me.equipped === 'sniper') {
         const steady = scoped && r.ready && r.onTarget && gunReady(foeDist) && !across;
@@ -831,6 +850,10 @@ export class Bot {
     // Steadying a sniper shot: stand still (moving widens the cone), unless I'm getting away or being hit.
     if (this.steadySince !== null && this.goal !== 'disengage' && this.goal !== 'storm' && now - this.mem.lastHurtAt > 1 && !act.build) {
       dir = null; jump = false; this.moveSrc = 'sniperSteady';
+    }
+    // A long shot lined up (gunSkill.longM): stand for it, unless I'm getting away, building or closing in.
+    if (now - this.plantFor < 0.25) {
+      dir = null; jump = false; this.moveSrc = 'plantShot';
     }
     const dodge = this.dodgeBolt(me, view);
     if (dodge) { dir = dodge; act = { ...act, sprint: true }; this.moveSrc = 'dodgeBolt'; }
@@ -2605,10 +2628,11 @@ export class Bot {
     let survival = false;
     // A live strategic intent (intent.ts) biases the goals its macro names; shadow mode adds nothing (bit-identical).
     const plan = this.drivingIntent(now);
+    const pressure = this.firePressure(c);
     for (const g of GOALS) {
       if ((this.goalBan.get(g) ?? -Infinity) > now && !this.stormPrepGoal(g)) continue; // banned for a while (goal watchdog)
       const raw = this.score(g, c);
-      const driven = this.teamDrive(g, c, this.drive(g, c, raw));
+      const driven = this.underFire(g, c, this.teamDrive(g, c, this.drive(g, c, raw)), pressure);
       const base = debt && this.offence(g, c) && !(camp && (g === 'attack' || g === 'seal')) ? Math.min(driven, D.debtCap) : driven;
       const rule = base !== driven ? (debt === 'sealed' ? 'my bunker is sealed: clear it first' : 'my doorway is plugged: clear it first') : undefined;
       if ((g === 'disengage' || g === 'storm' || g === 'cover') && base > 0) survival = true;
@@ -2632,6 +2656,39 @@ export class Bot {
     this.lastScores = scored.sort((a, b) => b.score - a.score).slice(0, 4);
     if (rows) this.probe!.decided(c, rows, best);
     return best;
+  }
+
+  /**
+   * Under fire: the share of my health+shield the last UNDER_FIRE_SEC of enemy hits took (2.5 s / time-to-death at
+   * this rate); 0 when nobody is hitting me.
+   */
+  private firePressure(c: Ctx): number {
+    const { view, me } = c;
+    let dmg = 0;
+    for (const h of view.hurt) if (h.by !== null && h.by !== me.id && view.now - h.t <= UNDER_FIRE_SEC) dmg += h.amount;
+    return dmg > 0 ? Math.min(1.5, dmg / Math.max(20, me.hp + me.shield)) : 0;
+  }
+
+  /**
+   * Being shot moves the goal choice (drive.underFire, judgement by skill): a chore (collecting, banking, shopping,
+   * building, sealing, ...) loses worth with the pressure, less how far along it is (a pickup in reach, the last plug
+   * at the door); answering the shooter gains when they're in sight and in my gun's reach. No pressure: unchanged.
+   */
+  private underFire(g: Goal, c: Ctx, s: number, pressure: number): number {
+    if (s <= 0 || pressure < UNDER_FIRE_MIN) return s;
+    const J = this.P.drive.underFire[this.difficulty];
+    if (!(J > 0)) return s;
+    if (g === 'fight') {
+      const by = this.mem.lastHurtBy;
+      return by !== null && this.answering(c.view, by) ? s + J * pressure * UNDER_FIRE_ANSWER : s;
+    }
+    if (!CHORES.has(g)) return s;
+    const me = c.me;
+    let done = 0;
+    if (g === 'collect' && dist2D(me.pos, c.home.generator) < 3) done = 0.7;
+    else if (g === 'bank' && dist2D(me.pos, c.home.vault) < 3) done = 0.7;
+    else if (g === 'seal' && c.rivalIsl && c.openDoors.length <= 1 && dist2D(me.pos, c.rivalIsl.bunker.center) < 8) done = 0.5;
+    return s - J * pressure * UNDER_FIRE_CHORE * (1 - done);
   }
 
   /** Goals that take me out at a rival (capped while my own doorway is plugged: discipline.homeFirst). */
