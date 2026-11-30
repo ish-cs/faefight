@@ -377,6 +377,7 @@ async function runOne(scenario: Scenario, seed0: number, paramsPath: string | nu
     }
   };
   const w0 = performance.now();
+  const vs: { v: number; open: boolean }[] = [];
   let snap = m.tick(new Map());
   let ticks = 0;
   const moves = diffs.map(() => [] as MoveSample[]), srcs = diffs.map(() => [] as string[]), goals = diffs.map(() => [] as string[]);
@@ -384,6 +385,24 @@ async function runOne(scenario: Scenario, seed0: number, paramsPath: string | nu
   for (; ticks < maxTicks && snap.winner === null; ticks++) {
     snap = m.tick(new Map());
     if (sm && snap.winner === null) runSearch(snap, ticks);
+    // SCRATCH (vault-inside escape/stash counters, not for merge): charges stored, trapped respawns (with a stored
+    // charge), breakouts from them. Per seat, on the seat record (vs: v=vault charges last tick, open=trapped respawn running).
+    {
+      const ev = snap.events as { type: string; data: Record<string, unknown> }[];
+      for (const p of snap.players) {
+        const x = seats[p.id - 1] as unknown as Record<string, number>, st = (vs[p.id - 1] ??= { v: 0, open: false });
+        const vc = (p.vault as { charges?: number }).charges ?? 0;
+        if (vc > st.v) x.stashed = (x.stashed ?? 0) + (vc - st.v);
+        st.v = vc;
+        const spawned = ev.some((e) => e.type === 'spawn' && e.data.player === p.id);
+        for (const e of ev) {
+          if (e.data.player !== p.id) continue;
+          if (e.type === 'trapped' && spawned) { x.trapR = (x.trapR ?? 0) + 1; if (vc > 0) x.trapRCharge = (x.trapRCharge ?? 0) + 1; st.open = true; }
+          else if (e.type === 'escaped' && st.open) { x.escR = (x.escR ?? 0) + 1; st.open = false; }
+        }
+        if (!p.alive) st.open = false;
+      }
+    }
     for (const p of snap.players) {
       const b = lastCash.get(p.id), s = seats[p.id - 1];
       if (b && s) {
