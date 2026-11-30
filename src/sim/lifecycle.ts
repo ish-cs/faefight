@@ -320,7 +320,8 @@ export function tickLifecycle(
       p.breakoutUntil = null;
       out.push(ev(now, 'escaped', { player: p.id }));
     } else if (now >= p.breakoutUntil) {
-      out.push(...killPlayer(s, physics, p.id, now, false, null, undefined, undefined, map));
+      // Killer-less here: elimination.ts credits this kill to whoever gets the elimination (via 'seal'; replay 4146f0).
+      out.push(...killPlayer(s, physics, p.id, now, false, null, undefined, 'seal', map));
     }
   }
 

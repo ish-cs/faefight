@@ -41,6 +41,12 @@ describe('kill feed entries', () => {
     expect(feedText(e, name)).toBe('p2 ⟶ p3');
   });
 
+  it('a breakout that ran out names the sealer (sim credit, via seal): "A ⟶ B", not "B died" (replay 4146f0)', () => {
+    const [e] = feedEntries([ev(9, 'kill', { victim: B, killer: A, inWater: false, via: 'seal' })], ctx);
+    expect(e).toMatchObject({ kind: 'kill', killer: A, victim: B, markers: [] });
+    expect(feedText(e, name)).toBe('p2 ⟶ p3');
+  });
+
   it("prefers the killer's hit over someone else's in the same tick; ignores hits from other ticks", () => {
     const [e] = feedEntries([
       ev(5, 'hit', { target: B, by: A, weapon: 'smg' }), ev(5, 'hit', { target: B, by: ME, weapon: 'pistol' }),
