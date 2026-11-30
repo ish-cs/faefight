@@ -33,7 +33,7 @@ const show = (e: HTMLElement, on: boolean) => { const d = on ? '' : 'none'; if (
 export const netStatus: { rtt: (number | null)[]; host: HostTick; online: boolean; isHost: boolean } = { rtt: [], host: 'ok', online: false, isHost: false };
 
 const SPAN = (100 * Math.PI) / 180; // ±100° visible
-const HALF_W = 230; // px (bar is 460 wide)
+const HALF_W = 230; // px (bar is 460 wide; narrower when the top-centre column is, see Compass.halfW)
 const DANGER_SEC = 3;
 
 /** `x` undefined = never placed yet (so the first place() always writes). */
@@ -47,9 +47,12 @@ class Compass {
   private ticks: { node: HTMLElement; deg: number; x?: number | null }[] = [];
   private markers = new Map<string, Marker>();
   private danger: { from: { x: number; z: number }; at: number }[] = [];
+  /** Half the bar's width: the full ±100° always fits, even when a narrow window narrows the bar (ui/hud.css .tstack). */
+  private halfW = HALF_W;
 
   constructor() {
     this.root.dataset.testid = 'compass';
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => { const w = this.root.clientWidth; if (w > 0) this.halfW = w / 2; }).observe(this.root);
     for (let deg = 0; deg < 360; deg += 15) {
       const card = ({ 0: 'N', 90: 'E', 180: 'S', 270: 'W' } as Record<number, string>)[deg];
       const node = el('div', `qc-tick${card ? ' card' : deg % 45 === 0 ? ' mid' : ''}`, card ?? (deg % 45 === 0 ? String(deg) : ''));
@@ -90,7 +93,7 @@ class Compass {
   frame(yaw: number, me: { x: number; z: number } | null, snap: Snapshot | null, map: IslandLayout[], myIsland: number, nowMs: number, homeThreat = false) {
     setText(this.heading, String(headingDeg(yaw)).padStart(3, '0'));
     for (const t of this.ticks) {
-      this.place(t, barX(relAngle((-t.deg * Math.PI) / 180, yaw), SPAN, HALF_W));
+      this.place(t, barX(relAngle((-t.deg * Math.PI) / 180, yaw), SPAN, this.halfW));
       const under = t.x != null && Math.abs(t.x) < 14 && t.deg % 90 !== 0; // the caret covers a number; letters stay
       if (t.node.classList.contains('atcaret') !== under) t.node.classList.toggle('atcaret', under);
     }
@@ -99,7 +102,7 @@ class Compass {
     const at = (key: string, p: { x: number; z: number }) => {
       const m = this.markers.get(key)!;
       const d = Math.hypot(p.x - me.x, p.z - me.z);
-      this.place(m, d < 4 ? null : barX(relAngle(yawToward(me, p), yaw), SPAN, HALF_W));
+      this.place(m, d < 4 ? null : barX(relAngle(yawToward(me, p), yaw), SPAN, this.halfW));
       if (m.x != null && m.label) labelled.push({ m, d });
     };
     for (const isl of map) {
@@ -166,7 +169,7 @@ class Compass {
       const d = this.danger[i];
       if (!d) { this.place(m, null); continue; }
       m.node.style.opacity = String(1 - (nowMs - d.at) / (DANGER_SEC * 1000));
-      this.place(m, barX(relAngle(yawToward(me, d.from), yaw), SPAN, HALF_W) ?? (relAngle(yawToward(me, d.from), yaw) > 0 ? HALF_W : -HALF_W));
+      this.place(m, barX(relAngle(yawToward(me, d.from), yaw), SPAN, this.halfW) ?? (relAngle(yawToward(me, d.from), yaw) > 0 ? this.halfW : -this.halfW));
     }
   }
 }

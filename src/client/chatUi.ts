@@ -99,6 +99,7 @@ export class ChatUi {
 
   private fade() {
     const now = performance.now();
-    for (const l of this.lines) l.node.classList.toggle('old', now - l.at > FADE_MS);
+    // 'gone' once the fade has finished: the line stops taking room (ui/hud.css), so an idle chat is empty space.
+    for (const l of this.lines) { l.node.classList.toggle('old', now - l.at > FADE_MS); l.node.classList.toggle('gone', now - l.at > FADE_MS + 1200); }
   }
 }

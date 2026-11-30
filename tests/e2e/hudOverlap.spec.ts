@@ -19,21 +19,11 @@ const WIDGETS = [
   '.hud .prompt', '.hud .watch-tag', '.hud .qol-doors', '.hud .qol-reopened', '.hud .qol-recap', '.click-hint', '.commentary-caption',
   '.commentary-status', '.hud .qol-killcam', '.hud .panel',
 ];
-/** Intentional overlays: a modal panel sits over the play area by design. */
-const OVERLAY = ['.hud .panel'];
 /**
- * Strict: the top-right column (hud.ts .tr) and everything in it must never touch anything. Other pairs that still
- * overlap (pre-existing, recorded in test-results/hud-overlap-known.json and as a test annotation) are tracked for a
- * follow-up layout pass; the test fails on them too once they are fixed and removed from KNOWN.
+ * Intentional overlays, never compared: a modal panel (shop / potions / vault) sits over the play area by design and
+ * takes the input while it is open; the HUD under it is not meant to be read until it closes.
  */
-const STRICT = ['.hud .fps', '.cine-alive', '.hud .qol-net', '.hud .minimap', '.hud .killfeed', '.hud .brain-panel'];
-const KNOWN = new Set([
-  '.chat|.hud .watch-tag', '.cine-l3 .cine-card|.chat', '.cine-l3 .cine-card|.commentary-caption', '.hud .bl|.chat', '.hud .bl|.hud .hotbar',
-  '.hud .bl|.spectate-banner', '.hud .br|.hud .hotbar', '.hud .fps-detail|.chat', '.hud .fps-detail|.spectate-banner', '.hud .hotbar|.chat',
-  '.hud .hotbar|.hud .fps-detail', '.hud .hotbar|.hud .watch-tag', '.hud .hotbar|.spectate-banner', '.hud .storm-warn|.hud .sealed-banner',
-  '.hud .storm-warn-seal|.hud .sealed-banner', '.hud .tc|.hud .sealed-banner', '.hud .tl|.hud .tc', '.hud .tl|.qol-compass', '.spectate-banner|.hud .watch-tag',
-  '.hud .tc|.hud .storm-warn', '.hud .tc|.hud .storm-warn-seal', '.qol-compass|.hud .sealed-banner', '.qol-compass|.hud .storm-warn',
-]);
+const OVERLAY = ['.hud .panel'];
 const VIEWPORTS = [{ width: 1280, height: 720 }, { width: 1920, height: 1080 }, { width: 1024, height: 768 }];
 const SCALES = [0.75, 1.25];
 
@@ -69,16 +59,15 @@ test('HUD widgets never overlap: playing, shop, dead, sudden death, spectating, 
   const humanId = await dbg<number>(page, 'humanId');
   const setScale = (k: number) => page.evaluate((x) => (window as unknown as { __faefight: { updateSettings(f: (d: { gameplay: { hudScale: number } }) => void): void } }).__faefight.updateSettings((d) => { d.gameplay.hudScale = x; }), k);
 
-  const bad: string[] = [], known: string[] = [];
+  const bad: string[] = [];
   const check = async (state: string) => {
     for (const vp of VIEWPORTS) for (const k of SCALES) {
       await page.setViewportSize(vp);
       await setScale(k);
       await page.waitForTimeout(250);
+      if (SHOTS && vp.width === 1024 && k === SCALES[SCALES.length - 1]) await page.screenshot({ path: `${SHOTS}/overlap-${state}-1024-hud${k}.png` });
       for (const h of (await overlaps(page)) as Hit[]) {
-        const line = `${state} @${vp.width}x${vp.height} hud ${k}: ${h.a} [${h.ar}] × ${h.b} [${h.br}]`;
-        const strict = STRICT.includes(h.a) || STRICT.includes(h.b);
-        if (!strict && (KNOWN.has(`${h.a}|${h.b}`) || KNOWN.has(`${h.b}|${h.a}`))) known.push(line); else bad.push(line);
+        bad.push(`${state} @${vp.width}x${vp.height} hud ${k}: ${h.a} [${h.ar}] × ${h.b} [${h.br}]`);
       }
     }
     await page.setViewportSize(VIEWPORTS[0]);
@@ -116,7 +105,6 @@ test('HUD widgets never overlap: playing, shop, dead, sudden death, spectating, 
   await check('cinematic');
 
   mkdirSync('test-results', { recursive: true });
-  writeFileSync('test-results/hud-overlap-known.json', JSON.stringify(known, null, 1));
-  test.info().annotations.push({ type: 'known overlaps (follow-up)', description: `${known.length}` });
+  writeFileSync('test-results/hud-overlap.json', JSON.stringify(bad, null, 1));
   expect(bad, bad.join('\n')).toEqual([]);
 });

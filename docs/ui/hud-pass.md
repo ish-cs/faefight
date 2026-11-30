@@ -82,3 +82,12 @@ The HUD stays under its 0.1 ms/frame budget. There are about a third fewer page 
 
 - At 844×390 the shop panel scrolls. It did that before this pass too.
 - The repeated `TypeError: reading 'w'` page error is still there. It is not HUD code.
+
+**Layout regions (2026-11-30, branch ci/hud-layout-r2)**
+
+No HUD widget may overlap another. `tests/e2e/hudOverlap.spec.ts` checks every widget pair in 6 states (playing, shop, dead, sudden death, spectating, cinematic), at 1280×720, 1920×1080 and 1024×768, with HUD scale 0.75 and 1.25. It has no known-overlaps list now; the only exception is the modal shop / potions / vault panel.
+
+- Top: the top-left cluster, the top-right column (`.tr`), and a new top-centre column (`hud.ts topStack`, `.tstack`). The column holds the timer, compass and seal chips, then the sealed banner, STORM, door alerts, "reopened", the spectate banner and the elimination banner, stacked in that order. It is never wider than the room between the corner columns. When it is narrow, call-outs wrap and the stencil banners size down. The compass narrows too, and still maps ±100° onto its width.
+- Bottom (`ui/hudLayout.ts`): the vitals, the ammo box, the cinematic lower third and the killcam card stay where the CSS puts them. If the hotbar would touch the vitals or the ammo box, it goes compact. If it still doesn't fit, it scales down to the lane, but to no less than 0.82×. If that isn't enough, it lifts above them. Then the chat (left), the commentary status (right) and the centre call-outs (build hint, click-to-resume, commentary caption) each move up past whatever is under them. A centre item narrows to the lane (≥ 300 px) before it moves. Centre-screen messages (`.center-msg`, the death recap) are pushed below the top-centre column.
+- The layout updates on ResizeObserver, on window resize, when the HUD scale or mode changes, and on a 250 ms timer. It only writes `bottom`, `top`, `max-width`, `.compact` and `--hb-fit`.
+- Chat lines that have faded out stop taking up space until you open the chat.
