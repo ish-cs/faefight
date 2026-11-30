@@ -54,9 +54,6 @@ const MAX_PITCH = 1.4;
 const BOT_LOD_FAR = 120;
 const BOT_LOD_EVERY = 8;
 const BOT_LOD_FIGHT = 2;
-/** Big maps: full bot thinks per tick at most (thinkBudget); BOT_THINK_MIN of them always go to due far bots. */
-const BOT_THINK_BUDGET = Number(globalThis.process?.env?.BOT_THINK_BUDGET ?? Infinity);
-const BOT_THINK_MIN = 6;
 const SIGHT_RANGE = 120;
 /** How long hits/tracers stay in a bot's short-term memory, and how long the kill feed is. */
 const RECENT_SEC = 4;
@@ -370,7 +367,6 @@ export class Match implements MatchApi {
     // and holds its last move/aim/fire in between. ≤8 players: every bot thinks every tick, as before.
     const lod = this.map.length > 8;
     const humans = lod ? [...this.s.players.values()].filter((o) => o.alive && !this.bots.has(o.id)) : [];
-    const deferred = lod ? this.thinkBudget(humans) : null;
     for (const p of this.s.players.values()) {
       const cmds = this.bots.has(p.id) ? undefined : moves?.get(p.id);
       if (!p.alive) {
@@ -387,8 +383,8 @@ export class Match implements MatchApi {
       // No input from a human (none sent yet, e.g. right after spawning): do nothing, but keep looking where
       // they look (the spawn facing), not at yaw 0.
       const held = bot && lod ? this.botHeld.get(p.id) : undefined;
-      const skip = held !== undefined && (deferred!.has(p.id) || (this.tickNo < (this.botNext.get(p.id) ?? 0)
-        && humans.every((h) => Math.hypot(h.pos.x - p.pos.x, h.pos.z - p.pos.z) > BOT_LOD_FAR)));
+      const skip = held !== undefined && this.tickNo < (this.botNext.get(p.id) ?? 0)
+        && humans.every((h) => Math.hypot(h.pos.x - p.pos.x, h.pos.z - p.pos.z) > BOT_LOD_FAR);
       let input = skip ? held! : bot ? bot.think(this.botView(p)) : this.practice?.isDummy(p.id) ? this.practice.inputFor(p, now) : inputs.get(p.id) ?? { ...NO_INPUT, yaw: p.yaw, pitch: p.pitch };
       // Bots only emote once the match is decided (Banter): then one stands still for it unless it wants to
       // shoot (which ends the emote, as for anyone). Mid-match bot play is never changed by emotes.
@@ -1064,31 +1060,6 @@ export class Match implements MatchApi {
     const key = `${this.tickNo}:${this.s.pieces.size}:${this.s.nextId}`;
     if (key !== this.viewPiecesKey) { this.viewPiecesKey = key; this.viewPiecesList = [...this.s.pieces.values()]; }
     return this.viewPiecesList;
-  }
-
-  /**
-   * Big maps: at most BOT_THINK_BUDGET full bot thinks a tick. Bots that must think (busy last think: no held input)
-   * and bots near a human always do; of the rest that are due, the longest-waiting go first (ties: a rotating id
-   * order), and the others hold their input one more tick (still due next tick). Pure function of botNext/botHeld
-   * (Match fields, so checkpoints carry it) and positions: deterministic.
-   */
-  private thinkBudget(humans: PlayerState[]): Set<number> {
-    const out = new Set<number>();
-    if (!Number.isFinite(BOT_THINK_BUDGET)) return out;
-    let must = 0;
-    const due: { id: number; wait: number }[] = [];
-    for (const p of this.s.players.values()) {
-      if (!p.alive || !this.bots.has(p.id)) continue;
-      if (!this.botHeld.has(p.id) || humans.some((h) => Math.hypot(h.pos.x - p.pos.x, h.pos.z - p.pos.z) <= BOT_LOD_FAR)) { must++; continue; }
-      const next = this.botNext.get(p.id) ?? 0;
-      if (this.tickNo >= next) due.push({ id: p.id, wait: this.tickNo - next });
-    }
-    const room = Math.max(BOT_THINK_MIN, BOT_THINK_BUDGET - must);
-    if (due.length <= room) return out;
-    const n = this.s.players.size + 1, rot = this.tickNo % n;
-    due.sort((a, b) => b.wait - a.wait || ((a.id + rot) % n) - ((b.id + rot) % n) || a.id - b.id);
-    for (let i = room; i < due.length; i++) out.add(due[i].id);
-    return out;
   }
 
   private sharedNav(): NavShare {
