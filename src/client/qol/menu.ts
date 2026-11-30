@@ -1,3 +1,4 @@
+import { clusterSizes } from '../../sim/map';
 import type { Difficulty } from '../../sim/types';
 import { joinCodeFrom } from './invite';
 import { loadPrefs, SOLO_BOT_STOPS, savePrefs } from './prefs';
@@ -35,7 +36,7 @@ export function botCountControl(): { root: HTMLElement; count(): number } {
     b.textContent = String(k);
     b.dataset.testid = `bots-${k}`;
     b.setAttribute('role', 'radio');
-    if (k > 7) b.title = `${k + 1}-player ring map`;
+    if (k > 7) { const c = clusterSizes(k + 1); b.title = c.length > 1 ? `${k + 1} players: ${c.length} island circles of ${c[c.length - 1]}–${c[0]}, each round its own centre` : `${k + 1}-player ring map`; }
     b.onclick = () => { n = k; savePrefs({ bots: n }); sync(); };
     return b;
   });
