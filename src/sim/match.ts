@@ -1014,6 +1014,9 @@ export class Match implements MatchApi {
       others: [...this.s.players.values()].filter((o) => !isAlly(o, self))
         .map((o) => ({ id: o.id, island: o.island, alive: o.alive, eliminated: o.eliminated, respawnAt: o.respawnAt, kills: o.kills, trapped: o.breakoutUntil !== null, bounty: o.bounty ?? 0 })),
       ...(team ? { allies: team.allies, teamSeen: team.seen } : {}),
+      // Sudden-death reveal: every living rival is outlined through walls on every screen (client), so bots know too.
+      ...(this.s.suddenDeath ? { revealed: [...this.s.players.values()].filter((o) => o.alive && o.id !== self.id && !isAlly(o, self))
+        .map((o) => ({ id: o.id, pos: clone(o.pos), hp: o.hp, armed: o.equipped !== 'fists' })) } : {}),
       map: this.map,
       center: { island: this.def.center, gold: this.center.gold, bags: this.center.bags, steel: this.center.steel },
       statics: this.def.statics,

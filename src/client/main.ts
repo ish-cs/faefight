@@ -2154,6 +2154,8 @@ const camFeel = new CamFeel();
       mapDef: () => mapDef,
       humanId: () => humanId,
       renderInfo: () => renderer.info(),
+      /** Sudden-death reveal: players whose outline is on this frame (tests/e2e/sdReveal.spec.ts). */
+      sdOutlined: () => renderer.characters.outlinedIds(),
       /** The reveal timeout firing now (tests/e2e/revealRace.spec.ts: a slow load timing out mid shader compile). */
       revealTimeout: revealTimedOut,
       /** Wildlife: drawn instances per species / swarm, and live agents (incl. hidden + off-screen) per species. */

@@ -151,7 +151,8 @@ export class InterestManager {
     for (const p of s.players) {
       if (p.id === viewerId || p.id === target) continue;
       // Teammates are always known (teams mode: shared team info, through-walls markers).
-      if (omniscient || isAlly(me, p) || this.perceives(me, eye, p) || (watched && this.perceives(watched, watchedEye!, p))) seen.set(p.id, s.time);
+      // Sudden death: every living player is revealed to everyone (outlined through walls; sudden-death reveal).
+      if (omniscient || isAlly(me, p) || (s.suddenDeath && p.alive) || this.perceives(me, eye, p) || (watched && this.perceives(watched, watchedEye!, p))) seen.set(p.id, s.time);
     }
 
     // You know who just shot at / hurt you.

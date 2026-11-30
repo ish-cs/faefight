@@ -11,6 +11,7 @@ import type { IslandLayout, MapDef } from '../sim/map';
 import type { MatchEvent, PieceKind, PieceState, Snapshot, TrapRequest, Vec3, WeaponKind } from '../sim/types';
 import { buildMuzzleFlash, buildWeapon } from './characters/weapons';
 import { CharacterSystem, type Motion } from './characters/avatar';
+import { revealIds } from './characters/revealOutline';
 import { NpcSystem } from './characters/npcs';
 import { GunFx } from './gunFx';
 import { PlayerTrack, RenderClock } from './interp';
@@ -708,7 +709,8 @@ export class Renderer {
     this.smokeNow = this.replay ? this.replay.snap.time : this.playT ?? snap?.time ?? 0;
     if (snap) {
       // Replay: nobody is "local" (everyone's yaw comes from the recording).
-      this.characters.sync(snap.players, this.replay ? -1 : this.humanId, localYaw, snap.time, motion, snap.hidden);
+      const viewer = this.replay ? -1 : this.humanId;
+      this.characters.sync(snap.players, viewer, localYaw, snap.time, motion, snap.hidden, revealIds(snap, viewer));
       // Labels within reach of the player (predicted feet when playing, else the camera).
       this.lootView.frame(dt, now / 1000, this.local?.pos ?? this.camera.position, this.camera);
     }
