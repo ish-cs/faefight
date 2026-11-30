@@ -242,6 +242,16 @@ describe('floatingPiece', () => {
     const placedLater = piece(9, 'wood', { ...spot(8, 3), y: isl.groundY + 6 });
     expect(c.observe({ ...next(s, 3), pieces: [base, onTop, placedLater], events: [] })).toEqual([]);
   });
+  test('a piece placed floating is flagged after the grace period (replay de3d3d: placement must never float a deck)', () => {
+    const c = new InvariantChecker({ map });
+    const ok = piece(1, 'sandbags', spot(8, 3));
+    const air = piece(7, 'scaffold', { ...spot(12, 3), y: isl.groundY + 6 });
+    const s = snap({ pieces: [ok, air], events: [{ t: 1, type: 'placed', data: { piece: 7 } }, { t: 1, type: 'placed', data: { piece: 1 } }] });
+    expect(c.observe(s)).toEqual([]);
+    const v = c.observe({ ...next(s, 3), events: [] });
+    expect(v.map(violationSignature)).toEqual(['floatingPiece:scaffold']);
+    expect(v[0].pieceId).toBe(7);
+  });
   test('no destruction, no check (unsupported pieces only collapse after something breaks)', () => {
     const c = new InvariantChecker({ map });
     const s = snap({ pieces: [piece(7, 'wood', { ...spot(8, 3), y: isl.groundY + 6 })] });
@@ -309,7 +319,7 @@ async function botRun(players: number, seed: number, ticks: number) {
       },
     },
   );
-  const c = new InvariantChecker({ map: m.map });
+  const c = new InvariantChecker({ map: m.map, docks: [...m.dockDefs] });
   let s: Snapshot | null = null;
   for (let i = 0; i < ticks && s?.winner == null; i++) {
     inputs.clear();

@@ -6,7 +6,7 @@ import { equippedFor, isGunItem, swapSlots, syncFromInventory, takeOut, validSlo
 import { payInterest, sanitizeLoadout, upgradeVault, vaultMove, vaultSpec } from './vault';
 import { dropBarriers } from './barriers';
 import { canPickUp, envKiller, islandSealed, killPlayer, sealPieces, newMatchState, tickLifecycle, type MatchStateCore } from './lifecycle';
-import { buildMapDef, grappleRange, spawnYaw, type IslandLayout, type MapDef } from './map';
+import { buildMapDef, grappleRange, spawnYaw, type DockDef, type IslandLayout, type MapDef } from './map';
 import { collectGold, collectSupply, inShieldWell, newCenterState, refillShield, tickCenter, type CenterState } from './center';
 import { Cosmetics } from './cosmetics';
 import { Docks, overDock } from './docks';
@@ -25,7 +25,7 @@ import { PropSim } from './props';
 import { HitboxHistory, LAG_COMP, rayPlayer } from './lagComp';
 import { newMoveState, stepMove, type MoveCmd } from './movement';
 import { adsMoveCmd, adsSpeed } from './gunplay';
-import { unsupportedPieces } from './support';
+import { TOUCH_EPS, unsupportedPieces } from './support';
 import { addStrike, stormCenterOf, stormRate, stormSnap, tickStorm } from './storm';
 import { newPlayer } from './player';
 import { MatchStats } from './stats';
@@ -80,8 +80,11 @@ export class Match implements MatchApi {
   private barrierAt: number | null = null;
   private doors: DoorwayTracker;
   private supportDirty = false;
-  /** Player whose damage broke a piece this tick: whatever collapses with it is theirs too (kill credit). */
-  private breaker: number | null = null;
+  /**
+   * Pieces players broke since the last collapse pass, with the pieces that touched each one: whatever collapses in a
+   * structure one of them held up is that breaker's too (kill credit); a collapse they didn't cause is nobody's.
+   */
+  private broken: { by: number; touching: number[] }[] = [];
   private kills: { victim: number; killer: number | null }[] = [];
   private ctx: CombatCtx;
   /** Grappling hooks' view of this match (grapple.ts); bound like ctx. */
@@ -99,6 +102,8 @@ export class Match implements MatchApi {
   private hazards: Hazards;
   /** Wooden pier sections explosions break (docks.ts). */
   private docks: Docks;
+  /** Every pier section of this map, standing or not (the invariant checker's support rule needs them). */
+  get dockDefs(): readonly DockDef[] { return this.docks.defs; }
   /** Bound to ctx: rebuilt by rebind(), never saved. */
   private hazardHost!: HazardHost;
   private hazardSeed: number;
@@ -238,7 +243,7 @@ export class Match implements MatchApi {
         const pc = this.s.pieces.get(id);
         if (pc && by !== null && by !== undefined) {
           this.creditFloor(by, this.s.time, (p) => onPiece(pc, p.pos));
-          this.breaker = by;
+          this.broken.push({ by, touching: touchingPieces(physics, pc) });
         }
         this.s.pieces.delete(id);
         physics.removePiece(id);
@@ -492,13 +497,30 @@ export class Match implements MatchApi {
   }
 
   private collapseUnsupported(now: number) {
-    const by = this.breaker;
-    this.breaker = null;
+    const broken = this.broken;
+    this.broken = [];
     if (!this.supportDirty) return;
     this.supportDirty = false;
-    for (const id of unsupportedPieces(this.physics, this.s.pieces)) {
+    const falling = unsupportedPieces(this.physics, this.s.pieces);
+    // Who caused each falling piece: a breaker whose broken piece touched its structure (the falling pieces it is
+    // connected to by touch). The later breaker wins a structure two of them held up, as the last hurt does.
+    const fallen = new Set(falling);
+    const cause = new Map<number, number>();
+    for (const b of broken) {
+      const seen = new Set<number>();
+      const queue = b.touching.filter((id) => fallen.has(id));
+      for (const id of queue) seen.add(id);
+      while (queue.length) {
+        const id = queue.pop()!;
+        cause.set(id, b.by);
+        for (const t of touchingPieces(this.physics, this.s.pieces.get(id)!))
+          if (fallen.has(t) && !seen.has(t)) { seen.add(t); queue.push(t); }
+      }
+    }
+    for (const id of falling) {
       const p = this.s.pieces.get(id)!;
-      if (by !== null) this.creditFloor(by, now, (q) => onPiece(p, q.pos));
+      const by = cause.get(id);
+      if (by !== undefined) this.creditFloor(by, now, (q) => onPiece(p, q.pos));
       this.s.pieces.delete(id);
       this.physics.removePiece(id);
       this.sealDirty = true;
@@ -1127,4 +1149,14 @@ function onPiece(pc: PieceState, pos: Vec3): boolean {
   const top = pc.kind === 'ramp' ? s.h * Math.min(1, Math.max(0, l.z / s.d + 0.5)) : s.h;
   const dy = pos.y - (pc.pos.y + top);
   return dy > -0.3 && dy < 1.5;
+}
+
+/** Ids of the pieces touching `pc` by support.ts's rule (its box grown by TOUCH_EPS), itself left out. */
+function touchingPieces(physics: Physics, pc: PieceState): number[] {
+  const s = PIECES[pc.kind];
+  const center = v3(pc.pos.x, pc.pos.y + s.h / 2, pc.pos.z);
+  const half = v3(s.w / 2 + TOUCH_EPS, s.h / 2 + TOUCH_EPS, s.d / 2 + TOUCH_EPS);
+  const out: number[] = [];
+  for (const t of physics.overlapsBox(center, half, pc.rotY)) if (t.type === 'piece' && t.id !== pc.id) out.push(t.id);
+  return out;
 }
