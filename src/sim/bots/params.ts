@@ -375,8 +375,11 @@ export type GazeParams = { skill: Record<Difficulty, GazeSkill>; engageHoldSec: 
  *   plants its feet for the shot (walking widens the cone), fires longShots-round taps, and its aim error shrinks
  *   toward longAim × the usual cone by longM + 40 m (a far target crawls across the view: easy to hold steady on).
  *   Easy never gets there (longM past any gun's reach).
+ * - minHit: past 40 m, hold fire when my own read of the odds of a hit (aim error and spread against how big they
+ *   look) is below this, unless they're hitting me (no wasted rounds giving my position away; replay 54c4dd: bot rifles
+ *   hit 4-6% at 60-120 m). Easy doesn't weigh it (0).
  */
-export type GunSkill = { recoilComp: number; burstShots: number; burstPause: number; sprayRange: number; longM: number; longShots: number; longAim: number };
+export type GunSkill = { recoilComp: number; burstShots: number; burstPause: number; sprayRange: number; longM: number; longShots: number; longAim: number; minHit: number };
 
 /**
  * Healing (heal.ts): what a strong player keeps stocked and when they use it, mid-fight included.
@@ -687,10 +690,10 @@ export const GAZE: GazeParams = {
 
 /** Easy sprays at any range (sprayRange Infinity: not tunable); better players compensate harder and burst at range. */
 export const GUN_SKILL: Record<Difficulty, GunSkill> = {
-  easy: { recoilComp: 0.25, burstShots: 30, burstPause: 0.3, sprayRange: Infinity, longM: 300, longShots: 30, longAim: 1 },
-  medium: { recoilComp: 0.6, burstShots: 6, burstPause: 0.35, sprayRange: 12, longM: 75, longShots: 4, longAim: 0.9 },
-  hard: { recoilComp: 0.85, burstShots: 5, burstPause: 0.3, sprayRange: 14, longM: 45, longShots: 3, longAim: 0.6 },
-  pro: { recoilComp: 0.95, burstShots: 4, burstPause: 0.22, sprayRange: 15, longM: 40, longShots: 2, longAim: 0.6 },
+  easy: { recoilComp: 0.25, burstShots: 30, burstPause: 0.3, sprayRange: Infinity, longM: 300, longShots: 30, longAim: 1, minHit: 0 },
+  medium: { recoilComp: 0.6, burstShots: 6, burstPause: 0.35, sprayRange: 12, longM: 75, longShots: 4, longAim: 0.9, minHit: 0.03 },
+  hard: { recoilComp: 0.85, burstShots: 5, burstPause: 0.3, sprayRange: 14, longM: 45, longShots: 3, longAim: 0.6, minHit: 0.05 },
+  pro: { recoilComp: 0.95, burstShots: 4, burstPause: 0.22, sprayRange: 15, longM: 40, longShots: 2, longAim: 0.6, minHit: 0.06 },
 };
 
 export const HEAL: HealParams = {
@@ -866,7 +869,7 @@ const RANGE_RULES: [string, [number, number]][] = [
   ['aim.feel.*.driftHz', [0.5, 8]], ['aim.feel.*.holdSec', [0, 2]], ['aim.commitSec', [0, 2]], ['aim.switchRatio', [0.3, 1]], ['aim.hurtSec', [0, 6]],
   ['gaze.skill.*.firstLookSec', [0.1, 2.5]], ['gaze.skill.*.glanceRate', [0, 0.6]], ['gaze.skill.*.glanceSec', [0.2, 2.5]], ['gaze.skill.*.threatShare', [0, 1]],
   ['gaze.skill.*.driftDeg', [0, 25]], ['gaze.skill.*.turnRate', [2, 12]], ['gaze.skill.*.engageLeadM', [0, 25]], ['gaze.engageHoldSec', [0.2, 4]], ['gaze.threatSec', [0.5, 6]], ['gaze.aimedAtDeg', [0, 20]], ['gaze.aimedAtM', [0, 80]], ['gaze.resightSec', [1, 30]], ['gaze.firstLookM', [10, 120]],
-  ['gunSkill.*.recoilComp', [0, 1]], ['gunSkill.*.burstShots', [2, 30]], ['gunSkill.*.burstPause', [0.1, 0.8]], ['gunSkill.*.sprayRange', [5, 40]], ['gunSkill.*.longM', [25, 300]], ['gunSkill.*.longShots', [1, 30]], ['gunSkill.*.longAim', [0.3, 1]],
+  ['gunSkill.*.recoilComp', [0, 1]], ['gunSkill.*.burstShots', [2, 30]], ['gunSkill.*.burstPause', [0.1, 0.8]], ['gunSkill.*.sprayRange', [5, 40]], ['gunSkill.*.longM', [25, 300]], ['gunSkill.*.longShots', [1, 30]], ['gunSkill.*.longAim', [0.3, 1]], ['gunSkill.*.minHit', [0, 0.3]],
   ['team.focus', [0, 1.5]], ['team.groupPush', [0, 1]], ['team.assistM', [15, 90]], ['team.assistSec', [1, 10]],
   ['team.assistScore', [0.3, 1.5]], ['team.regroupM', [6, 30]], ['team.regroupScore', [0.3, 1.6]], ['team.defendMin', [2, 5]], ['team.defendBias', [0, 1]],
   ['heal.stock.*', [0, 3]], ['heal.stockAt.*', [100, 1200]], ['heal.stockPer', [150, 1000]], ['heal.stockMax', [1, 4]],

@@ -57,9 +57,14 @@ const HESITATE_SEC: Record<Difficulty, number> = { easy: 1.2, medium: 0.6, hard:
 /** Under fire (drive.underFire): hits counted over this window (s), ignored below this pressure, and the weights. */
 const UNDER_FIRE_SEC = 2.5;
 const UNDER_FIRE_MIN = 0.08;
-const UNDER_FIRE_CHORE = 1.2;
+const UNDER_FIRE_CHORE = 1.0;
+const UNDER_FIRE_RISK_MAX = 1.5;
+/** Seconds assumed for a chore with no better estimate (building, trapping, looting, bridging, raiding, the center). */
+const UNDER_FIRE_CHORE_SEC = 4;
 const UNDER_FIRE_ANSWER = 0.6;
 const CHORES = new Set<Goal>(['collect', 'bank', 'shop', 'fortify', 'trap', 'loot', 'seal', 'bridge', 'raid', 'contest']);
+/** Shot-odds discipline (gunSkill.minHit) from this range on (m). */
+const ODDS_FROM_M = 40;
 /** Planted for a long shot: squeeze only once the walk has slowed to this (m/s; the move spread is mostly gone). */
 const PLANT_SPEED = 1.2;
 /** Going back to the goal I left less than this ago skips the thinking pause; goal misjudgements last about this. */
@@ -781,10 +786,13 @@ export class Bot {
       look = r;
       fire = r.ready && r.onTarget && gunReady(foeDist) && !scratch && !across && !this.burstRest(now, me, foeDist);
       // (Not while getting away, building or closing in: those shots go out on the move.)
-      const plant = (me.equipped === 'rifle' || me.equipped === 'smg' || me.equipped === 'pistol') && foeDist >= g.longM &&
+      // In a trade (they've hit me lately) the feet keep moving: a moving body is the harder one to track.
+      const plant = (me.equipped === 'rifle' || me.equipped === 'smg' || me.equipped === 'pistol') && foeDist >= g.longM && !hittingMe &&
         this.goal !== 'disengage' && this.goal !== 'storm' && this.goal !== 'cover' && !act.build && !act.approach && this.healHideAt === null;
       if (plant && r.ready && gunReady(foeDist) && !scratch && !across) this.plantFor = now;
       if (fire && plant && Math.hypot(me.vel.x, me.vel.z) > PLANT_SPEED) fire = false;
+      // A long shot I'd likely miss (gunSkill.minHit) isn't worth the round or my position, unless they're on me.
+      if (fire && !hittingMe && g.minHit > 0 && foeDist >= ODDS_FROM_M && this.hitOdds(me, foeDist, now) < g.minHit) fire = false;
       // Sniper: scoped in, then on target for sniper.steadySec before the shot (a steady shot, not a hip flick).
       if (me.equipped === 'sniper') {
         const steady = scoped && r.ready && r.onTarget && gunReady(foeDist) && !across;
@@ -2683,12 +2691,36 @@ export class Bot {
       return by !== null && this.answering(c.view, by) ? s + J * pressure * UNDER_FIRE_ANSWER : s;
     }
     if (!CHORES.has(g)) return s;
-    const me = c.me;
-    let done = 0;
-    if (g === 'collect' && dist2D(me.pos, c.home.generator) < 3) done = 0.7;
-    else if (g === 'bank' && dist2D(me.pos, c.home.vault) < 3) done = 0.7;
-    else if (g === 'seal' && c.rivalIsl && c.openDoors.length <= 1 && dist2D(me.pos, c.rivalIsl.bunker.center) < 8) done = 0.5;
-    return s - J * pressure * UNDER_FIRE_CHORE * (1 - done);
+    // Risk = time the chore still takes / my time to death at this rate (pressure = UNDER_FIRE_SEC / time to death):
+    // a pickup in reach or the last plug at their door is worth finishing, a walk across the island isn't.
+    const risk = Math.min(UNDER_FIRE_RISK_MAX, this.choreSec(g, c) * pressure / UNDER_FIRE_SEC);
+    return s - J * UNDER_FIRE_CHORE * risk;
+  }
+
+  /** Rough seconds a chore still takes from here: the walk at a run, plus the work (a plug ~1.5 s a doorway). */
+  private choreSec(g: Goal, c: Ctx): number {
+    const me = c.me, run = PLAYER.walk;
+    switch (g) {
+      case 'collect': return dist2D(me.pos, c.home.generator) / run + 0.3;
+      case 'bank': return (vaultSpec(me).remote ? 0 : dist2D(me.pos, c.home.vault) / run) + 0.3;
+      case 'shop': return dist2D(me.pos, c.home.shop) / run + 1;
+      case 'seal': return (c.rivalIsl ? Math.max(0, dist2D(me.pos, c.rivalIsl.bunker.center) - 4) / run : 4) + 1.5 * Math.max(1, c.openDoors.length);
+      default: return UNDER_FIRE_CHORE_SEC;
+    }
+  }
+
+  /**
+   * My own read of a shot's odds at a body `d` m off: my aim error (the tracked, long-range cone, about half a cone
+   * radius per axis) and the gun's spread now, against the half-width and half-height they show.
+   */
+  private hitOdds(me: PlayerState, d: number, now: number): number {
+    const g = this.P.gunSkill[this.difficulty];
+    const longK = 1 - (1 - g.longAim) * Math.max(0, Math.min(1, (d - g.longM) / 40));
+    const aimSd = AIM[this.difficulty].coneRad * 0.7 * longK * 0.5;
+    const spread = spreadDeg(me.equipped, me, now, { speed: Math.hypot(me.vel.x, me.vel.z), grounded: true }) * (Math.PI / 180) * 0.5;
+    const sd = Math.hypot(aimSd, spread);
+    const px = Math.min(1, 0.8 * (0.35 / d) / sd), py = Math.min(1, 0.8 * (0.85 / d) / sd);
+    return px * py;
   }
 
   /** Goals that take me out at a rival (capped while my own doorway is plugged: discipline.homeFirst). */
