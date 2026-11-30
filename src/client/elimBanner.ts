@@ -4,7 +4,8 @@ import type { MatchEvent } from '../sim/types';
 export type ElimView = { banner: { title: string; sub: string; mine: boolean } | null; feed: string; mine: boolean };
 
 /**
- * Glory text (pure, unit-tested). `viewer`: the viewed player (you, or whoever you spectate); `name(id)` gives
+ * Glory text (pure, unit-tested). `viewer`: the LOCAL player (0 = none), never the spectated one, so a dead
+ * viewer following their killer doesn't get "YOU ELIMINATED / +$ spoils · victory surge"; `name(id)` gives
  * 'You' for yourself. No banner for an uncredited elimination, nor for the viewer's own (the end screen says it).
  */
 export function elimView(e: MatchEvent, viewer: number, name: (id: unknown) => string | null): ElimView | null {
