@@ -377,6 +377,9 @@ export class WalkGrid {
   }
 }
 
+/** Big maps: how long a shared bridge scan (view.navShare) is trusted, s. */
+const SHARED_TTL = 1;
+
 /** Pathing facts derived from a view; bridge scans are cached for `ttl` seconds. */
 export class Nav {
   private ownCache = new Map<string, { at: number; f: Frontier }>();
@@ -450,7 +453,10 @@ export class Nav {
   frontier(l: Lane): Frontier {
     const key = `${l.from}>${l.to}`;
     const hit = this.cache.get(key);
-    if (hit && this.view.now - hit.at < this.ttl && hit.at >= this.freshAfter) return hit.f;
+    // Shared (big maps): a scan lasts SHARED_TTL (one bot's fresh scan serves everyone; a builder's own invalidate()
+    // still forces a rescan for it).
+    const ttl = this.view.navShare ? SHARED_TTL : this.ttl;
+    if (hit && this.view.now - hit.at < ttl && hit.at >= this.freshAfter) return hit.f;
     const nodes = this.nodeList;
     let f: Frontier | null = null;
     for (let s = landEdge(nodes[l.from]) - 2; s <= l.length; s += SCAN_STEP) {

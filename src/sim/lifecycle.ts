@@ -7,7 +7,7 @@ import { refillStamina, STAMINA } from './movement';
 import { blocksNear, isSealed } from './seal';
 import { sealBlocker, sidesLeft } from './teams';
 import { restockFromVault } from './vault';
-import { newStorm, type StormCenter, type StormState } from './storm';
+import { newStorm, stormCircles, type StormCenter, type StormState } from './storm';
 import type { Inventory, LootBag, MatchEvent, PieceState, PlayerState, Vec3 } from './types';
 import { clone, dist, dist2D, rotateY, v3 } from './vec';
 
@@ -150,7 +150,10 @@ export function killPlayer(
   // user's rule). Sudden death seals every bunker, so a death then is final on the spot too (waiting out the 10 s
   // respawn only to eliminate would hold the result back; CI ffa8-hard seed 11 hit the time cap that way).
   const reason = p.breakoutUntil !== null ? 'trapped'
-    : map && !s.practice && islandSealed(s, map, p.island) ? (s.forcedSeal ? 'suddenDeath' : 'sealed') : null;
+    : map && !s.practice && islandSealed(s, map, p.island) ? (s.forcedSeal ? 'suddenDeath' : 'sealed')
+    // Many-cluster maps, storm before sudden death: a death while your own island is wholly in the storm is final
+    // (a respawn there would only die again).
+    : map && !s.practice && s.storm?.zones && islandInStorm(s.storm, map[p.island], now) ? 'storm' : null;
   if (reason) {
     p.breakoutUntil = null;
     p.respawnAt = null;
@@ -244,20 +247,30 @@ export function freeSpawnSpot(physics: Physics, isl: IslandLayout): Vec3 {
   return sp;
 }
 
-/** Sudden death begins: every bunker sealed for good, the storm (started at `startAt`) closes in. */
+/** Sudden death begins: every bunker sealed for good, the storm (started at `startAt`) closes in. A storm already
+ *  running (many-cluster maps start it before sudden death) carries on. */
 export function enterSuddenDeath(s: MatchStateCore, map: IslandLayout[], now: number, startAt: number): MatchEvent {
   s.suddenDeath = true;
   s.forcedSeal = true;
-  s.storm = newStorm(map, s.stormCenter, startAt, s.seed);
+  s.storm ??= newStorm(map, s.stormCenter, startAt, s.seed);
   return ev(now, 'suddenDeath', {});
+}
+
+/** Every point of the island's land outside every safe circle. */
+function islandInStorm(st: StormState, isl: IslandLayout, now: number): boolean {
+  return stormCircles(st, now).every((c) => Math.hypot(isl.center.x - c.x, isl.center.z - c.z) - isl.radius > c.r);
 }
 
 export function tickLifecycle(
   s: MatchStateCore, physics: Physics, map: IslandLayout[], now: number, dt: number,
   suddenDeathAt: number = LIFECYCLE.suddenDeathAt,
+  /** When the storm starts: sudden death (≤10 players), or earlier on many-cluster maps (the cluster storms and the
+   *  merge ring run with respawns still on; sudden death comes once the ring has mostly closed). */
+  stormAt: number = suddenDeathAt,
 ): MatchEvent[] {
   const out: MatchEvent[] = [];
 
+  if (!s.practice && !s.storm && now >= stormAt) s.storm = newStorm(map, s.stormCenter, stormAt, s.seed);
   if (!s.practice && !s.suddenDeath && now >= suddenDeathAt) out.push(enterSuddenDeath(s, map, now, suddenDeathAt));
 
   // Drowned: a grappling hook yank just before it makes it the yanker's kill ("X via grapple"); else a player

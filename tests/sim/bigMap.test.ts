@@ -64,6 +64,10 @@ describe('big maps (more than 10 players: many centres, many circles)', () => {
     const human = (t: number): PlayerInput => ({ ...NO_INPUT, moveZ: 1, yaw: t * 0.05, fire: t % 20 < 3 });
     const m = await Match.create({ players: [{ name: 'me', isBot: false }, ...Array.from({ length: 15 }, (_, i) => ({ name: `b${i}`, isBot: true, difficulty: (['easy', 'medium', 'hard', 'pro'] as const)[i % 4] }))], seed: 5 });
     for (let i = 0; i < 601; i++) m.tick(new Map([[1, human(i)]])); // odd count: the restore lands mid think-cycle
+    // Cluster maps: the storm starts first, sudden death once the merge ring is mostly closed (both well inside 18 min).
+    const sd = m.def.settings!.suddenDeathSec;
+    expect(sd).toBeGreaterThan(STORM.clusterStormAt + STORM.shrinkSec);
+    expect(sd).toBeLessThan(1000);
     const r = await loadMatch(saveMatch(m));
     for (let i = 0; i < 300; i++) {
       const inputs = new Map([[1, human(601 + i)]]);

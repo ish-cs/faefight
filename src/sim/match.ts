@@ -26,7 +26,7 @@ import { HitboxHistory, LAG_COMP, rayPlayer } from './lagComp';
 import { newMoveState, stepMove, type MoveCmd } from './movement';
 import { adsMoveCmd, adsSpeed } from './gunplay';
 import { unsupportedPieces, TOUCH_EPS } from './support';
-import { addStrike, inZonePhase, localStorm, stormCenterOf, stormRate, stormSnap, tickStorm } from './storm';
+import { addStrike, inZonePhase, localStorm, newStorm, stormCenterOf, stormShrinkSec, stormRate, stormSnap, tickStorm } from './storm';
 import { newPlayer } from './player';
 import { MatchStats } from './stats';
 import { PracticeRange, practiceMapDef, type PracticeCmd } from './practice';
@@ -38,7 +38,7 @@ import { QUIP_SHOW_SEC, WheelLimiter, emoteEnd, isEmoteId, isQuipId, isWheelId, 
 import type { BotBrainInfo, BuildRequest, Difficulty, Inventory, MatchEvent, PieceKind, PieceState, PlayerInput, PlayerState, PotionShop, SmokeCloud, Snapshot, Vec3, WeaponKind } from './types';
 import { isBlind, smokeBlocks, tickBlind, tickSmokes } from './utility';
 import { NO_INPUT } from './types';
-import { clampSettings, resolveColors, SETTING_RANGES, type GameSettings } from './settings';
+import { clampSettings, resolveColors, type GameSettings } from './settings';
 import { TEAM_COLORS, isAlly, islandOrder, resolveTeams, sealBlocker } from './teams';
 import { clone, dist, dist2D, forward, norm, rotateY, sub, v3 } from './vec';
 import { mulberry32, type Rng } from './rng';
@@ -154,10 +154,6 @@ export class Match implements MatchApi {
     const map = def.islands;
     this.map = map;
     this.settings = clampSettings(setup.settings);
-    // Many-cluster maps (more than 10 players): the default sudden death is the earliest one (8 min), since the cluster
-    // storms and the merge ring add ~9 min more; a match length the player picked is kept.
-    if ((def.centers?.length ?? 0) > 1 && this.settings.suddenDeathSec === LIFECYCLE.suddenDeathAt)
-      this.settings = { ...this.settings, suddenDeathSec: SETTING_RANGES.suddenDeathSec.min };
     def.settings = { ...this.settings };
     // Teams (teams.ts): sides resolved from the lobby picks; teammates get neighbouring islands and their team's colour.
     const teams = setup.practice ? setup.players.map(() => undefined) : resolveTeams(setup.players.map((p) => p.team), this.settings.teamMode);
@@ -183,6 +179,18 @@ export class Match implements MatchApi {
         zoneR: Math.max(...map.map((i) => dist2D(i.center, cs[clusterOf(i)].center) + i.radius)),
         zoneIn: Math.max(...map.map((i) => dist2D(i.center, cs[clusterOf(i)].center))) }
       : stormCenterOf(def.center);
+    // Many-cluster maps: the storm starts first (cluster circles, then the merge ring) with respawns still on, and
+    // sudden death (no respawn, bunkers sealed) comes once the merge ring is STORM.clusterSdAt of the way closed, so
+    // the cluster winners meet before the no-respawn finale. The default: storm at STORM.clusterStormAt; a sudden
+    // death time the player picked is kept (the storm then starts that much earlier, not before STORM.clusterStormMin).
+    if (cs.length > 1 && !setup.practice) {
+      const st = newStorm(map, this.s.stormCenter, 0, setup.seed ?? 1);
+      const lead = Math.round((st.zoneSec ?? 0) + STORM.clusterSdAt * stormShrinkSec(st));
+      const picked = this.settings.suddenDeathSec !== LIFECYCLE.suddenDeathAt;
+      this.stormAt = picked ? Math.max(STORM.clusterStormMin, this.settings.suddenDeathSec - lead) : STORM.clusterStormAt;
+      this.settings = { ...this.settings, suddenDeathSec: this.stormAt + lead };
+      def.settings = { ...this.settings };
+    }
     this.sealed = map.map(() => false);
     this.elim = newElimLedger(map.length);
     this.doors = new DoorwayTracker(map.map((isl) => isl.bunker));
@@ -423,7 +431,7 @@ export class Match implements MatchApi {
       for (const p of this.s.players.values()) if (!p.eliminated) payInterest(p, this.settings.genMult);
     for (const p of this.s.players.values()) if (p.alive && mapCenters(this.def).some((c) => inShieldWell(c, p.pos))) refillShield(p, DT);
     this.events.push(...this.cosmetics.onEvents(this.events, now));
-    this.events.push(...tickLifecycle(this.s, this.physics, this.map, now, DT, this.settings.suddenDeathSec));
+    this.events.push(...tickLifecycle(this.s, this.physics, this.map, now, DT, this.settings.suddenDeathSec, this.stormAt ?? this.settings.suddenDeathSec));
     if (this.s.forcedSeal && this.barrierAt === null) this.dropBarriers(now);
     this.practice?.after(now);
     // Items used up, picked up or lost this tick: keep every hotbar (and the hand) in step with inv.
@@ -1053,6 +1061,8 @@ export class Match implements MatchApi {
    */
   /** Big maps: bridge scans shared by every bot's Nav (bots/view.ts NavShare); a Match field, so checkpoints carry it. */
   private navShare: NavShare = { tick: -1, frontiers: new Map(), bridges: new Map() };
+  /** Many-cluster maps: when the storm starts (before sudden death; see the constructor). null: at sudden death. */
+  private stormAt: number | null = null;
   private viewPiecesKey = '';
   private viewPiecesList: PieceState[] = [];
   private viewPieces(): PieceState[] {
@@ -1141,8 +1151,9 @@ export class Match implements MatchApi {
       suddenDeath: this.s.suddenDeath,
       fires: fireZones(this.s.pieces.values(), this.fire.snapshotFires()),
       storm: this.s.storm ? localStorm({ ...stormSnap(this.s.storm, this.s.time), rate: stormRate(this.s.storm, this.s.time) }, self.pos.x, self.pos.z) : null,
-      // When it really began (/endgame can start it early); the setting until then. Equal for an ordinary match.
-      suddenDeathAt: this.s.storm ? this.s.storm.startAt : this.settings.suddenDeathSec,
+      // When it really began (/endgame can start it early); the setting until then. Equal for an ordinary match. Cluster
+      // maps start the storm before sudden death, so there the storm's start is not sudden death's.
+      suddenDeathAt: this.s.storm && this.stormAt === null ? this.s.storm.startAt : this.settings.suddenDeathSec,
       potionShops: this.potionShops.map((sh) => clone(sh.pos)),
       groundAt: (x, z) => this.physics.isGroundAt(x, z),
       ...(this.map.length > 8 ? { navShare: this.sharedNav() } : {}),
