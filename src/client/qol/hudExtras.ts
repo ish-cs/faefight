@@ -35,6 +35,8 @@ export const netStatus: { rtt: (number | null)[]; host: HostTick; online: boolea
 const SPAN = (100 * Math.PI) / 180; // ±100° visible
 const HALF_W = 230; // px (bar is 460 wide)
 const DANGER_SEC = 3;
+/** Sudden-death reveal: at most this many rival markers on the compass (the nearest). */
+const SD_RIVALS = 8;
 
 /** `x` undefined = never placed yet (so the first place() always writes). */
 /** `v`: the value the label was last built from (teammate distance), so an unchanged label allocates nothing. */
@@ -135,6 +137,21 @@ class Compass {
       const d = Math.round(Math.hypot(p.pos.x - me.x, p.pos.z - me.z));
       if (m.v !== d) { m.v = d; setText(m.label!, `${p.name} · ${d} m`); }
       at(key, p.pos);
+    }
+    // Sudden-death reveal: the nearest living rivals get a marker too (everyone is outlined through walls), so
+    // one off-screen still shows. Capped at SD_RIVALS (big maps: the bar stays readable).
+    const rivals = snap.suddenDeath
+      ? snap.players.filter((p) => p.alive && p.id !== mine?.id && (mine?.team === undefined || p.team !== mine.team))
+        .map((p) => ({ p, d: Math.hypot(p.pos.x - me.x, p.pos.z - me.z) })).sort((a, b) => a.d - b.d).slice(0, SD_RIVALS)
+      : [];
+    for (let i = 0; i < SD_RIVALS; i++) {
+      const key = `sd${i}`, r = rivals[i];
+      if (!r) { const old = this.markers.get(key); if (old) this.place(old, null); continue; }
+      const m = this.marker(key, 'ally rival', '');
+      m.node.style.setProperty('--c', hex(islandColor(r.p.island)));
+      const d = Math.round(r.d), v = r.p.id * 100000 + d;
+      if (m.v !== v) { m.v = v; setText(m.label!, `${r.p.name} · ${d} m`); }
+      at(key, r.p.pos);
     }
     // Centre island, when the map has one (an island with no owner), and the potion seller(s).
     const owned = new Set(snap.players.map((p) => p.island));

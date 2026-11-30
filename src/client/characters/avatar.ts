@@ -16,6 +16,7 @@ import { BODY_LOD, HAND_BONE, loadCharacters, makeBody, type Body, type Characte
 import { buildMuzzleFlash, buildWeapon } from './weapons';
 import { buildHeld, heldKind, type HeldKind } from './throwables';
 import { Ragdoll } from './ragdoll';
+import { revealShell } from './revealOutline';
 import { deathKick, ragdollBudget, RP, RP_COUNT } from './ragdollSim';
 
 const AIM_HOLD_S = 0.6; // keep the aim pose this long after a shot
@@ -238,6 +239,9 @@ export class Avatar {
   private flashUntil = 0;
   private tag: THREE.Sprite | null = null;
   private allyTag = false;
+  /** Sudden-death reveal outline shells, one per body LOD (revealOutline.ts), and whether they're on. */
+  private shells: THREE.SkinnedMesh[] = [];
+  private revealOn = false;
   private shieldTag: ReturnType<typeof shieldBar> | null = null;
   private shownShield = 0;
   private bubble: ReturnType<typeof speechBubble> | null = null;
@@ -337,6 +341,14 @@ export class Avatar {
     }
   }
 
+  /** Sudden-death reveal: outline this body through walls (revealOutline.ts). No-op when unchanged. */
+  reveal(on: boolean) {
+    if (this.revealOn === on) return;
+    this.revealOn = on;
+    for (const s of this.shells) s.visible = on;
+  }
+  get revealed() { return this.revealOn; }
+
   private buildModel(assets: CharacterAssets, p: PlayerState, color: number) {
     this.hitbox.visible = false; // still raycastable: Raycaster ignores .visible
     const body = makeBody(assets, soldierLook(lookSeed(p)), color);
@@ -357,6 +369,8 @@ export class Avatar {
       m.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0).applyMatrix4(this.group.matrixWorld).applyMatrix4(inv), (CHAR_LOD.cullRadius + CHAR_LOD.shadowRadius) / scale);
       m.frustumCulled = true;
     }
+    // Built up front (hidden) so the loading warm-up compiles the outline shader, not the first sudden-death frame.
+    for (const m of body.lods) this.shells.push(revealShell(m as THREE.SkinnedMesh, color));
 
     this.mixer = new THREE.AnimationMixer(model);
     for (const [name, clip] of assets.clips) this.actions.set(name, this.mixer.clipAction(clip));
@@ -837,7 +851,7 @@ export class CharacterSystem {
    * local player (smoother than the 30 Hz sim yaw). Pitch is the sim's aim pitch for everyone.
    */
   sync(players: PlayerState[], humanId: number, localYaw: number, simTime: number,
-    motionOf: (id: number, out: Motion) => Motion | null, hidden?: readonly number[]) {
+    motionOf: (id: number, out: Motion) => Motion | null, hidden?: readonly number[], reveal?: ReadonlySet<number>) {
     const now = performance.now();
     const dt = Math.min(0.1, (now - this.lastNow) / 1000);
     this.lastNow = now;
@@ -855,7 +869,10 @@ export class CharacterSystem {
       // model each time someone steps round a corner is a frame hitch.
       if (hidden?.includes(p.id)) { const h = this.avatars.get(p.id); if (h) { h.group.visible = false; h.alive = false; } continue; }
       const a = this.avatar(p, humanId);
-      a.allyMarker(myTeam !== undefined && p.team === myTeam && p.id !== humanId);
+      // Sudden-death reveal (revealOutline.ts revealIds): outlined, name tag through walls like a teammate's.
+      const shown = !!reveal?.has(p.id);
+      a.reveal(shown);
+      a.allyMarker(shown || (myTeam !== undefined && p.team === myTeam && p.id !== humanId));
       m.yaw = p.yaw;
       m.pitch = p.pitch;
       if (!motionOf(p.id, m)) { m.pos.set(p.pos.x, p.pos.y, p.pos.z); m.vel.set(p.vel.x, p.vel.y, p.vel.z); }
@@ -886,6 +903,9 @@ export class CharacterSystem {
     if (this.avatars.size > players.length)
       for (const [id, a] of this.avatars) if (!players.some((p) => p.id === id)) { a.dispose(); this.avatars.delete(id); }
   }
+
+  /** Sudden-death reveal: ids whose outline is on (debug / e2e). */
+  outlinedIds(): number[] { return [...this.avatars].filter(([, a]) => a.revealed && a.group.visible).map(([id]) => id).sort((x, y) => x - y); }
 
   /** Hitboxes the aim ray may hit: other players that are alive. */
   /** Which player an aim-ray hit (one of aimTargets) belongs to. */

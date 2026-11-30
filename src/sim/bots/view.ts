@@ -51,6 +51,11 @@ export type BotView = {
   allies?: AllyStatus[];
   /** Teams match only: enemies my teammates see right now. */
   teamSeen?: TeamSighting[];
+  /**
+   * Sudden death only: every living rival, wherever they are (the sudden-death reveal: everyone is outlined through
+   * walls on every screen, so bots know it too). Remembered like a sighting, never shot at through walls.
+   */
+  revealed?: TeamSighting[];
   map: IslandLayout[];
   /** Neutral center island and what its bonus stations hold (absent in hand-made test views). */
   center?: { island: CenterIsland; gold: number; bags: number; steel: number };

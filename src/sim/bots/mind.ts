@@ -50,6 +50,9 @@ export class Memory {
     // Teams: what my teammates see counts as seen (shared team info).
     for (const e of view.teamSeen ?? [])
       if (!view.enemies.some((x) => x.id === e.id)) this.seen.set(e.id, { pos: clone(e.pos), t: now, hp: e.hp, armed: e.armed, island: islandAt(view.map, e.pos) });
+    // Sudden death: every living rival is outlined through walls for everyone (sudden-death reveal).
+    for (const e of view.revealed ?? [])
+      if (!view.enemies.some((x) => x.id === e.id)) this.seen.set(e.id, { pos: clone(e.pos), t: now, hp: e.hp, armed: e.armed, island: islandAt(view.map, e.pos) });
 
     let top = this.doneHurt;
     for (const h of view.hurt) {
