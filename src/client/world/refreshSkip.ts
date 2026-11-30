@@ -90,6 +90,7 @@ export function installRefreshSkip(gpu: THREE.WebGPURenderer) {
   const orig = nodes.needsRefresh.bind(nodes);
   const states = new WeakMap<RO, State>();
   const seen = new Set<BindGroup>();
+  const seenStates = new Set<object>();
   let seenRender = -1;
   const full = (s: State) => { s.warm = WARM; refreshSkipStats.full++; return FULL; };
   // e2e stale check (liveGraphicsStale.spec.ts): a page that defines window.__refreshSkipTrack (a Set) before load gets
@@ -127,15 +128,20 @@ export function installRefreshSkip(gpu: THREE.WebGPURenderer) {
       return full(s);
     }
     if (s.warm > 0) { s.warm--; refreshSkipStats.full++; return FULL; }
-    // shared (render-group) buffers: once per shared bind group per render, with only the per-render / per-frame update
-    // nodes (camera, lights, app uniforms; deduplicated by three's NodeFrame) — not the per-object ones a SHARED refresh
-    // would re-run for every shader
+    // per render: each shader's per-render / per-frame update nodes once (camera, lights, app uniforms; deduplicated by
+    // three's NodeFrame) — not the per-object ones a SHARED refresh would re-run for every object — and each shared
+    // (render-group) bind group once. Keyed by shader, not by bind group: renderGroupPack.ts shares one render-group
+    // buffer across shaders, and a shader's update nodes may feed more than that buffer (cloth wind…).
     const frame = nodes.getNodeFrameForRender(ro);
-    if (frame.renderId !== seenRender) { seenRender = frame.renderId; seen.clear(); }
+    if (frame.renderId !== seenRender) { seenRender = frame.renderId; seen.clear(); seenStates.clear(); }
+    const st = ro.getNodeBuilderState();
+    if (!seenStates.has(st)) {
+      seenStates.add(st);
+      for (const n of st.updateNodes) if (n.updateType !== 'object') frame.updateNode(n);
+    }
     let fresh = false;
     for (const g of ro.getBindings()) if (g.bindings[0]?.groupNode?.shared && !seen.has(g)) { seen.add(g); fresh = true; }
     if (fresh) {
-      for (const n of ro.getNodeBuilderState().updateNodes) if (n.updateType !== 'object') frame.updateNode(n);
       bindings.updateSharedForRender(ro);
       refreshSkipStats.shared++;
       return NONE;
