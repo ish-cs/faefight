@@ -263,6 +263,7 @@ export class Renderer {
     this.bodyFx.setMap(def.islands);
     this.humanId = humanId;
     setIslandPalette(def.colors);
+    this.world.detailFocus = Math.max(0, Math.min(def.islands.length - 1, humanId - 1));
     await this.world.setMapAsync(def, def.islands.map((isl) => islandColor(isl.index)), onStep);
     this.npcs.sync(); // keepers registered by the map art (before the loading warm-up compiles the scene)
     const map = def.islands;

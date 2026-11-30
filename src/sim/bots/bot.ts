@@ -271,6 +271,10 @@ type Ctx = {
   danger: boolean;
 };
 
+/** Big maps: rivals weighed for a target are those whose island is within this (m), else the nearest BIG_RIVAL_K. */
+const BIG_RIVAL_M = 260;
+const BIG_RIVAL_K = 4;
+
 export class Bot {
   readonly personality: Personality;
   private readonly t: Traits;
@@ -1297,7 +1301,14 @@ export class Bot {
     // Out on a deck: everything the island I walked out from reaches, I reach (not my home's view of the map: at the
     // end of a bridge from a rival's island that swaps my target with each step on and off the deck).
     const src = node >= 0 ? node : this.lastNode >= 0 ? this.lastNode : home;
-    const alive = view.others.filter((o) => !o.eliminated && o.island !== home);
+    let alive = view.others.filter((o) => !o.eliminated && o.island !== home);
+    // Big maps (more than 8 islands): only rivals whose island is within BIG_RIVAL_M (or I saw lately) are weighed,
+    // else the nearest BIG_RIVAL_K: scoring all 99 rivals scans ~200 bridge lanes per think.
+    if (view.map.length > 8) {
+      const d = (o: { island: number }) => dist2D(me.pos, view.map[o.island].center);
+      const near = alive.filter((o) => d(o) <= BIG_RIVAL_M || this.mem.recent(o.id, now, WHEREABOUTS_SEC));
+      alive = near.length ? near : [...alive].sort((a, b) => d(a) - d(b) || a.id - b.id).slice(0, BIG_RIVAL_K);
+    }
     const leaderKills = Math.max(0, ...view.others.map((o) => o.kills));
     return alive.map((o) => {
       const isl = view.map[o.island];

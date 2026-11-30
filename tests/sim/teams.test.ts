@@ -223,6 +223,7 @@ describe('solo bot count', () => {
     expect(soloBotCount(2, 2)).toBe(5);
     expect(soloBotCount(2, 0, 6)).toBe(6);
     expect(soloBotCount(0, 0)).toBe(1);
-    expect(soloBotCount(12, 0)).toBe(7);
+    expect(soloBotCount(12, 0)).toBe(12);
+    expect(soloBotCount(150, 0)).toBe(99);
   });
 });

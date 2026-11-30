@@ -151,7 +151,20 @@ export function buildIslands(def: MapDef, teamColors: number[], scatter?: Scatte
 }
 
 /** buildIslands in steps: yields after each island and between the big merges, so loading can paint in between. */
-export function* buildIslandsSteps(def: MapDef, teamColors: number[], scatter?: Scatter, dock?: PropLayer): Generator<void, IslandsOut> {
+/**
+ * Big ring maps (more than 8 islands): the islands that get full decoration (scatter, dock clutter, grass, pebbles):
+ * the focus island (the local player's) and DETAIL_REACH neighbours either side round the ring. The rest keep
+ * their slab, quay, bunker, stations and cover (everything gameplay needs), bare. null = every island (≤8: today).
+ */
+export const DETAIL_REACH = 5;
+export function detailIslandSet(n: number, focus: number): Set<number> | null {
+  if (n <= 8) return null;
+  const out = new Set<number>();
+  for (let d = -DETAIL_REACH; d <= DETAIL_REACH; d++) out.add((((focus + d) % n) + n) % n);
+  return out;
+}
+
+export function* buildIslandsSteps(def: MapDef, teamColors: number[], scatter?: Scatter, dock?: PropLayer, detail: Set<number> | null = null): Generator<void, IslandsOut> {
   const map = def.islands;
   const yard = def.template === 'yard';
   const root = new THREE.Group();
@@ -278,8 +291,9 @@ export function* buildIslandsSteps(def: MapDef, teamColors: number[], scatter?: 
     }
 
     yield;
-    if (scatter) scatterIsland(scatter, isl);
-    if (dock) {
+    const full = !detail || detail.has(isl.index);
+    if (scatter && full) scatterIsland(scatter, isl);
+    if (dock && full) {
       // dense dock clusters (clusters.ts): low clutter on the playable disc, full clusters on the backdrop quay
       const G = L.clone().multiply(mat(0, groundY, 0));
       for (const p of islandPlacements(def, isl)) dock.place(p, G, dress);
@@ -288,13 +302,13 @@ export function* buildIslandsSteps(def: MapDef, teamColors: number[], scatter?: 
       for (const p of quayClusters(qf, 31 + isl.index * 7919)) dock.place(p, Q, dress);
     }
     yield;
-    dressIslandDetail(dress, L, isl);
+    if (full) dressIslandDetail(dress, L, isl);
     yield;
     if (yard) {
       buildYardBackdrop(dress, L, rng, isl, n);
     } else {
-      buildBackdrop(dress, L, rng, isl, n, scatter);
-      dressIsland(dress, L, isl); // sand/grass-bed pebbles + harbor clutter: harbor only (the yard is bare asphalt)
+      buildBackdrop(dress, L, rng, isl, n, full ? scatter : undefined);
+      if (full) dressIsland(dress, L, isl); // sand/grass-bed pebbles + harbor clutter: harbor only (the yard is bare asphalt)
     }
     yield;
   }

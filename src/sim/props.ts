@@ -71,6 +71,8 @@ type Live = {
   rest: { pos: Vec3; rot: Quat };
   /** Sim time it was last awake (moving), and when it went into the water (null = dry). */
   lastActive: number;
+  /** Where this prop last sat clear of every bunker and zone (the check is pure in the position, so skipped there). */
+  clearAt?: Vec3;
   wetSince: number | null;
 };
 
@@ -324,13 +326,14 @@ export class PropSim {
       if (!l.body.isSleeping()) l.lastActive = now;
       const t = l.body.translation();
       const pos = v3(t.x, t.y, t.z);
-      const nearSpawn = alive.some((p) => dist2D(p, l.rest.pos) < 1.3 && Math.abs(p.y - l.rest.pos.y) < 2);
-      const misplaced = inBunkerArea(this.islands, pos) || this.inZone(l, pos);
+      const c = l.clearAt;
+      const misplaced = c !== undefined && c.x === pos.x && c.y === pos.y && c.z === pos.z ? false : inBunkerArea(this.islands, pos) || this.inZone(l, pos);
+      if (!misplaced) l.clearAt = pos;
       const lost = t.y < waterY - 4 || t.y < -30 || (l.wetSince !== null && now - l.wetSince > PROPS.wetRespawnSec);
       const idle = this.displaced(l) && now - l.lastActive > PROPS.idleRespawnSec
         && !alive.some((p) => dist2D(p, pos) < PROPS.idleClearM || dist2D(p, l.rest.pos) < PROPS.idleClearM);
       const spawnDry = l.rest.pos.y - PROP_KINDS[l.spawn.kind].ext.y > waterY + 0.1;
-      if ((misplaced || lost || idle) && !nearSpawn && spawnDry) this.respawn(l);
+      if ((misplaced || lost || idle) && spawnDry && !alive.some((p) => dist2D(p, l.rest.pos) < 1.3 && Math.abs(p.y - l.rest.pos.y) < 2)) this.respawn(l);
       else if (misplaced) this.eject(l, pos);
       this.mirror(l);
     }

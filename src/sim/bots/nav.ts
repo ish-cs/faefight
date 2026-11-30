@@ -49,6 +49,10 @@ const COVER_CLEARANCE = PLAYER.radius + 0.3;
 const PROP_STEP = 0.35;
 /** How long a planned path around cover is reused before re-planning. */
 const PATH_TTL = 1.0;
+/** Nodes wider than this (m) have no walk grid (WalkGrid). Every ≤8-player node is ≤ 22 m. */
+const BIG_NODE_R = 60;
+/** Big maps: the widest water a finished bridge is looked for across (m); neighbours on the ring are 36 m apart. */
+const BIG_SPAN = 120;
 
 /**
  * A place bots can stand on: a player island (index = island) or the neutral center island
@@ -219,7 +223,9 @@ export class WalkGrid {
 
   constructor(readonly node: NavNode, statics: Box[]) {
     this.boxes = statics.filter((s) => dist2D(s.center, node.center) < node.radius + 4);
-    this.n = Math.ceil((2 * node.radius) / GRID_CELL);
+    // A big centre island (more than 8 players, radius up to ~1.2 km) gets no grid: a 0.5 m grid over it would be
+    // tens of millions of cells per bot. Walks there go straight (path() → [b]); cover is sparse camps.
+    this.n = node.radius > BIG_NODE_R ? 0 : Math.ceil((2 * node.radius) / GRID_CELL);
     this.x0 = node.center.x - node.radius;
     this.z0 = node.center.z - node.radius;
     this.blocked = new Uint8Array(this.n * this.n);
@@ -254,6 +260,7 @@ export class WalkGrid {
   }
 
   isBlocked(p: Vec3): boolean {
+    if (this.n === 0) return dist2D(p, this.node.center) > this.node.radius - 0.5 || this.boxes.some((b) => this.inBox(b, p, COVER_CLEARANCE));
     const k = this.cellOf(p);
     return k < 0 || this.blocked[k] === 1;
   }
@@ -281,7 +288,7 @@ export class WalkGrid {
 
   /** Waypoints from a to b around cover (excluding a, ending at b), or null when b can't be reached. */
   path(a: Vec3, b: Vec3): Vec3[] | null {
-    if (this.clear(a, b)) return [b];
+    if (this.n === 0 || this.clear(a, b)) return [b];
     const n = this.n;
     const base = this.blocked;
     if (this.props.length) {
@@ -388,10 +395,6 @@ export class Nav {
       this.nodesFor = view.map;
       this.nodeList = navNodes(view.map, view.center?.island);
       this.grids.clear();
-      for (const n of this.nodeList) {
-        const own: Box[] = (view.statics ?? []).filter((s: StaticBox) => (s.island < 0 ? view.map.length : s.island) === n.index);
-        this.grids.set(n.index, new WalkGrid(n, own));
-      }
     }
   }
   invalidate() { this.cache.clear(); }
@@ -401,7 +404,17 @@ export class Nav {
   /** Node index of the center island, or -1. */
   get centerNode(): number { return this.view.center ? this.view.map.length : -1; }
   nodeAt(p: Vec3): number { return nodeAt(this.nodeList, p); }
-  grid(node: number): WalkGrid | undefined { return this.grids.get(node); }
+  /** Walk grid of a node, built on first use (a 100-island map would otherwise build 101 per bot up front). */
+  grid(node: number): WalkGrid | undefined {
+    let g = this.grids.get(node);
+    const n = this.nodeList[node];
+    if (!g && n && n.index === node) {
+      const own: Box[] = (this.view.statics ?? []).filter((s: StaticBox) => (s.island < 0 ? this.view.map.length : s.island) === n.index);
+      g = new WalkGrid(n, own);
+      this.grids.set(node, g);
+    }
+    return g;
+  }
 
   /** Scans a lane outward from its home node: last solid s, and whether it reaches the far node. */
   frontier(l: Lane): Frontier {
@@ -484,10 +497,14 @@ export class Nav {
    * (e.g. built off a stack), so check the end on node a is enterable.
    */
   bridge(a: number, b: number): Lane | null {
-    const key = a * 64 + b;
+    const key = a * 1024 + b;
     const hit = this.bridges.get(key);
     if (hit !== undefined) return hit;
     let out: Lane | null = null;
+    // Big maps (more than 9 nodes): no finished bridge is looked for across more than BIG_SPAN m of water (a
+    // 100-island ring would scan ~200 lanes per route); ≤8 players: every pair, as before.
+    const na = this.nodeList[a], nb = this.nodeList[b];
+    if (this.nodeList.length > 9 && dist2D(na.center, nb.center) - na.radius - nb.radius > BIG_SPAN) { this.bridges.set(key, null); return null; }
     for (const l of [this.lane(a, b), this.lane(b, a)])
       if (this.frontier(l).complete && this.enterable(l, a)) { out = l; break; }
     this.bridges.set(key, out);
@@ -622,7 +639,7 @@ export class Nav {
     const node = this.nodeList[i];
     const pieces = this.view.pieces;
     let wp = node.bunker ? withinIsland({ bunker: node.bunker }, me, dest, (d) => !doorBlocked(pieces, d), this.view.suddenDeath) : dest;
-    const g = this.grids.get(i);
+    const g = this.grid(i);
     if (g) g.props = (this.view.props?.() ?? []).filter((p) => p.top - node.groundY > PROP_STEP && dist2D(p.pos, node.center) < node.radius + 1);
     // A waypoint on a prop (a lane carrot, a spot by the rim) moves to just beside it: round it, not shoving it ahead.
     if (g) for (const c of g.props) {

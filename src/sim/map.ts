@@ -154,7 +154,7 @@ export function buildMap(playerCount: number, template: MapTemplate = 'harbor'):
 }
 
 export function buildMapDef(playerCount: number, template: MapTemplate = 'harbor', seed = 1): MapDef {
-  if (playerCount < 2 || playerCount > 8) throw new Error(`buildMap: playerCount must be 2..8, got ${playerCount}`);
+  if (!Number.isInteger(playerCount) || playerCount < 2 || playerCount > MAX_MAP_PLAYERS) throw new Error(`buildMap: playerCount must be 2..${MAX_MAP_PLAYERS}, got ${playerCount}`);
   const spec = SPEC[template];
   if (!spec) throw new Error(`buildMap: unknown template ${String(template)}`);
   const r = spec.radius;
@@ -165,8 +165,11 @@ export function buildMapDef(playerCount: number, template: MapTemplate = 'harbor
   // stepping stone on the direct route; island→center is half the island gap, so going via the center costs the
   // same bridging as going direct.
   const two = playerCount === 2;
+  // Big rings (more than 8 players, 100-player design 2026-11-30): one large circle of islands round a centre that
+  // grows gently with the count (√(n/8) × the template's largest 8-player centre, at most BIG_CENTER_MAX ×). ≤8: today's maps.
+  const big = playerCount > 8;
   const ring = two ? base : Math.max(base, r + spec.centerR[0] + spec.minCenterGap);
-  const centerR = two ? spec.centerR[0] : Math.min(spec.centerR[1], Math.max(spec.centerR[0], ring - r - spec.centerGap));
+  const centerR = two ? spec.centerR[0] : big ? spec.centerR[1] * Math.min(BIG_CENTER_MAX, Math.sqrt(playerCount / 8)) : Math.min(spec.centerR[1], Math.max(spec.centerR[0], ring - r - spec.centerGap));
   const centerDist = r + centerR + Math.max(spec.minCenterGap, spec.gap / 2);
   const c0 = two ? v3(0, 0, Math.sqrt(centerDist * centerDist - ring * ring)) : v3(0, 0, 0);
   const islands: IslandLayout[] = [];
@@ -272,6 +275,7 @@ export function buildMapDef(playerCount: number, template: MapTemplate = 'harbor
   const hr = Math.min(8.6, centerR - 1.8);
   for (const [deg, kind] of [[65, 'barrel'], [72, 'propane'], [190, 'barrel'], [125, 'crate'], [245, 'crate'], [345, 'crate']] as const)
     hazard(kind, polar(hr, deg), (deg * Math.PI) / 180, -1);
+  if (big) bigCenterCover(playerCount, centerR, polar, g, statics, cosmetic, hazard);
 
   return {
     template, name: MAP_NAMES[template], seed,
@@ -280,6 +284,47 @@ export function buildMapDef(playerCount: number, template: MapTemplate = 'harbor
     props: placeProps({ islands, center, statics, cosmetics, seed, avoid: hazards.map((h) => h.pos) }),
     docks: buildDocks(islands, center),
   };
+}
+
+/** Big ring maps: the centre island is at most this many times an 8-player centre. */
+const BIG_CENTER_MAX = 3;
+
+/** Most players a generated map holds (one island + bunker each). */
+export const MAX_MAP_PLAYERS = 100;
+
+/**
+ * Cover on a big centre island (more than 8 players): an outpost just inside the rim facing each player island
+ * (a container and two barriers, a supply crate), and camps (a container between two barriers) on rings every
+ * CAMP_STEP m toward the middle, CAMP_STEP apart round each ring. Deterministic in the player count alone.
+ */
+const CAMP_STEP = 150;
+function bigCenterCover(
+  n: number, centerR: number, polar: (rad: number, deg: number, y?: number) => Vec3, g: number, statics: StaticBox[],
+  cosmetic: (kind: CosmeticKind, pos: Vec3, rotY: number) => void, hazard: (kind: HazardKind, pos: Vec3, rotY: number, island: number) => void,
+) {
+  const CH = 2.59 / 2, CL = 6.06 / 2, CW = 2.44 / 2;
+  // A cluster at (rad, deg): the container tangential across the line to the middle, a barrier either side of it.
+  const camp = (rad: number, deg: number) => {
+    const rot = -(deg * Math.PI) / 180 + Math.PI / 2;
+    const c = polar(rad, deg, g + CH);
+    statics.push({ center: c, half: v3(CL, CH, CW), rotY: rot, role: 'cover', island: -1, look: 'container' });
+    const da = (6 / rad) * (180 / Math.PI);
+    for (const s of [-1, 1]) statics.push({ center: polar(rad - 3, deg + s * da, g + 0.55), half: v3(1.1, 0.55, 0.32), rotY: rot, role: 'cover', island: -1, look: 'barrier' });
+  };
+  // Outposts round the rim, ~20 m apart (at most one per island), starting toward island 0 (angle 180°).
+  // (None on a centre under 28 m: the rim is too close to the middle stations.)
+  const k = centerR < 28 ? 0 : Math.min(n, Math.max(3, Math.floor((2 * Math.PI * (centerR - 12)) / 20)));
+  for (let i = 0; i < k; i++) {
+    const deg = 180 + (360 * i) / k;
+    camp(centerR - 12, deg);
+    hazard('crate', polar(centerR - 7, deg + (4 / centerR) * (180 / Math.PI)), (deg * Math.PI) / 180, -1);
+    cosmetic('lamp', polar(centerR - 1.2, deg + 180 / k), 0);
+  }
+  for (let rad = CAMP_STEP; rad < centerR - 60; rad += CAMP_STEP) {
+    const k = Math.max(3, Math.floor((2 * Math.PI * rad) / CAMP_STEP));
+    const off = (rad / CAMP_STEP) * 23;
+    for (let j = 0; j < k; j++) camp(rad, off + (360 * j) / k);
+  }
 }
 
 /** Lateral offset of the bots' bridge lanes (bots/nav.ts LANE_OFFSET): each pier runs along one. */

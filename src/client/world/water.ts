@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
-  abs, cameraPosition, color, cos, dot, exp, float, max, min, mix, normalize, positionGeometry, positionLocal, positionWorld, pow,
+  abs, atan, cameraPosition, color, cos, dot, exp, float, max, min, mix, normalize, positionGeometry, positionLocal, positionWorld, pow,
   reflect, sign, sin, smoothstep, sqrt, texture, transformNormalToView, uniform, uniformArray, varying, vec2, vec3,
 } from 'three/tsl';
 import type { MapDef } from '../../sim/map';
@@ -69,6 +69,35 @@ export type Ocean = {
  * (scene environment) and emissive sun glints that catch bloom. Opaque: a transparent pass would blend against
  * the sky and wash out.
  */
+type V2 = ReturnType<typeof vec2>;
+
+/**
+ * Distance to the nearest quay wall on a big ring map (more than 8 islands, map.ts): same shapes as the per-island
+ * loop in buildWater, but only for the island nearest p by angle (islands sit evenly round one circle, all the same
+ * size), so the shader stays small whatever the count (a min() per island overflows the WGSL parser at 100).
+ */
+function bigRingNear(def: MapDef, p: V2, harbor: boolean): F {
+  const isl = def.islands, n = isl.length, r = isl[0].radius;
+  const ring = Math.hypot(isl[0].center.x, isl[0].center.z), step = (2 * Math.PI) / n;
+  const z0 = r + CHANNEL;
+  const hw = Math.max(25, Math.min(60, (ring + z0) * Math.sin(Math.PI / n) - 8));
+  // Island i sits at angle π + i·step (map.ts); the nearest by angle is the nearest island.
+  const k = atan(p.y, p.x).sub(Math.PI).div(step).round();
+  const a = k.mul(step).add(Math.PI);
+  const o = vec2(cos(a), sin(a));
+  const rel = p.sub(o.mul(ring));
+  const disc = rel.length().sub(r);
+  const c = def.center;
+  const centre = p.sub(vec2(c.center.x, c.center.z)).length().sub(c.radius);
+  // Island frame as in buildWater: back (outward) = o, side = (o.y, -o.x).
+  const zl = dot(rel, o), xl = dot(rel, vec2(o.y, o.x.negate()));
+  const beach = harbor ? smoothstep(0.58 * hw, 0.58 * hw + 2.5, xl).mul(float(1).sub(smoothstep(0.98 * hw - 2.5, 0.98 * hw, xl))).mul(4.1) : float(0);
+  const front = float(z0).sub(beach).sub(zl);
+  const side = abs(xl).sub(hw);
+  const quay = vec2(max(side, 0), max(front, 0)).length().add(min(max(side, front), 0));
+  return min(min(disc, centre), quay) as F;
+}
+
 export function buildWater(def: MapDef): Ocean {
   const tex = new THREE.TextureLoader().load(NORMALS_URL, undefined, undefined, (err) => console.error(`[world/water] failed to load ${NORMALS_URL}`, err));
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
@@ -117,9 +146,12 @@ export function buildWater(def: MapDef): Ocean {
   const detail = float(0.3).mul(float(1).sub(smoothstep(60, 500, camDist)).mul(0.55).add(0.45)).mul(vExposure.mul(0.5).add(0.8));
 
   // distance to the nearest quay wall: island + center discs, and each backdrop quay front (harbor beach set back)
-  const discs = [...def.islands, def.center];
-  let near: F = discs.map((d) => p.sub(uniform(new THREE.Vector2(d.center.x, d.center.z))).length().sub(d.radius) as F).reduce((a, b) => min(a, b));
   const n8 = isl.length, harbor = def.template === 'harbor';
+  const discs = [...def.islands, def.center];
+  let near: F;
+  if (n8 > 8) near = bigRingNear(def, p as unknown as V2, harbor);
+  else {
+  near = discs.map((d) => p.sub(uniform(new THREE.Vector2(d.center.x, d.center.z))).length().sub(d.radius) as F).reduce((a, b) => min(a, b));
   for (const i of isl) {
     // island frame: back = (sin yaw, cos yaw), side = (cos yaw, -sin yaw) (grass.ts islandToWorld)
     const y = i.bunker.facingYaw, sy = Math.sin(y), cy = Math.cos(y);
@@ -133,6 +165,7 @@ export function buildWater(def: MapDef): Ocean {
     const side = abs(xl).sub(hw);
     // half-plane box SDF: the wall face is front = 0 for |x| < hw
     near = min(near, vec2(max(side, 0), max(front, 0)).length().add(min(max(side, front), 0)));
+  }
   }
   near = max(near, float(0));
 

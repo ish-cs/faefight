@@ -1,6 +1,6 @@
 import type { Difficulty } from '../../sim/types';
 import { joinCodeFrom } from './invite';
-import { loadPrefs, MAX_SOLO_BOTS, savePrefs } from './prefs';
+import { loadPrefs, SOLO_BOT_STOPS, savePrefs } from './prefs';
 import { loadRejoin, takeAutoRejoin, type RejoinRecord } from './rejoin';
 import './qol.css';
 
@@ -29,16 +29,17 @@ export function botCountControl(): { root: HTMLElement; count(): number } {
   seg.className = 'seg';
   seg.setAttribute('role', 'radiogroup');
   seg.setAttribute('aria-label', 'Number of bots');
-  const buttons = Array.from({ length: MAX_SOLO_BOTS }, (_, i) => {
+  const buttons = SOLO_BOT_STOPS.map((k) => {
     const b = document.createElement('button');
     b.type = 'button';
-    b.textContent = String(i + 1);
-    b.dataset.testid = `bots-${i + 1}`;
+    b.textContent = String(k);
+    b.dataset.testid = `bots-${k}`;
     b.setAttribute('role', 'radio');
-    b.onclick = () => { n = i + 1; savePrefs({ bots: n }); sync(); };
+    if (k > 7) b.title = `${k + 1}-player ring map`;
+    b.onclick = () => { n = k; savePrefs({ bots: n }); sync(); };
     return b;
   });
-  const sync = () => buttons.forEach((b, i) => { b.classList.toggle('on', i + 1 === n); b.setAttribute('aria-checked', String(i + 1 === n)); });
+  const sync = () => buttons.forEach((b, i) => { b.classList.toggle('on', SOLO_BOT_STOPS[i] === n); b.setAttribute('aria-checked', String(SOLO_BOT_STOPS[i] === n)); });
   sync();
   seg.append(...buttons);
   const label = document.createElement('span');

@@ -21,7 +21,7 @@ import { Grass } from './grass';
 import { buildGroundAO } from './groundAO';
 import { perfOff } from './perfFlags';
 import { Scatter } from './scatter';
-import { backdropFrame, buildIslandsSteps, islandMask } from './islands';
+import { backdropFrame, buildIslandsSteps, detailIslandSet, islandMask } from './islands';
 import { runSteps, runStepsAsync } from './steps';
 import { PieceFx } from './pieceFx';
 import { PieceLayer } from './pieces';
@@ -101,6 +101,9 @@ export class World {
   }
 
   /** setMap spread over tasks (~30 ms each), so a 1.5 s build (6 s on a throttled CPU) doesn't freeze the page. */
+  /** Island the local player starts on: on a big ring map only it and its neighbours get full decoration. */
+  detailFocus = 0;
+
   setMapAsync(def: MapDef, teamColors: number[], onStep?: () => void): Promise<void> {
     return runStepsAsync(this.setMapSteps(def, teamColors), 30, onStep);
   }
@@ -115,11 +118,13 @@ export class World {
     const q = typeof location !== 'undefined' ? location.search : '';
     const noProps = q.includes('noprops');
     // finer A/B switches: ?noclusters / ?nogameprops / ?nodebris drop one layer each
-    const noClusters = noProps || q.includes('noclusters'), noGameProps = noProps || q.includes('nogameprops'), noDebris = noProps || q.includes('nodebris');
+    const detail = detailIslandSet(def.islands.length, this.detailFocus);
+    // big ring maps: no physics debris (10k+ bodies for 100 islands; decoration only)
+    const noClusters = noProps || q.includes('noclusters'), noGameProps = noProps || q.includes('nogameprops'), noDebris = noProps || q.includes('nodebris') || detail !== null;
     lampSpots.length = 0; // the harbor street lamps below register their light pools
     yield;
     // islands, props and scatter join the scene together once all three are built (nothing half-built is drawn)
-    const { root, collidables } = yield* buildIslandsSteps(def, teamColors, this.scatter, noClusters ? undefined : this.props);
+    const { root, collidables } = yield* buildIslandsSteps(def, teamColors, this.scatter, noClusters ? undefined : this.props, detail);
     this.props.build();
     yield;
     this.scatter.build();
@@ -150,7 +155,7 @@ export class World {
     yield;
     this.sky.setInteriors(map);
     // grass follows the harbor surface mask (sand/grass beds); the Container Yard is bare asphalt
-    if (def.template === 'harbor') this.grass.build(map, (isl) => backdropFrame(isl, map.length), islandMask);
+    if (def.template === 'harbor') this.grass.build(detail ? map.filter((i) => detail.has(i.index)) : map, (isl) => backdropFrame(isl, map.length), islandMask);
     this.scene.add(this.grass.root);
     yield;
     this.boats = new Boats(map);

@@ -330,7 +330,11 @@ export const LIFECYCLE = {
 export const STORM = {
   startPad: 12,
   shrinkSec: 180,
+  /** Big maps (>8 players): the ring never closes faster than this (m/s; about a jog), so shrinking takes longer. */
+  maxSpeed: 3,
   finalRadius: 12,
+  /** Big maps: the final circle holds at most this much of the centre island's land (an 8-player centre's). */
+  bigFinalLand: 14,
   /** The final circle covers the centre island's land plus this margin. */
   finalPad: 4,
   dps0: 2,

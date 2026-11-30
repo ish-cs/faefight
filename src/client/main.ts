@@ -817,7 +817,7 @@ function showMenu() {
   watchCount.dataset.testid = 'watch-count';
   watchCount.title = 'Bots in the match';
   watchCount.setAttribute('aria-label', 'Bots in the match');
-  for (let n = 2; n <= WATCH_MAX; n++) watchCount.append(new Option(`${n} bots`, String(n), n === WATCH_DEFAULT.count, n === WATCH_DEFAULT.count));
+  for (const n of [2, 3, 4, 5, 6, 7, 8, ...WATCH_BIG]) watchCount.append(new Option(`${n} bots`, String(n), n === WATCH_DEFAULT.count, n === WATCH_DEFAULT.count));
   const watchDiff = document.createElement('select');
   watchDiff.className = 'text-in watch-sel';
   watchDiff.dataset.testid = 'watch-difficulty';
@@ -964,7 +964,9 @@ async function playSolo(d: Difficulty, choice: MapChoice, menu: HTMLElement, bot
 
 /** Watch bots: lobby size and difficulty defaults (menu selects; `?watch=1&bots=N&diff=pro` from a link). */
 const WATCH_DEFAULT = { count: 8, difficulty: 'pro' as Difficulty };
-const WATCH_MAX = 8;
+const WATCH_MAX = 100;
+/** Watch-bots counts past 8: the big ring maps. */
+const WATCH_BIG = [16, 32, 64, 100];
 
 /** An all-bot match with no player of our own (humanId 0), watched through the cinematic director. */
 async function watchBots(d: Difficulty, count: number, choice: MapChoice, menu: HTMLElement) {
@@ -974,7 +976,7 @@ async function watchBots(d: Difficulty, count: number, choice: MapChoice, menu: 
   const settings = sanitizeSettings({ ...loadPrefs().settings, teamMode: 0 }); // free-for-all: teams would hand everyone a side to root for
   console.info(`[main] watch bots: ${n} ${d} bots on ${map}`);
   const backend = workerBackend(() => ({
-    setup: { players: Array.from({ length: n }, (_, i) => ({ name: `${BOT_NAMES[i % BOT_NAMES.length]} (${d})`, isBot: true, difficulty: d })), map, settings },
+    setup: { players: Array.from({ length: n }, (_, i) => ({ name: `${BOT_NAMES[i % BOT_NAMES.length]}${i >= BOT_NAMES.length ? ` ${Math.floor(i / BOT_NAMES.length) + 1}` : ''} (${d})`, isBot: true, difficulty: d })), map, settings },
     humanId: 0,
   }), null);
   let game: Game | null = null;

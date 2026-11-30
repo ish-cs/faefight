@@ -32,18 +32,40 @@ export function stormCenterOf(center: { center: { x: number; z: number }; radius
   return center ? { x: center.center.x, z: center.center.z, r: center.radius } : { x: 0, z: 0, r: 0 };
 }
 
+/**
+ * Big ring maps (more than 8 islands): the ring closes on a player island picked from the match seed, not the
+ * far-off centre (1 km+ of open water at 100 players, user ruling 2026-11-30 option A). Neighbours stay bridgeable.
+ */
+export function ringStormCenter(islands: readonly { center: { x: number; z: number }; radius: number }[], seed: number): StormCenter {
+  let h = Math.imul((seed | 0) ^ 0x9e3779b9, 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  h ^= h >>> 16;
+  const isl = islands[(h >>> 0) % islands.length];
+  return { x: isl.center.x, z: isl.center.z, r: isl.radius };
+}
+
 export function stormStartRadius(map: IslandLayout[], c: StormCenter): number {
   return Math.max(c.r, ...map.map((i) => Math.hypot(i.center.x - c.x, i.center.z - c.z) + i.radius)) + STORM.startPad;
 }
 
 /** The final circle: small, but always holding all of the centre island's land with a margin. */
 export function stormFinalRadius(c: StormCenter): number {
-  return Math.max(STORM.finalRadius, c.r + STORM.finalPad);
+  // A big centre (more than 8 players) is far wider than any final circle: hold its middle (the stations) like an
+  // 8-player centre's land. ≤8 players: centre radius ≤ 14, unchanged.
+  return Math.max(STORM.finalRadius, Math.min(c.r, STORM.bigFinalLand) + STORM.finalPad);
+}
+
+/**
+ * How long the ring takes to close: STORM.shrinkSec, or longer on a big map so the wall never moves faster than
+ * STORM.maxSpeed (≤8-player maps close at under 1 m/s, so they keep shrinkSec exactly).
+ */
+export function stormShrinkSec(st: Pick<StormState, 'r0' | 'rf'>): number {
+  return Math.max(STORM.shrinkSec, (st.r0 - st.rf) / STORM.maxSpeed);
 }
 
 /** Linear close from r0 to the final circle over shrinkSec, then hold. */
 export function stormRadius(st: Pick<StormState, 'r0' | 'rf' | 'startAt'>, now: number): number {
-  const k = Math.min(1, Math.max(0, (now - st.startAt) / STORM.shrinkSec));
+  const k = Math.min(1, Math.max(0, (now - st.startAt) / stormShrinkSec(st)));
   return st.r0 + (st.rf - st.r0) * k;
 }
 
@@ -114,7 +136,7 @@ export function tickStorm(ctx: CombatCtx, st: StormState, now: number): MatchEve
   while (now >= st.nextStrikeAt - STORM.telegraphSec) {
     const at = st.nextStrikeAt;
     placeStrike(ctx, st, at);
-    const k = Math.min(1, (at - st.startAt) / STORM.shrinkSec);
+    const k = Math.min(1, (at - st.startAt) / stormShrinkSec(st));
     const gap = STORM.strikeGap + (STORM.strikeGapMin - STORM.strikeGap) * k;
     st.nextStrikeAt = at + gap * (0.6 + 0.8 * rand(st));
   }
@@ -140,5 +162,6 @@ export function stormSnap(st: StormState, now: number): StormSnap {
 
 /** How fast the ring is closing right now (m/s; 0 once it holds the final circle). */
 export function stormRate(st: StormState, now: number): number {
-  return now - st.startAt < STORM.shrinkSec ? (st.r0 - st.rf) / STORM.shrinkSec : 0;
+  const sec = stormShrinkSec(st);
+  return now - st.startAt < sec ? (st.r0 - st.rf) / sec : 0;
 }

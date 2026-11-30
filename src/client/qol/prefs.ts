@@ -9,7 +9,9 @@ import { FLY_SPEED } from '../commands';
  * lives in Settings. Anything malformed falls back to defaults.
  */
 export const PREFS_KEY = 'faefight.prefs.v1';
-export const MAX_SOLO_BOTS = 7;
+export const MAX_SOLO_BOTS = 99;
+/** The vs-bots bot-count picker's buttons: 1-7 (an island map), then the big rings up to 100 players. */
+export const SOLO_BOT_STOPS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 15, 31, 63, 99];
 
 /** A remembered lobby seat (humans can't be remembered: they come back by joining). */
 export type SeatPref = { kind: 'open' } | { kind: 'bot'; difficulty: Difficulty };

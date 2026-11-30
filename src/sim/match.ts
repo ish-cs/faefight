@@ -6,7 +6,7 @@ import { equippedFor, isGunItem, swapSlots, syncFromInventory, takeOut, validSlo
 import { payInterest, sanitizeLoadout, upgradeVault, vaultMove, vaultSpec } from './vault';
 import { dropBarriers } from './barriers';
 import { canPickUp, enterSuddenDeath, envKiller, islandSealed, killPlayer, sealPieces, newMatchState, tickLifecycle, type MatchStateCore } from './lifecycle';
-import { buildMapDef, grappleRange, spawnYaw, type DockDef, type IslandLayout, type MapDef } from './map';
+import { MAX_MAP_PLAYERS, buildMapDef, grappleRange, spawnYaw, type DockDef, type IslandLayout, type MapDef } from './map';
 import { collectGold, collectSupply, inShieldWell, newCenterState, refillShield, tickCenter, type CenterState } from './center';
 import { Cosmetics } from './cosmetics';
 import { Docks, overDock } from './docks';
@@ -26,7 +26,7 @@ import { HitboxHistory, LAG_COMP, rayPlayer } from './lagComp';
 import { newMoveState, stepMove, type MoveCmd } from './movement';
 import { adsMoveCmd, adsSpeed } from './gunplay';
 import { TOUCH_EPS, unsupportedPieces } from './support';
-import { addStrike, stormCenterOf, stormRate, stormSnap, tickStorm } from './storm';
+import { addStrike, ringStormCenter, stormCenterOf, stormRate, stormSnap, tickStorm } from './storm';
 import { newPlayer } from './player';
 import { MatchStats } from './stats';
 import { PracticeRange, practiceMapDef, type PracticeCmd } from './practice';
@@ -50,6 +50,9 @@ export type BotBrain = { think(view: BotView): PlayerInput; readonly currentTarg
 export type MatchOptions = { makeBot?: (id: number, difficulty: Difficulty, rng: () => number) => BotBrain };
 
 const MAX_PITCH = 1.4;
+/** Big maps: bots farther than this (m) from every human think every BOT_LOD_EVERY ticks. */
+const BOT_LOD_FAR = 120;
+const BOT_LOD_EVERY = 8;
 const SIGHT_RANGE = 120;
 /** How long hits/tracers stay in a bot's short-term memory, and how long the kill feed is. */
 const RECENT_SEC = 4;
@@ -68,6 +71,8 @@ export class Match implements MatchApi {
   private stats = new MatchStats();
 
   private bots = new Map<number, BotBrain>();
+  /** Big maps: what each far bot keeps doing between its thinks (tick, BOT_LOD_EVERY). */
+  private botHeld = new Map<number, PlayerInput>();
   /** Events from debug actions taken between ticks, emitted with the next tick. */
   private debugEvents: MatchEvent[] = [];
   private rng: Rng;
@@ -161,7 +166,7 @@ export class Match implements MatchApi {
     this.potionShops = potionShopsAt([def.center.potionShop]);
     this.s = newMatchState(map, setup.seed ?? 1);
     this.s.waterY = def.waterY;
-    this.s.stormCenter = stormCenterOf(def.center);
+    this.s.stormCenter = def.islands.length > 8 ? ringStormCenter(def.islands, def.seed) : stormCenterOf(def.center);
     this.sealed = map.map(() => false);
     this.elim = newElimLedger(map.length);
     this.doors = new DoorwayTracker(map.map((isl) => isl.bunker));
@@ -296,7 +301,7 @@ export class Match implements MatchApi {
       const def = practiceMapDef(setup.seed ?? 1);
       return new Match(def, await Physics.create(def), setup, opts);
     }
-    if (n < 2 || n > 8) throw new Error(`Match.create: need 2..8 players, got ${n}`);
+    if (n < 2 || n > MAX_MAP_PLAYERS) throw new Error(`Match.create: need 2..${MAX_MAP_PLAYERS} players, got ${n}`);
     const def = buildMapDef(n, setup.map ?? 'harbor', setup.seed ?? 1);
     return new Match(def, await Physics.create(def), setup, opts);
   }
@@ -342,6 +347,10 @@ export class Match implements MatchApi {
     this.applyWheel(now);
     this.practice?.before();
 
+    // Big maps (more than 8 players): a bot far from every human thinks every BOT_LOD_EVERY ticks (staggered by id)
+    // and holds its last move/aim/fire in between. ≤8 players: every bot thinks every tick, as before.
+    const lod = this.map.length > 8;
+    const humans = lod ? [...this.s.players.values()].filter((o) => o.alive && !this.bots.has(o.id)) : [];
     for (const p of this.s.players.values()) {
       const cmds = this.bots.has(p.id) ? undefined : moves?.get(p.id);
       if (!p.alive) {
@@ -357,11 +366,15 @@ export class Match implements MatchApi {
       const bot = this.bots.get(p.id);
       // No input from a human (none sent yet, e.g. right after spawning): do nothing, but keep looking where
       // they look (the spawn facing), not at yaw 0.
-      let input = bot ? bot.think(this.botView(p)) : this.practice?.isDummy(p.id) ? this.practice.inputFor(p, now) : inputs.get(p.id) ?? { ...NO_INPUT, yaw: p.yaw, pitch: p.pitch };
+      const held = bot && lod ? this.botHeld.get(p.id) : undefined;
+      const skip = held !== undefined && (this.tickNo + p.id) % BOT_LOD_EVERY !== 0
+        && humans.every((h) => Math.hypot(h.pos.x - p.pos.x, h.pos.z - p.pos.z) > BOT_LOD_FAR);
+      let input = skip ? held! : bot ? bot.think(this.botView(p)) : this.practice?.isDummy(p.id) ? this.practice.inputFor(p, now) : inputs.get(p.id) ?? { ...NO_INPUT, yaw: p.yaw, pitch: p.pitch };
       // Bots only emote once the match is decided (Banter): then one stands still for it unless it wants to
       // shoot (which ends the emote, as for anyone). Mid-match bot play is never changed by emotes.
       if (bot && p.emote && this.s.winner !== null && !input.fire) input = { ...input, moveX: 0, moveZ: 0, jump: false, sprint: false, build: null, throwGrenade: false, throwUtil: undefined, placeCharge: false };
       if (p.emote && emoteEnd(p, input, cmds, now)) delete p.emote;
+      if (bot && lod && !skip) this.botHeld.set(p.id, { ...NO_INPUT, moveX: input.moveX, moveZ: input.moveZ, yaw: input.yaw, pitch: input.pitch, sprint: input.sprint, fire: input.fire, ads: input.ads });
       this.applyInput(p, input, now, cmds);
     }
 
