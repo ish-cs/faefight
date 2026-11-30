@@ -53,6 +53,7 @@ const MAX_PITCH = 1.4;
 /** Big maps: bots farther than this (m) from every human think every BOT_LOD_EVERY ticks. */
 const BOT_LOD_FAR = 120;
 const BOT_LOD_EVERY = 8;
+const BOT_LOD_FIGHT = 2;
 const SIGHT_RANGE = 120;
 /** How long hits/tracers stay in a bot's short-term memory, and how long the kill feed is. */
 const RECENT_SEC = 4;
@@ -73,6 +74,8 @@ export class Match implements MatchApi {
   private bots = new Map<number, BotBrain>();
   /** Big maps: what each far bot keeps doing between its thinks (tick, BOT_LOD_EVERY). */
   private botHeld = new Map<number, PlayerInput>();
+  /** Far bots (big maps): the tick each next thinks on (plain data: fork() and checkpoints carry it). */
+  private botNext = new Map<number, number>();
   /** Events from debug actions taken between ticks, emitted with the next tick. */
   private debugEvents: MatchEvent[] = [];
   private rng: Rng;
@@ -375,14 +378,22 @@ export class Match implements MatchApi {
       // No input from a human (none sent yet, e.g. right after spawning): do nothing, but keep looking where
       // they look (the spawn facing), not at yaw 0.
       const held = bot && lod ? this.botHeld.get(p.id) : undefined;
-      const skip = held !== undefined && (this.tickNo + p.id) % BOT_LOD_EVERY !== 0
+      const skip = held !== undefined && this.tickNo < (this.botNext.get(p.id) ?? 0)
         && humans.every((h) => Math.hypot(h.pos.x - p.pos.x, h.pos.z - p.pos.z) > BOT_LOD_FAR);
       let input = skip ? held! : bot ? bot.think(this.botView(p)) : this.practice?.isDummy(p.id) ? this.practice.inputFor(p, now) : inputs.get(p.id) ?? { ...NO_INPUT, yaw: p.yaw, pitch: p.pitch };
       // Bots only emote once the match is decided (Banter): then one stands still for it unless it wants to
       // shoot (which ends the emote, as for anyone). Mid-match bot play is never changed by emotes.
       if (bot && p.emote && this.s.winner !== null && !input.fire) input = { ...input, moveX: 0, moveZ: 0, jump: false, sprint: false, build: null, throwGrenade: false, throwUtil: undefined, placeCharge: false };
       if (p.emote && emoteEnd(p, input, cmds, now)) delete p.emote;
-      if (bot && lod && !skip) this.botHeld.set(p.id, { ...NO_INPUT, moveX: input.moveX, moveZ: input.moveZ, yaw: input.yaw, pitch: input.pitch, sprint: input.sprint, fire: input.fire, ads: input.ads });
+      // Doing something besides walking and shooting (building, a jump, the shop, a hook...): think again next tick (a
+      // held step overshoots a bridge tip). Shooting: every BOT_LOD_FIGHT ticks (a held trigger never re-pulls a semi-auto).
+      const busy = !!(input.build || input.jump || input.interact || input.shop || input.vault || input.grapple || input.throwGrenade || input.placeCharge || input.trap || input.throwUtil);
+      if (bot && lod && !skip) {
+        if (busy) this.botHeld.delete(p.id);
+        else this.botHeld.set(p.id, { ...NO_INPUT, moveX: input.moveX, moveZ: input.moveZ, yaw: input.yaw, pitch: input.pitch, sprint: input.sprint, fire: input.fire, ads: input.ads });
+        // In a fight: every BOT_LOD_FIGHT ticks; else every BOT_LOD_EVERY (staggered by id on the first think).
+        this.botNext.set(p.id, this.tickNo + (input.fire || input.ads ? BOT_LOD_FIGHT : this.botNext.has(p.id) ? BOT_LOD_EVERY : 1 + (p.id % BOT_LOD_EVERY)));
+      }
       this.applyInput(p, input, now, cmds);
     }
 
@@ -1008,6 +1019,13 @@ export class Match implements MatchApi {
     this.feed = keep(this.feed, FEED_SEC);
   }
 
+  /** Props' footprints for the bots, worked out once a tick (1400 props on a 100-island map; they move only in props.tick). */
+  private footCache: { tick: number; list: ReturnType<PropSim['footprints']> } | null = null;
+  private propFootprints() {
+    if (this.footCache?.tick !== this.tickNo) this.footCache = { tick: this.tickNo, list: this.props!.footprints() };
+    return this.footCache.list;
+  }
+
   private centerState(k: number): CenterState {
     return k === 0 ? this.center : this.moreCenters[k - 1];
   }
@@ -1073,7 +1091,7 @@ export class Match implements MatchApi {
       hazards: this.hazards.list.filter((h) => h.st !== 2 && dist(h.pos, eye) <= SIGHT_RANGE).map((h) => ({
         id: h.def.id, kind: h.def.kind, pos: clone(h.pos), center: this.hazards.center(h), radius: isExplosive(h.def.kind) ? HAZARD[h.def.kind].radius : 0, fusing: h.st === 1,
       })),
-      ...(this.props ? { props: () => this.props!.footprints() } : {}),
+      ...(this.props ? { props: () => this.propFootprints() } : {}),
       ...(peeking ? { peeking } : {}),
       ...(smokes.length ? { smokes: smokes.map((c) => ({ ...c, pos: clone(c.pos) })) } : {}),
       ...(blind ? { blind: true } : {}),
