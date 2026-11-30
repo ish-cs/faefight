@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { Bot } from '../../src/sim/bots/bot';
-import { lane, laneAt, landEdge, navNodes, nodeAt } from '../../src/sim/bots/nav';
+import { lane, laneAt, laneS, landEdge, navNodes, nodeAt } from '../../src/sim/bots/nav';
 import { preset } from '../../src/sim/bots/personality';
 import { Match } from '../../src/sim/match';
 import type { Physics } from '../../src/sim/physics';
@@ -129,5 +129,52 @@ describe('bots at the water\'s edge never drown (scripted)', () => {
       expect(hooked, `to node ${to}: never hooked`).toBe(true);
       expect(landedAt, `to node ${to}: never landed across`).toBeGreaterThanOrEqual(0);
     }
+  }, 120_000);
+
+  test('seam onto a crossing bridge: it strides a 1.25 m gap between decks sprinting, sights down, never in', async () => {
+    // ffa8 seed 1 (2026-11-29): a PRO bridging with its sights up (a rival in view: ADS walks at x0.6-0.8, no sprint)
+    // walked off its last deck short of a crossing bridge 1.25 m on (the lane counts a gap up to STEP_GAP as walkable):
+    // too slow, it dropped past the far deck's top and drowned. Over such a seam a bot sprints with its sights down.
+    const { m, bot } = await setup('pro');
+    m.tick(new Map());
+    const nodes = navNodes(m.def.islands, m.def.center);
+    const l = lane(nodes, 0, 1), s0 = landEdge(nodes[0]) - 0.5, rot = yawOf(l.dir);
+    for (let i = 0; i < 3; i++) { const p = laneAt(l, s0 + 2 + 4 * i); m.debugPlacePiece('scaffold', v3(p.x, 2, p.z), rot, 2); }
+    // Decks end at s0 + 12; a crossing deck (across the lane, 2 m along it) starts 1.25 m on, decks on to the far side.
+    const deckEnd = s0 + 12, gapEnd = deckEnd + 1.25;
+    const c = laneAt(l, gapEnd + 1);
+    m.debugPlacePiece('scaffold', v3(c.x, 2, c.z), rot + Math.PI / 2, 2);
+    const farLand = l.length - landEdge(nodes[1]);
+    for (let s = gapEnd + 4; s < farLand + 2; s += 4) { const p = laneAt(l, s); m.debugPlacePiece('scaffold', v3(p.x, 2, p.z), rot, 2); }
+    // The rival in the open on the far rim (in view: the bot aims at it on the way over).
+    const r = laneAt(l, farLand + 3);
+    place(m, 2, v3(r.x, m.def.islands[1].groundY + 0.1, r.z));
+    m.debugGive(1, { pieces: { scaffold: 4 }, weapons: { rifle: { mag: 25, spare: 100 } } });
+    const start = laneAt(l, s0 + 3);
+    place(m, 1, v3(start.x, 2.25, start.z), l.dir);
+    const b = bot();
+    const io: { last: { sprint?: boolean; ads?: boolean } | null } = { last: null };
+    const think = b.think.bind(b);
+    b.think = (v) => { const out = think(v); io.last = out; return out; };
+    const evs: MatchEvent[] = [];
+    let crossed = false, aimed = false;
+    const over: string[] = [];
+    for (let i = 0; i < 30 * 30 && !crossed; i++) {
+      playerOf(m, 2).hp = 100;
+      const s = m.tick(new Map());
+      evs.push(...s.events);
+      const p = s.players[0];
+      if (!p.alive) break;
+      if (playerOf(m, 1).ads) aimed = true;
+      const ps = laneS(l, p.pos);
+      // Moving out over the seam: full stride.
+      if (ps > deckEnd - 0.2 && ps < gapEnd && io.last && Math.hypot(p.vel.x, p.vel.z) > 0.5 && (!io.last.sprint || io.last.ads)) over.push(`s ${ps.toFixed(2)} sprint ${io.last.sprint} ads ${io.last.ads}`);
+      if (ps > gapEnd + 0.5 && Math.abs(p.vel.y) < 0.05) crossed = true;
+    }
+    m.dispose();
+    expect(drowned(evs)).toEqual([]);
+    expect(aimed, 'never aimed at the rival on the way').toBe(true);
+    expect(crossed, 'never got across the seam').toBe(true);
+    expect(over, 'over the seam without sprinting / with sights up').toEqual([]);
   }, 120_000);
 });
