@@ -98,6 +98,13 @@ export type DriveParams = {
   stallBanSec: number;
   fireRangeMult: number;
   crossFire: Record<Difficulty, number>;
+  /**
+   * Under fire (replay 54c4dd: bots collected or sealed while being shot, 166 damage in 4 s for $500; 18 of 35 fights
+   * the user started got no shot back): how much a chore's worth falls with the share of my health+shield the last
+   * 2.5 s of hits took (a time-to-death read), less how far along the chore is; and how much answering the shooter
+   * (fight) gains when I can hit back. 0 = blind to it.
+   */
+  underFire: Record<Difficulty, number>;
   sealBonus: number;
   sealedHunt: number;
   sealedHome: Record<Difficulty, number>;
@@ -364,8 +371,12 @@ export type GazeParams = { skill: Record<Difficulty, GazeSkill>; engageHoldSec: 
  * - recoilComp: share of each kick pulled back down on the next tick (0 = rides the climb, 1 = perfect).
  * - burstShots: past sprayRange, an automatic gun (rifle / SMG) fires at most this many shots in a row, then
  * - burstPause: waits this long (s) before the next burst. Within sprayRange: full auto.
+ * - Long shots (replay 54c4dd: bot rifles hit 4-6% at 60-120 m, the user 38-42%): from longM on, a skilled hand
+ *   plants its feet for the shot (walking widens the cone), fires longShots-round taps, and its aim error shrinks
+ *   toward longAim × the usual cone by longM + 40 m (a far target crawls across the view: easy to hold steady on).
+ *   Easy never gets there (longM past any gun's reach).
  */
-export type GunSkill = { recoilComp: number; burstShots: number; burstPause: number; sprayRange: number };
+export type GunSkill = { recoilComp: number; burstShots: number; burstPause: number; sprayRange: number; longM: number; longShots: number; longAim: number };
 
 /**
  * Healing (heal.ts): what a strong player keeps stocked and when they use it, mid-fight included.
@@ -562,6 +573,7 @@ export const DRIVE: DriveParams = {
   fireRangeMult: 2,
   // PRO only (measured: ~80% of 8-PRO FFA hits were drive-by shots across water at ~40 m while bridging/sealing).
   crossFire: D(Infinity, Infinity, Infinity, 25),
+  underFire: D(0.2, 0.5, 0.85, 1),
   sealBonus: 0.35,
   sealedHunt: 0.6,
   // Easy doesn't think that far ahead (it fights sealed like any other time); 1v1 Medium vs Easy 40 seeds: 78% with
@@ -675,10 +687,10 @@ export const GAZE: GazeParams = {
 
 /** Easy sprays at any range (sprayRange Infinity: not tunable); better players compensate harder and burst at range. */
 export const GUN_SKILL: Record<Difficulty, GunSkill> = {
-  easy: { recoilComp: 0.25, burstShots: 30, burstPause: 0.3, sprayRange: Infinity },
-  medium: { recoilComp: 0.6, burstShots: 6, burstPause: 0.35, sprayRange: 12 },
-  hard: { recoilComp: 0.85, burstShots: 5, burstPause: 0.3, sprayRange: 14 },
-  pro: { recoilComp: 0.95, burstShots: 4, burstPause: 0.22, sprayRange: 15 },
+  easy: { recoilComp: 0.25, burstShots: 30, burstPause: 0.3, sprayRange: Infinity, longM: 300, longShots: 30, longAim: 1 },
+  medium: { recoilComp: 0.6, burstShots: 6, burstPause: 0.35, sprayRange: 12, longM: 75, longShots: 4, longAim: 0.9 },
+  hard: { recoilComp: 0.85, burstShots: 5, burstPause: 0.3, sprayRange: 14, longM: 45, longShots: 3, longAim: 0.6 },
+  pro: { recoilComp: 0.95, burstShots: 4, burstPause: 0.22, sprayRange: 15, longM: 40, longShots: 2, longAim: 0.6 },
 };
 
 export const HEAL: HealParams = {
@@ -824,7 +836,7 @@ const RANGE_RULES: [string, [number, number]][] = [
   ['drive.sealAway', [0, 0.8]], ['drive.sealAwayTarget', [0, 1.5]], ['drive.emptyHomeSec', [3, 20]],
   ['drive.sealRaceM', [10, 120]], ['drive.windowSlackSec', [0, 6]], ['drive.windowPush', [0, 1.5]],
   ['drive.respawnCautionSec', [0, 30]], ['drive.siegeDist', [4, 12]], ['drive.siegeAfterDeath', [5, 30]],
-  ['drive.siegeScore', [0.3, 1.2]], ['drive.huntSeenSec', [5, 90]], ['drive.strandedSec', [10, 120]], ['drive.stallSec', [5, 25]], ['drive.stallDist', [1, 5]], ['drive.stallBanSec', [5, 60]], ['drive.fireRangeMult', [0.5, 2]], ['drive.crossFire.*', [15, 60]],
+  ['drive.siegeScore', [0.3, 1.2]], ['drive.huntSeenSec', [5, 90]], ['drive.strandedSec', [10, 120]], ['drive.stallSec', [5, 25]], ['drive.stallDist', [1, 5]], ['drive.stallBanSec', [5, 60]], ['drive.fireRangeMult', [0.5, 2]], ['drive.crossFire.*', [15, 60]], ['drive.underFire.*', [0, 1.5]],
   ['drive.sealBonus', [0, 1.2]], ['drive.sealedHunt', [0, 1.5]], ['drive.sealedHome.*', [0, 1.2]], ['drive.sealedCaution.*', [0, 0.5]], ['drive.sealedFocus', [1, 3]], ['drive.kitlessAttack.*', [0, 0.8]], ['drive.hardKit.*', [0, 4]], ['drive.reinforceHp.*', [0, 1000]],
   ['drive.spoilsTarget.*', [0, 1.5]], ['drive.finishTrapped', [0, 2]],
   ['drive.dockShot.*', [0, 1]], ['drive.dockDefend', [0, 0.8]], ['drive.dockMinRange', [4.5, 12]], ['drive.dockRollSec', [0.3, 4]], ['drive.stormLead.*', [0, 40]], ['drive.sdHold.*', [0, 1.5]], ['drive.tipSec', [0, 60]], ['drive.barrierLead.*', [0, 60]], ['drive.shutInRange.*', [0, 40]],
@@ -854,7 +866,7 @@ const RANGE_RULES: [string, [number, number]][] = [
   ['aim.feel.*.driftHz', [0.5, 8]], ['aim.feel.*.holdSec', [0, 2]], ['aim.commitSec', [0, 2]], ['aim.switchRatio', [0.3, 1]], ['aim.hurtSec', [0, 6]],
   ['gaze.skill.*.firstLookSec', [0.1, 2.5]], ['gaze.skill.*.glanceRate', [0, 0.6]], ['gaze.skill.*.glanceSec', [0.2, 2.5]], ['gaze.skill.*.threatShare', [0, 1]],
   ['gaze.skill.*.driftDeg', [0, 25]], ['gaze.skill.*.turnRate', [2, 12]], ['gaze.skill.*.engageLeadM', [0, 25]], ['gaze.engageHoldSec', [0.2, 4]], ['gaze.threatSec', [0.5, 6]], ['gaze.aimedAtDeg', [0, 20]], ['gaze.aimedAtM', [0, 80]], ['gaze.resightSec', [1, 30]], ['gaze.firstLookM', [10, 120]],
-  ['gunSkill.*.recoilComp', [0, 1]], ['gunSkill.*.burstShots', [2, 30]], ['gunSkill.*.burstPause', [0.1, 0.8]], ['gunSkill.*.sprayRange', [5, 40]],
+  ['gunSkill.*.recoilComp', [0, 1]], ['gunSkill.*.burstShots', [2, 30]], ['gunSkill.*.burstPause', [0.1, 0.8]], ['gunSkill.*.sprayRange', [5, 40]], ['gunSkill.*.longM', [25, 300]], ['gunSkill.*.longShots', [1, 30]], ['gunSkill.*.longAim', [0.3, 1]],
   ['team.focus', [0, 1.5]], ['team.groupPush', [0, 1]], ['team.assistM', [15, 90]], ['team.assistSec', [1, 10]],
   ['team.assistScore', [0.3, 1.5]], ['team.regroupM', [6, 30]], ['team.regroupScore', [0.3, 1.6]], ['team.defendMin', [2, 5]], ['team.defendBias', [0, 1]],
   ['heal.stock.*', [0, 3]], ['heal.stockAt.*', [100, 1200]], ['heal.stockPer', [150, 1000]], ['heal.stockMax', [1, 4]],
