@@ -17,8 +17,8 @@ export const SPECTATE = { speed: 14, fastMul: 3, minY: -20, maxY: 250 };
 
 export type FlyKeys = { fwd: boolean; back: boolean; left: boolean; right: boolean; up: boolean; down: boolean; fast: boolean };
 
-/** One free-fly step: W/S along the look direction (pitch included), A/D strafe, up/down world-vertical. No collision. */
-export function flyStep(pos: Vec3, yaw: number, pitch: number, k: FlyKeys, dt: number): Vec3 {
+/** One free-fly step: W/S along the look direction (pitch included), A/D strafe, up/down world-vertical. No collision. `speed`: m/s before sprint (/flyspeed). */
+export function flyStep(pos: Vec3, yaw: number, pitch: number, k: FlyKeys, dt: number, speed: number = SPECTATE.speed): Vec3 {
   const f = (k.fwd ? 1 : 0) - (k.back ? 1 : 0);
   const r = (k.right ? 1 : 0) - (k.left ? 1 : 0);
   const u = (k.up ? 1 : 0) - (k.down ? 1 : 0);
@@ -30,7 +30,7 @@ export function flyStep(pos: Vec3, yaw: number, pitch: number, k: FlyKeys, dt: n
   let dz = -Math.cos(yaw) * cp * f - Math.sin(yaw) * r;
   const len = Math.hypot(dx, dy, dz);
   if (len > 1) { dx /= len; dy /= len; dz /= len; }
-  const step = SPECTATE.speed * (k.fast ? SPECTATE.fastMul : 1) * dt;
+  const step = speed * (k.fast ? SPECTATE.fastMul : 1) * dt;
   return {
     x: pos.x + dx * step,
     y: Math.max(SPECTATE.minY, Math.min(SPECTATE.maxY, pos.y + dy * step)),
@@ -72,6 +72,8 @@ export class Spectator {
   active = false;
   mode: 'free' | 'follow' = 'free';
   followId: number | null = null;
+  /** Free-fly speed (m/s before sprint): Prefs.flySpeed, changed by /flyspeed. */
+  speed: number = SPECTATE.speed;
   /** Following from the player's eyes this frame (hide their avatar). */
   firstPerson = false;
   readonly pos = new THREE.Vector3();
@@ -226,7 +228,7 @@ export class Spectator {
         f.cam.rotation.set(look.pitch, look.yaw, 0, 'YXZ');
       } else this.follow.update(target, look.yaw, look.pitch, f.dt);
     } else {
-      const p = flyStep(this.pos, f.yaw, f.pitch, keys, f.dt);
+      const p = flyStep(this.pos, f.yaw, f.pitch, keys, f.dt, this.speed);
       this.pos.set(p.x, p.y, p.z);
       f.cam.position.copy(this.pos);
       f.cam.rotation.set(f.pitch, f.yaw, 0, 'YXZ');

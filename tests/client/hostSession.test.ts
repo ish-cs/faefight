@@ -82,6 +82,52 @@ describe('HostSession', () => {
     info.mockRestore();
   });
 
+  test('/playas after /spectate: the host takes a lobby bot (seats swap ids for migration) or its own old player; never a friend', async () => {
+    const { host } = await hostWithFriend();
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const posted: any[] = [];
+    const chat: string[] = [];
+    (host as any).ev.chat = (_: string, text: string) => chat.push(text);
+    host.addSeat();
+    host.setSeat(2, { kind: 'bot', difficulty: 'medium' });
+    expect(host.playAs(3, 'Bot').ok).toBe(false); // lobby: not in a match
+    expect(host.start({ postMessage: (m) => posted.push(m) }).humanId).toBe(1);
+    expect(host.toggleSpectate().handoff).toBe(true);
+    // Bob (seat 1, player 2) is a person: refused, nothing changes.
+    expect(host.playAs(2, 'Bob')).toMatchObject({ ok: false, text: expect.stringContaining("friend's seat") });
+    expect(host.hostPlayer).toBeNull();
+    // The bot in seat 2 (player 3): taken. The session never posts 'playAs' itself (the worker backend does).
+    expect(host.playAs(3, 'Bot')).toEqual({ ok: true, text: 'You are now playing as Bot' });
+    expect(host.hostPlayer).toBe(3);
+    expect((host as any).seatIds).toEqual([3, 2, 1]);
+    expect(posted.some((m) => m.type === 'playAs')).toBe(false);
+    expect(chat.some((t) => /took over Bot/.test(t))).toBe(true);
+    expect(host.lobby.hostSpectating()).toBe(false);
+    // /money now credits the player we play.
+    host.giveMoney(100);
+    expect(posted.at(-1)).toMatchObject({ type: 'debug', cmd: 'give', id: 3 });
+    // /spectate again hands player 3 back to a bot; /playas on our old player (now in seat 2) works too.
+    expect(host.toggleSpectate().handoff).toBe(true);
+    expect(posted).toContainEqual({ type: 'botify', playerId: 3 });
+    expect(host.playAs(1, 'Alice').ok).toBe(true);
+    expect((host as any).seatIds).toEqual([1, 2, 3]);
+    info.mockRestore();
+  });
+
+  test('/endgame posts the recorded sudden-death request to the worker and tells everyone; not before the match', async () => {
+    const { host } = await hostWithFriend();
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const posted: any[] = [];
+    const chat: string[] = [];
+    (host as any).ev.chat = (_: string, text: string) => chat.push(text);
+    expect(host.endgame()).toMatch(/only works during a match/);
+    host.start({ postMessage: (m) => posted.push(m) });
+    expect(host.endgame()).toMatch(/Sudden death/);
+    expect(posted).toContainEqual({ type: 'endgame' });
+    expect(chat.some((t) => /started sudden death/.test(t))).toBe(true);
+    info.mockRestore();
+  });
+
   test('/spectate mid-match hands the host player to a bot; again → rejoin next match', async () => {
     const { host } = await hostWithFriend();
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});

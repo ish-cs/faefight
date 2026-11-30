@@ -21,6 +21,7 @@ export function applyOp(m: Match, op: ReplayOp): void {
     case 'piece': m.debugPlacePiece(op.kind, op.pos, op.rotY); break;
     case 'wheel': m.wheel(op.id, op.what); break;
     case 'intent': m.setIntent(op.id, op.intent); break;
+    case 'suddenDeath': m.startSuddenDeath(); break;
     default: throw new Error(`applyOp: unknown op ${(op as { k: string }).k}`);
   }
 }

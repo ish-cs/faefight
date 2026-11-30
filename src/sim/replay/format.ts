@@ -10,9 +10,9 @@ import type { BuildRequest, Difficulty, Inventory, PieceKind, PlayerInput, Vec3 
  * out-of-band operations), plus analytics that don't need a re-run (event log, per-second summaries).
  * Bots need nothing: they're seeded from the match rng and see only sim state.
  */
-export const REPLAY_FORMAT = 3;
-/** Formats this build decodes (1: no segments; read as segment 0 of its own match, starting at tick 0; 3: adds the 'intent' op). */
-export const READ_FORMATS: readonly number[] = [1, 2, 3];
+export const REPLAY_FORMAT = 4;
+/** Formats this build decodes (1: no segments; read as segment 0 of its own match, starting at tick 0; 3: adds the 'intent' op; 4: adds the 'suddenDeath' op). */
+export const READ_FORMATS: readonly number[] = [1, 2, 3, 4];
 /** Ticks between state hashes and per-second summaries. */
 export const HASH_EVERY = 30;
 
@@ -83,7 +83,9 @@ export type ReplayOp =
   /** A human's emote / quick-chat wheel pick (bots' come from the sim itself). */
   | { k: 'wheel'; id: number; what: WheelId }
   /** A strategic intent handed to a bot from outside the sim (bots/intent.ts; LLM commander / planner). */
-  | { k: 'intent'; id: number; intent: StrategicIntent };
+  | { k: 'intent'; id: number; intent: StrategicIntent }
+  /** Host /endgame: sudden death starts now (Match.startSuddenDeath). */
+  | { k: 'suddenDeath' };
 
 /**
  * Event log entry: [tick, type, data]. Types: kill, hit, sealed, unsealed, eliminated, win, suddenDeath, trapped,

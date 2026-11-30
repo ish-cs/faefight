@@ -46,7 +46,7 @@ import { sanitizeSettings } from '../net/sanitize';
 import type { GameSettings } from '../sim/settings';
 import type { FromWorker, ToWorker } from './protocol';
 import { HostSession, JOIN_ERRORS, JoinError, joinRoom, type SpectateResult } from './session';
-import { HELP_TEXT, HOST_ONLY, MONEY_HOST_ONLY, MONEY_NOT_IN_MATCH, MONEY_USAGE, moneyGiven, parseCommand, unknownCommand } from './commands';
+import { ENDGAME_ALREADY, ENDGAME_HOST_ONLY, ENDGAME_NOT_IN_MATCH, ENDGAME_OVER, ENDGAME_STARTED, FLY_SPEED, FLY_USAGE, flySpeedIs, flySpeedSet, HELP_TEXT, HOST_ONLY, MONEY_HOST_ONLY, MONEY_NOT_IN_MATCH, MONEY_USAGE, moneyGiven, NOT_IN_PRACTICE, NOT_IN_REPLAY, parseCommand, PLAYAS_HOST_ONLY, PLAYAS_NOT_IN_MATCH, playAsTarget, playingAs, unknownCommand, type Command } from './commands';
 import { currentDevice, currentIsChromium, isMobileDevice, showComputerOnly } from './device';
 import { openHowTo } from './howTo';
 import { SnapshotBuffer } from './snapBuffer';
@@ -240,7 +240,7 @@ function finishAndTerminate(worker: Worker) {
 }
 
 /** Simulation in a local worker: vs-bot (session = null) or online host. */
-function workerBackend(setupFor: (w: Worker) => { setup: MatchSetup; humanId: number }, session: HostSession | null): Backend & { handOff(): void } {
+function workerBackend(setupFor: (w: Worker) => { setup: MatchSetup; humanId: number }, session: HostSession | null): Backend & { handOff(): void; playAs(id: number): void; endgame(): void } {
   const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
   const send = (m: ToWorker) => worker.postMessage(m);
   let humanId = 0;
@@ -310,6 +310,10 @@ function workerBackend(setupFor: (w: Worker) => { setup: MatchSetup; humanId: nu
     practice: (cmd) => send({ type: 'practice', cmd }),
     /** Vs bot /spectate: a bot takes over the local player. */
     handOff: () => send({ type: 'botify', playerId: humanId }),
+    /** /playas: the local player becomes this (living bot) seat; the caller checked it against the newest snapshot. */
+    playAs: (id) => { humanId = id; send({ type: 'playAs', playerId: id }); },
+    /** /endgame: sudden death now (vs bot; the online host goes through its session). */
+    endgame: () => send({ type: 'endgame' }),
     debug: {
       teleport: (x, z, id) => send({ type: 'debug', cmd: 'teleport', x, z, id }),
       hazard: (id, amount, source) => send({ type: 'debug', cmd: 'hazard', id, amount, source }),
@@ -937,6 +941,14 @@ async function playSolo(d: Difficulty, choice: MapChoice, menu: HTMLElement, bot
       console.info(`[main] vs bot: /money +$${amount}`);
       return moneyGiven(amount);
     },
+    // /playas: take over the bot we're spectating (it may be our own old player); /spectate works again after.
+    playAs: (id, name) => {
+      backend.playAs(id);
+      handedOff = false;
+      console.info(`[main] vs bot: /playas ${id}`);
+      return { text: playingAs(name), ok: true };
+    },
+    endgame: () => { backend.endgame(); console.info('[main] vs bot: /endgame'); return ENDGAME_STARTED; },
     role: {
       kind: 'solo',
       playAgain: () => {
@@ -969,6 +981,7 @@ async function watchBots(d: Difficulty, count: number, choice: MapChoice, menu: 
   game = await startGame(backend, menu, undefined, {
     hostId: null,
     cinematic: true,
+    endgame: () => { backend.endgame(); console.info('[main] watch bots: /endgame'); return ENDGAME_STARTED; },
     role: {
       kind: 'solo',
       playAgain: () => {
@@ -1016,7 +1029,11 @@ async function hostLobby(name: string, menu: HTMLElement) {
   let game: Game | null = null;
   const launch = (setupFor: (w: Worker) => { setup: MatchSetup; humanId: number }, screen: HTMLElement) => {
     const backend = workerBackend(setupFor, session);
-    startGame(backend, screen, (c) => (chat = c), { role, spectate: () => session.toggleSpectate(), money: (n) => session.giveMoney(n), get hostId() { return session.hostPlayer; } }).then((g) => { game = g; }, (err) => {
+    startGame(backend, screen, (c) => (chat = c), {
+      role, spectate: () => session.toggleSpectate(), money: (n) => session.giveMoney(n), get hostId() { return session.hostPlayer; },
+      playAs: (id, name) => { const r = session.playAs(id, name); if (r.ok) backend.playAs(id); return r; },
+      endgame: () => session.endgame(),
+    }).then((g) => { game = g; }, (err) => {
       console.error('[host] failed to start', err);
       screen.remove();
       app.append(ui!.root);
@@ -1056,6 +1073,9 @@ async function hostLobby(name: string, menu: HTMLElement) {
     if (!c) session.localChat(text);
     else if (c.kind === 'spectate') ui!.addChat('', session.toggleSpectate().text);
     else if (c.kind === 'money') ui!.addChat('', c.amount === null ? MONEY_USAGE : MONEY_NOT_IN_MATCH);
+    else if (c.kind === 'playas') ui!.addChat('', PLAYAS_NOT_IN_MATCH);
+    else if (c.kind === 'endgame') ui!.addChat('', ENDGAME_NOT_IN_MATCH);
+    else if (c.kind === 'flyspeed') ui!.addChat('', flySpeedCommand(c.speed));
     else ui!.addChat('', c.kind === 'help' ? HELP_TEXT : unknownCommand(c.name));
   });
   session.setMap(storedMapChoice());
@@ -1077,7 +1097,7 @@ async function joinLobby(firstCode: string, name: string, menu: HTMLElement, rej
   const ui = new LobbyUi(app, code, null, () => { clearRejoin(); link.close(); location.reload(); }, (text) => {
     const c = parseCommand(text);
     if (!c) link.send({ t: 'chat', text });
-    else ui.addChat('', c.kind === 'spectate' ? HOST_ONLY : c.kind === 'money' ? MONEY_HOST_ONLY : c.kind === 'help' ? HELP_TEXT : unknownCommand(c.name));
+    else ui.addChat('', guestCommandReply(c));
   }, {
     setReady: (ready) => link.send({ t: 'ready', ready }),
     setColor: (color) => { link.send({ t: 'color', color }); savePrefs({ color }); },
@@ -1142,7 +1162,37 @@ async function joinLobby(firstCode: string, name: string, menu: HTMLElement, rej
 /** A running game; destroy() removes every trace of it (rematch / back to lobby). */
 type Game = { destroy(): void };
 /** spectate / money: what /spectate and /money do here (host / vs bot); absent for a joined friend. */
-type EndCtx = { role: EndRole; hostId: number | null; spectate?: () => SpectateResult; money?: (amount: number) => string; exitReplay?: () => void; practice?: boolean; cinematic?: boolean };
+type EndCtx = {
+  role: EndRole; hostId: number | null; spectate?: () => SpectateResult; money?: (amount: number) => string;
+  /** /playas (host / vs bot): take over living bot `id` (already checked against the newest snapshot). */
+  playAs?: (id: number, name: string) => { text: string; ok: boolean };
+  /** /endgame (host / vs bot): sudden death now (already checked: not begun, no result). */
+  endgame?: () => string;
+  exitReplay?: () => void; practice?: boolean; cinematic?: boolean;
+};
+
+/** /flyspeed outside a match's spectator camera too: show or save the free-fly speed (prefs; used by the next Spectator). */
+function flySpeedCommand(speed: number | null | undefined, apply?: (v: number) => void): string {
+  if (speed === null) return FLY_USAGE;
+  if (speed === undefined) return flySpeedIs(loadPrefs().flySpeed);
+  savePrefs({ flySpeed: speed });
+  apply?.(speed);
+  console.info(`[commands] fly speed ${speed} m/s`);
+  return flySpeedSet(speed);
+}
+
+/** A joined friend's command in the lobby (host-only ones are refused before anything is sent). */
+function guestCommandReply(c: Command): string {
+  switch (c.kind) {
+    case 'help': return HELP_TEXT;
+    case 'spectate': return HOST_ONLY;
+    case 'money': return MONEY_HOST_ONLY;
+    case 'playas': return PLAYAS_HOST_ONLY;
+    case 'endgame': return ENDGAME_HOST_ONLY;
+    case 'flyspeed': return flySpeedCommand(c.speed);
+    case 'unknown': return unknownCommand(c.name);
+  }
+}
 
 /** Loading-screen phases for a match and their share of the bar (real progress, see loading.ts). */
 const MATCH_PHASES = { code: 15, gpu: 10, characters: 25, map: 15, shaders: 30, frames: 5 };
@@ -1538,9 +1588,29 @@ const camFeel = new CamFeel();
   });
   window.addEventListener('blur', closeWheel);
 
-  function runCommand(c: NonNullable<ReturnType<typeof parseCommand>>) {
+  function runCommand(c: Command) {
     if (c.kind === 'help') { chat.add('', HELP_TEXT); return; }
     if (c.kind === 'unknown') { chat.add('', unknownCommand(c.name)); return; }
+    if (c.kind === 'flyspeed') { chat.add('', flySpeedCommand(c.speed, (v) => { spectator.speed = v; })); return; }
+    if (c.kind === 'endgame') {
+      if (!end.endgame) chat.add('', replay ? NOT_IN_REPLAY : practice ? NOT_IN_PRACTICE : ENDGAME_HOST_ONLY);
+      else if (!snap) chat.add('', ENDGAME_NOT_IN_MATCH);
+      else if (snap.winner !== null) chat.add('', ENDGAME_OVER);
+      else if (snap.suddenDeath) chat.add('', ENDGAME_ALREADY);
+      else chat.add('', end.endgame());
+      return;
+    }
+    if (c.kind === 'playas') {
+      if (!end.playAs) { chat.add('', replay ? NOT_IN_REPLAY : practice ? NOT_IN_PRACTICE : PLAYAS_HOST_ONLY); return; }
+      if (!snap) { chat.add('', PLAYAS_NOT_IN_MATCH); return; }
+      if (snap.winner !== null) { chat.add('', ENDGAME_OVER); return; }
+      const t = playAsTarget(humanId, spectator.active ? spectator.following : null, snap.players);
+      if (!t.ok) { chat.add('', t.text); return; }
+      const r = end.playAs(t.id, t.name);
+      chat.add('', r.text);
+      if (r.ok) takePlayer(t.id);
+      return;
+    }
     if (c.kind === 'money') {
       // Guests never send it anywhere: the host check happens before validation feedback.
       if (!end.money) chat.add('', MONEY_HOST_ONLY);
@@ -1551,6 +1621,34 @@ const camFeel = new CamFeel();
     const r = end.spectate();
     chat.add('', r.text);
     if (r.handoff) leavePlayer();
+  }
+
+  /**
+   * /playas: we now drive player `id` (a bot until now; the worker has its 'playAs'). The reverse of leavePlayer: tie
+   * everything back to it, numbering our movement commands from 1 again (Match.setHuman reset its ack), and look
+   * where it looks.
+   */
+  function takePlayer(id: number) {
+    const p = snap?.players.find((x) => x.id === id);
+    if (!p || !mapDef) throw new Error(`takePlayer: player ${id} not in the snapshot (or no map yet)`);
+    console.info(`[game] now playing as player ${id} (/playas)`);
+    humanId = id;
+    selfId = id;
+    watching = false;
+    spectateChosen = false;
+    moveSeq = 0; moveAcc = 0; unsent = []; sentTail = []; jumpLatch = false;
+    input.yaw = p.yaw; input.pitch = p.pitch;
+    spectator.mode = 'free';
+    spectator.followId = null;
+    renderer.setLocalPlayer(id);
+    hud.setMap(map, id, p.island, mapDef.center);
+    qol.setMap(map, id, p.island);
+    audio.setMap(map, id, mapDef.docks ?? [], mapDef.statics, mapDef.center);
+    const def = mapDef;
+    import('./predict').then(({ Predictor: P }) => P.create(def, id)).then((pr) => { if (humanId === id) predictor = pr; },
+      (err) => console.error('[predict] could not start after /playas; falling back to server positions', err));
+    canvas.focus();
+    input.requestLock();
   }
 
   /** Our player now belongs to a bot: drop every tie to it and watch through the free-fly camera. */
@@ -1575,6 +1673,7 @@ const camFeel = new CamFeel();
   });
 
   const spectator = new Spectator(app, renderer.camera, () => renderer.collidables, canvas, () => input.enabled);
+  spectator.speed = loadPrefs().flySpeed;
   const bodyCam = new BodyCam();
   // The followed player was killed: once their killcam has played, follow whoever killed them (viewed.ts).
   const killerLock = new KillerLock();
