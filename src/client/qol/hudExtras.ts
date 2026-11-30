@@ -1,6 +1,7 @@
 import { WEAPONS } from '../../sim/constants';
 import { isGunItem } from '../../sim/hotbar';
 import type { IslandLayout } from '../../sim/map';
+import { localStorm } from '../../sim/storm';
 import type { PlayerState, PlayerStats, ShopItem, Snapshot } from '../../sim/types';
 import { islandColor } from '../colors';
 import { ICONS, type IconKind } from '../icons';
@@ -158,7 +159,7 @@ class Compass {
     for (const isl of map) if (!owned.has(isl.index) && isl.index !== myIsland) { this.marker(`mid${isl.index}`, 'island center', 'Center'); at(`mid${isl.index}`, isl.center); }
     (snap.potionShops ?? []).forEach((sh, i) => { this.marker(`pot${i}`, 'potion', 'Potions'); at(`pot${i}`, sh.pos); });
     // Sudden-death storm: a marker toward the ring's centre with the distance to its edge (to safety when outside).
-    const st = snap.storm;
+    const st = snap.storm && localStorm(snap.storm, me.x, me.z);
     if (st) {
       const m = this.marker('storm', 'storm', '');
       const edge = Math.hypot(me.x - st.x, me.z - st.z) - st.r;

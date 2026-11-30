@@ -168,7 +168,10 @@ export class InterestTracker {
     // Sudden death: the high drone view over the storm, on the leader among the last players.
     if (s.suddenDeath && alive.length) {
       const lead = alive.reduce((a, b) => (b.kills > a.kills ? b : a));
-      const at = s.storm ? { x: s.storm.x, y: lead.pos.y, z: s.storm.z } : undefined;
+      // many-cluster maps, cluster phase: the zone nearest the leader (sim/storm.ts localStorm)
+      const zs = (s.storm as { zones?: { x: number; z: number }[] } | null | undefined)?.zones;
+      const st = zs?.length ? zs.reduce((a, b) => (Math.hypot(b.x - lead.pos.x, b.z - lead.pos.z) < Math.hypot(a.x - lead.pos.x, a.z - lead.pos.z) ? b : a)) : s.storm;
+      const at = st ? { x: st.x, y: lead.pos.y, z: st.z } : undefined;
       out.push({ reason: 'suddenDeath', playerId: lead.id, score: SCORE.suddenDeath + (alive.length <= 3 ? SCORE.lastFew : 0), kind: 'wide', at });
     }
     return out.filter((x) => isAlive(x.playerId)).sort((a, b) => b.score - a.score || a.playerId - b.playerId);

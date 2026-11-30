@@ -399,7 +399,7 @@ export class AudioSystem {
   /** Whose ears: the followed player while spectating, else the local player (viewed.ts). */
   setViewed(id: number) { this.director.setViewed(id); this.musicDir.setViewed(id); }
 
-  setMap(map: IslandLayout[], humanId: number, docks: readonly DockDef[] = [], statics: readonly Box[] = [], center?: { center: Vec3; radius: number; groundY: number }) {
+  setMap(map: IslandLayout[], humanId: number, docks: readonly DockDef[] = [], statics: readonly Box[] = [], center?: { center: Vec3; radius: number; groundY: number } | { center: Vec3; radius: number; groundY: number }[]) {
     this.director.setMap(map, humanId, docks, statics, center);
     this.map = map;
     this.musicDir.reset();

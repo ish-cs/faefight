@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import type { MapDef } from '../../sim/map';
+import { mapCenters, type MapDef } from '../../sim/map';
 import type { FirePatch, HazardNet, MatchEvent, PieceState, PlayerState, Snapshot } from '../../sim/types';
 import { FireFx } from './fireFx';
 import { markStaticUniforms } from './refreshSkip';
@@ -118,7 +118,7 @@ export class World {
     const q = typeof location !== 'undefined' ? location.search : '';
     const noProps = q.includes('noprops');
     // finer A/B switches: ?noclusters / ?nogameprops / ?nodebris drop one layer each
-    const detail = detailIslandSet(def.islands.length, this.detailFocus);
+    const detail = detailIslandSet(def.islands.length, this.detailFocus, def.islands);
     // big ring maps: no physics debris (10k+ bodies for 100 islands; decoration only)
     const noClusters = noProps || q.includes('noclusters'), noGameProps = noProps || q.includes('nogameprops'), noDebris = noProps || q.includes('nodebris') || detail !== null;
     lampSpots.length = 0; // the harbor street lamps below register their light pools
@@ -155,18 +155,20 @@ export class World {
     yield;
     this.sky.setInteriors(map);
     // grass follows the harbor surface mask (sand/grass beds); the Container Yard is bare asphalt
-    if (def.template === 'harbor') this.grass.build(detail ? map.filter((i) => detail.has(i.index)) : map, (isl) => backdropFrame(isl, map.length), islandMask);
+    // many-cluster maps have no backdrop quays (islands.ts)
+    const backdropOf = (isl: (typeof map)[number]) => (def.centers ? null : backdropFrame(isl, map.length));
+    if (def.template === 'harbor') this.grass.build(detail ? map.filter((i) => detail.has(i.index)) : map, backdropOf, islandMask);
     this.scene.add(this.grass.root);
     yield;
     this.boats = new Boats(map);
-    this.gulls = new Gulls(map, gullPerches(map, (isl) => backdropFrame(isl, map.length)));
+    this.gulls = new Gulls(map, gullPerches(map, backdropOf));
     this.scene.add(this.boats.root, this.gulls.mesh);
-    const perches = gullPerches(map, (isl) => backdropFrame(isl, map.length)).filter((p) => !p.roof).map((p) => ({ x: p.p.x, y: p.p.y, z: p.p.z, yaw: p.yaw }));
+    const perches = gullPerches(map, backdropOf).filter((p) => !p.roof).map((p) => ({ x: p.p.x, y: p.p.y, z: p.p.z, yaw: p.yaw }));
     this.critters = new Critters(def, perches);
     this.critters.onSound = (s) => this.onCritterSound?.(s);
     this.scene.add(this.critters.root);
     yield;
-    setBuiltInPotionStalls([def.center.potionShop]); // center.ts draws this seller; PotionSellers must not double it
+    setBuiltInPotionStalls(mapCenters(def).map((c) => c.potionShop)); // center.ts draws this seller; PotionSellers must not double it
     // debug stress scene: visual-only shifted copies with ids the sim never uses
     const cos = STRESS > 1 ? stressOffsets().flatMap(([ox, oz], k) => def.cosmetics.map((c) => k === 0 ? c : { ...c, id: 1e6 * k + c.id, pos: { ...c.pos, x: c.pos.x + ox, z: c.pos.z + oz } })) : def.cosmetics;
     this.cosmetics = new CosmeticLayer(cos);

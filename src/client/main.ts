@@ -14,7 +14,7 @@ import { trapAim, validateTrap } from '../sim/traps';
 import { DT, HEAD, LIFECYCLE, PLAYER, TICK_HZ, TRAP, WEAPONS } from '../sim/constants';
 import { spreadDeg } from '../sim/gunplay';
 import type { MoveCmd } from '../sim/movement';
-import { grappleRange, MAP_NAMES, MAP_TEMPLATES, resolveMapChoice, type IslandLayout, type MapChoice, type MapDef, type MapTemplate } from '../sim/map';
+import { grappleRange, mapCenters, MAP_NAMES, MAP_TEMPLATES, resolveMapChoice, type IslandLayout, type MapChoice, type MapDef, type MapTemplate } from '../sim/map';
 import { soloBotCount } from '../sim/teams';
 import type { MatchSetup } from '../sim/matchApi';
 import { NO_INPUT, type BuildRequest, type Difficulty, type Inventory, type PieceKind, type PieceState, type PlayerInput, type PlayerState, type ShopItem, type Snapshot } from '../sim/types';
@@ -2065,12 +2065,12 @@ const camFeel = new CamFeel();
     // Client-side prediction of our own movement (same movement code + a local collision world).
     import('./predict').then(({ Predictor: P }) => P.create(def, id)).then((p) => { predictor = p; },
       (err) => console.error('[predict] could not start; falling back to server positions', err));
-    hud.setMap(map, humanId, island, def.center);
+    hud.setMap(map, humanId, island, mapCenters(def));
     hud.suddenDeathAt = def.settings?.suddenDeathSec ?? LIFECYCLE.suddenDeathAt;
     hud.genMult = def.settings?.genMult ?? 1;
     if (practice && map[island]) practice.setBunker(map[island].bunker);
     qol.setMap(map, humanId, island);
-    audio.setMap(map, humanId, def.docks ?? [], def.statics, def.center);
+    audio.setMap(map, humanId, def.docks ?? [], def.statics, mapCenters(def));
     mapBuilding = false;
     for (const s of heldSnaps.splice(0)) onSnapshot(s);
   }

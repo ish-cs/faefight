@@ -1,9 +1,9 @@
 import * as THREE from 'three/webgpu';
 import {
   abs, atan, cameraPosition, color, cos, dot, exp, float, max, min, mix, normalize, positionGeometry, positionLocal, positionWorld, pow,
-  reflect, sign, sin, smoothstep, sqrt, texture, transformNormalToView, uniform, uniformArray, varying, vec2, vec3,
+  reflect, select, sign, sin, smoothstep, sqrt, texture, transformNormalToView, uniform, uniformArray, varying, vec2, vec3,
 } from 'three/tsl';
-import type { MapDef } from '../../sim/map';
+import { mapCenters, type MapDef } from '../../sim/map';
 import type { PieceState } from '../../sim/types';
 import { noiseTex } from './pbr';
 import { lightU } from './lightUniforms';
@@ -98,6 +98,36 @@ function bigRingNear(def: MapDef, p: V2, harbor: boolean): F {
   return min(min(disc, centre), quay) as F;
 }
 
+/**
+ * Distance to the nearest quay wall on a many-cluster map (map.ts: rings of islands round several centres, no backdrop
+ * quays): the cluster whose centre is nearest p, then in it the island nearest p by angle, and that centre's disc.
+ * A select chain over at most ~10 clusters keeps the shader small (no min() per island).
+ */
+function clusterNear(def: MapDef, p: V2): F {
+  const cs = mapCenters(def), r = def.islands[0].radius;
+  const K = cs.map((c, k) => {
+    const own = def.islands.filter((i) => (i.cluster ?? 0) === k);
+    const i0 = own[0];
+    const dx = i0.center.x - c.center.x, dz = i0.center.z - c.center.z;
+    return { x: c.center.x, z: c.center.z, cr: c.radius, ring: Math.hypot(dx, dz), step: (2 * Math.PI) / own.length, a0: Math.atan2(dz, dx) };
+  });
+  let bd: F = p.sub(vec2(K[0].x, K[0].z)).length() as F;
+  let cx: F = float(K[0].x), cz: F = float(K[0].z), cr: F = float(K[0].cr), ring: F = float(K[0].ring), step: F = float(K[0].step), a0: F = float(K[0].a0);
+  for (const k of K.slice(1)) {
+    const d = p.sub(vec2(k.x, k.z)).length() as F;
+    const closer = d.lessThan(bd);
+    cx = select(closer, float(k.x), cx) as F; cz = select(closer, float(k.z), cz) as F; cr = select(closer, float(k.cr), cr) as F;
+    ring = select(closer, float(k.ring), ring) as F; step = select(closer, float(k.step), step) as F; a0 = select(closer, float(k.a0), a0) as F;
+    bd = min(bd, d) as F;
+  }
+  const rel0 = p.sub(vec2(cx, cz));
+  // island j sits at angle a0 + j·step round its centre (map.ts)
+  const j = atan(rel0.y, rel0.x).sub(a0).div(step).round();
+  const a = j.mul(step).add(a0);
+  const disc = rel0.sub(vec2(cos(a), sin(a)).mul(ring)).length().sub(r);
+  return min(disc, bd.sub(cr)) as F;
+}
+
 export function buildWater(def: MapDef): Ocean {
   const tex = new THREE.TextureLoader().load(NORMALS_URL, undefined, undefined, (err) => console.error(`[world/water] failed to load ${NORMALS_URL}`, err));
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
@@ -147,9 +177,10 @@ export function buildWater(def: MapDef): Ocean {
 
   // distance to the nearest quay wall: island + center discs, and each backdrop quay front (harbor beach set back)
   const n8 = isl.length, harbor = def.template === 'harbor';
-  const discs = [...def.islands, def.center];
+  const discs = [...def.islands, ...mapCenters(def)];
   let near: F;
-  if (n8 > 8) near = bigRingNear(def, p as unknown as V2, harbor);
+  if (def.centers) near = clusterNear(def, p as unknown as V2);
+  else if (n8 > 8) near = bigRingNear(def, p as unknown as V2, harbor);
   else {
   near = discs.map((d) => p.sub(uniform(new THREE.Vector2(d.center.x, d.center.z))).length().sub(d.radius) as F).reduce((a, b) => min(a, b));
   for (const i of isl) {

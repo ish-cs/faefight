@@ -3,6 +3,7 @@ import { cameraPosition, float, hash, instanceIndex, mix, positionLocal, sin, sm
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MAP, STORM } from '../../sim/constants';
 import type { IslandLayout } from '../../sim/map';
+import { localStorm } from '../../sim/storm';
 import type { StormSnap, Vec3 } from '../../sim/types';
 import type { Quality, SkyLighting } from './sky';
 import { stepWetness, WET, wetness, wetOverride } from './wetness';
@@ -104,7 +105,10 @@ export class StormFx {
     scene.add(this.root);
   }
 
-  setMap(map: IslandLayout[], center?: { center: Vec3; radius: number; groundY: number } | null) { this.land = center ? [...map, center] : [...map]; }
+  /** `center`: the centre island, or every centre (many-cluster maps). */
+  setMap(map: IslandLayout[], center?: { center: Vec3; radius: number; groundY: number } | { center: Vec3; radius: number; groundY: number }[] | null) {
+    this.land = [...map, ...(Array.isArray(center) ? center : center ? [center] : [])];
+  }
 
   /** Ground height a marker sits on: island top, else the sea. */
   private groundY(x: number, z: number): number {
@@ -153,7 +157,8 @@ export class StormFx {
     const ft = (now - this.flashAt) / 1000;
     const flash = this.flashPeak * (Math.exp(-ft / 0.07) + (ft > 0.14 ? 0.6 * Math.exp(-(ft - 0.14) / 0.09) : 0));
 
-    const st = this.storm;
+    // many-cluster maps, cluster phase: the circle that matters to the camera (sim/storm.ts localStorm)
+    const st = this.storm && localStorm(this.storm, camera.position.x, camera.position.z);
     const outside = st ? Math.hypot(camera.position.x - st.x, camera.position.z - st.z) > st.r : false;
     this.applyWeather(w, flash, outside);
 

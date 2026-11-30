@@ -62,7 +62,7 @@ export class Grass {
   private pending: number[][] = [];
   private rankRng = makeRng(4242);
 
-  build(map: IslandLayout[], backdrop: (isl: IslandLayout) => { hw: number; z0: number; top: number }, maskOf: (isl: IslandLayout) => { data: ImageData; size: number; R: number }) {
+  build(map: IslandLayout[], backdrop: (isl: IslandLayout) => { hw: number; z0: number; top: number } | null, maskOf: (isl: IslandLayout) => { data: ImageData; size: number; R: number }) {
     const t0 = performance.now();
     for (const isl of map) {
       const rng = makeRng(777 + isl.index * 131);
@@ -75,7 +75,7 @@ export class Grass {
       // island beds: scatter where the surface mask says grass (G channel), same pixels the ground shader uses
       for (const e of ISLAND_DECOR.grassBeds) this.addBed(isl, rng, e, isl.groundY, (x, z) => maskAt(x, z, 1));
       const bd = backdrop(isl);
-      for (const b of BACKDROP_DECOR.grass) {
+      if (bd) for (const b of BACKDROP_DECOR.grass) {
         const e = { x: b.x * bd.hw, z: bd.z0 + b.z, rx: b.rx, rz: b.rz };
         const ph = rng.rr(0, 6);
         this.addBed(isl, rng, e, bd.top, (x, z) => ellipseK(e, x, z, ph));
@@ -92,7 +92,7 @@ export class Grass {
         spots.push([lx + rng.rr(-1.1, -0.8), lz + rng.rr(0.6, 0.9)], [lx + rng.rr(0.8, 1.1), lz + rng.rr(0.6, 0.9)]);
       }
       for (const [x, z] of spots) this.addClump(isl, rng, x, z, isl.groundY, rng.rr(0.8, 1.2));
-      for (let k = 0; k < 14; k++) this.addClump(isl, rng, rng.rr(-bd.hw + 2, bd.hw - 2), bd.z0 + rng.rr(0.6, 1.4), bd.top, rng.rr(0.7, 1.1));
+      if (bd) for (let k = 0; k < 14; k++) this.addClump(isl, rng, rng.rr(-bd.hw + 2, bd.hw - 2), bd.z0 + rng.rr(0.6, 1.4), bd.top, rng.rr(0.7, 1.1));
       // weeds in the slab joints (every 4.5 m) and hairline cracks: small tufts, avoiding the bunker footprint
       for (let k = 0; k < 280; k++) {
         const along = rng.rr(-R, R), line = -R + 4.5 * Math.floor(rng.rr(1, (2 * R) / 4.5));

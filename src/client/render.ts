@@ -7,7 +7,7 @@ import { installRefreshSkip } from './world/refreshSkip';
 import * as THREE from 'three/webgpu';
 import { GENERATOR_MAX_LEVEL, LIFECYCLE, PLAYER, WEAPONS } from '../sim/constants';
 import { PROP_HALF } from '../sim/physics';
-import type { IslandLayout, MapDef } from '../sim/map';
+import { mapCenters, type IslandLayout, type MapDef } from '../sim/map';
 import type { MatchEvent, PieceKind, PieceState, Snapshot, TrapRequest, Vec3, WeaponKind } from '../sim/types';
 import { buildMuzzleFlash, buildWeapon } from './characters/weapons';
 import { CharacterSystem, type Motion } from './characters/avatar';
@@ -267,7 +267,7 @@ export class Renderer {
     await this.world.setMapAsync(def, def.islands.map((isl) => islandColor(isl.index)), onStep);
     this.npcs.sync(); // keepers registered by the map art (before the loading warm-up compiles the scene)
     const map = def.islands;
-    this.storm.setMap(map, def.center);
+    this.storm.setMap(map, mapCenters(def));
     this.beacons.setMap(map, islandColor);
     this.dayNight.setCycle(def.settings?.suddenDeathSec ?? LIFECYCLE.suddenDeathAt);
     this.gunFx.warmUp([this.boomMat]);
