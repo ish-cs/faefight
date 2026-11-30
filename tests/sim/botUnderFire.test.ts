@@ -79,3 +79,23 @@ describe('under fire from beyond sight', () => {
     }
   }, 120_000);
 });
+
+describe('under fire: chores weighed against the hits (drive.underFire)', () => {
+  const rng = () => 0.5;
+  const ctx = (hp: number, hurt: number, atGen = false) => ({
+    view: { now: 10, hurt: hurt ? [{ t: 9.5, by: 2, amount: hurt }] : [], enemies: [], self: { inv: {} } },
+    me: { id: 1, hp, shield: 0, pos: vec3(atGen ? 0 : 20, 0, 0) },
+    home: { generator: vec3(0, 0, 0), vault: vec3(50, 0, 0) }, rivalIsl: null, openDoors: [],
+  }) as never;
+  const score = (d: Difficulty, c: never) => {
+    const b = new Bot(1, d, rng) as unknown as { firePressure(c: never): number; underFire(g: string, c: never, s: number, p: number): number };
+    return b.underFire('collect', c, 0.8, b.firePressure(c));
+  };
+  test('no hits: unchanged; hits: a chore loses worth, more for better judgement and lower health, less when nearly done', () => {
+    for (const d of ['easy', 'medium', 'hard', 'pro'] as Difficulty[]) expect(score(d, ctx(100, 0))).toBe(0.8);
+    const e = score('easy', ctx(60, 30)), m = score('medium', ctx(60, 30)), h = score('hard', ctx(60, 30)), p = score('pro', ctx(60, 30));
+    expect(p).toBeLessThan(h); expect(h).toBeLessThan(m); expect(m).toBeLessThan(e); expect(e).toBeLessThan(0.8);
+    expect(score('hard', ctx(30, 30))).toBeLessThan(score('hard', ctx(90, 30)));
+    expect(score('hard', ctx(60, 30, true))).toBeGreaterThan(h);
+  });
+});
