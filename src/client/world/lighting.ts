@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { cameraPosition, color, cubeTexture, dot, exp, float, fog, If, luminance, max, mix, normalize, pmremTexture, positionView, positionWorld, positionWorldDirection, pow, renderGroup, smoothstep, uniform, vec3, vec4 } from 'three/tsl';
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
+import { shareCsmUniforms } from './renderGroupPack';
 import { SkyMesh } from 'three/addons/objects/SkyMesh.js';
 import { perfOff } from './perfFlags';
 import { dayLook, type DayLook, type Rgb } from './dayCycle';
@@ -373,6 +374,7 @@ export class Lighting {
     const prev = this.csm;
     const csm = new CSMShadowNode(this.sun, { cascades: p.cascades, maxFar: p.far, mode: 'practical', lightMargin: 120 });
     csm.fade = true;
+    shareCsmUniforms(csm);
     sh.shadowNode = csm;
     this.csm = csm;
     if (prev) prev.dispose();
