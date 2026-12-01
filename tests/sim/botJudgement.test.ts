@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { Bot } from '../../src/sim/bots/bot';
+import { supplyTake } from '../../src/sim/bots/introspect';
+import { collectSupply, type CenterState } from '../../src/sim/center';
 import { preset } from '../../src/sim/bots/personality';
 import { buildMap } from '../../src/sim/map';
 import { newPlayer } from '../../src/sim/player';
@@ -125,5 +127,25 @@ describe('recover at the centre well / potion seller', () => {
     b.farFoe = () => true;
     b.nav.routeTo = () => ({});
     expect(b.recoverScore(atCenter(90))).toBe(0);
+  });
+});
+
+describe('centre supplies count only what I can take (projudge mixed seed 100)', () => {
+  const full = (me: PlayerState) => { for (let i = 0; i < me.hotbar.length; i++) if (me.hotbar[i] === null) me.hotbar[i] = i === 0 ? 'sandbags' : 'wood'; };
+
+  test('a full hotbar with a sandbag slot takes the bags, never the steel: matches collectSupply', () => {
+    const me = newPlayer(1, 'p', true, HOME, v3(0, 2, 0));
+    full(me);
+    expect(me.hotbar.includes(null)).toBe(false);
+    expect(supplyTake(me, { bags: 0, steel: 2 })).toEqual({ bags: 0, steel: 0 });
+    expect(supplyTake(me, { bags: 3, steel: 2 })).toEqual({ bags: 3, steel: 0 });
+    const c = { bags: 3, steel: 2 } as CenterState;
+    expect(collectSupply(me, c)).toEqual({ sandbags: 3, steel: 0 });
+  });
+
+  test('a free slot takes both', () => {
+    const me = newPlayer(1, 'p', true, HOME, v3(0, 2, 0));
+    expect(me.hotbar.includes(null)).toBe(true);
+    expect(supplyTake(me, { bags: 1, steel: 1 })).toEqual({ bags: 1, steel: 1 });
   });
 });
