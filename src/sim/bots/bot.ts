@@ -2901,6 +2901,9 @@ export class Bot {
       this.bridgeStuck = null;
       return { dir: null, face: ahead, build: { kind: 'scaffold', pos, rotY, free: true } };
     }
+    // No deck fits, yet a floor lies past the gap within a jump (a crossing bridge across my way at a shallow angle,
+    // botGapAngle): what anyone would do is jump onto it and bridge on from there.
+    if (!mirror && this.nav.leapAcross(l, f.s)) { this.bridgeStuck = null; return { dir: null, face: ahead }; }
     return this.bridgeStuckTick(c, key, to, toRival, mirror, ahead);
   }
 

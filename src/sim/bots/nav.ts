@@ -4,7 +4,7 @@ import { MOVE } from '../movement';
 import { BARRIER } from '../barriers';
 import type { Box, Bunker, CenterIsland, Doorway, IslandLayout, StaticBox } from '../map';
 import { doorBlocked } from './plans';
-import type { Vec3 } from '../types';
+import type { PieceState, Vec3 } from '../types';
 import { add, dist2D, forward, right, rotateY, scale, sub, v3, yawOf } from '../vec';
 import type { BotView } from './view';
 
@@ -373,6 +373,11 @@ export class WalkGrid {
 /** Pathing facts derived from a view; bridge scans are cached for `ttl` seconds. */
 export class Nav {
   private cache = new Map<string, { at: number; f: Frontier }>();
+  /**
+   * Gaps past a bridge's tip I've judged a leap (leapAcross): wider than a walk, but no deck goes down there and a
+   * floor lies within a jump. The frontier runs on across them and landsAcross jumps them.
+   */
+  private leaps: { at: Vec3; gap: number }[] = [];
   private view!: BotView;
   private nodeList: NavNode[] = [];
   private nodesFor: IslandLayout[] | null = null;
@@ -425,7 +430,10 @@ export class Nav {
 
   private solidAhead(l: Lane, s: number): boolean {
     // Decks laid end to end can leave a few-cm seam; a gap up to STEP_GAP is walked across; anything wider is a real gap.
-    for (let d = 0.06; d <= STEP_GAP; d += 0.12) {
+    // (Up to STEP_GAP itself: the float steps stopped at 1.38 m, so a 1.45 m gap ended the bridge here while stepGap
+    // and safeDir walked it, botGapAngle.)
+    const tip = laneAt(l, s), lk = this.leaps.find((k) => dist2D(k.at, tip) < 0.6);
+    for (let d = 0.06; d <= Math.max(STEP_GAP, lk ? lk.gap + 0.2 : 0) + 0.01; d += 0.12) {
       const p = laneAt(l, s + d);
       if (this.view.groundAt(p.x, p.z) !== null) return true;
     }
@@ -595,7 +603,7 @@ export class Nav {
   }
 
   /** The deck (scaffold) p stands on, or null. */
-  private deckUnder(p: Vec3): { rotY: number } | null {
+  private deckUnder(p: Vec3): PieceState | null {
     for (const q of this.view.pieces) {
       if (q.kind !== 'scaffold' || Math.abs(q.pos.y + PIECES.scaffold.h - p.y) > 0.6) continue;
       const dx = p.x - q.pos.x, dz = p.z - q.pos.z;
@@ -746,6 +754,29 @@ export class Nav {
   }
 
   /**
+   * A bridge stuck at its tip (lane s), no deck fitting (a crossing bridge lies across the way, ffa8 shallow angles):
+   * is there floor past the gap that a running jump off the tip comes down on? Then that is the way on: remember the
+   * gap as a leap (the frontier runs on past it, landsAcross jumps it). False when it's no leap (too wide, nothing there).
+   */
+  leapAcross(l: Lane, s: number): boolean {
+    let from: number | null = null;
+    for (let d = 0; d <= PIECES.scaffold.d; d += 0.05) {
+      const p = laneAt(l, s + d), g = this.view.groundAt(p.x, p.z);
+      if (g === null) { from ??= d; continue; }
+      if (from === null) continue;
+      const gap = d - from, at = laneAt(l, s + from);
+      if (gap <= STEP_GAP) return false; // walked: not this
+      // The jump from just short of the tip (a stride's run-up) clears it and lands with the body on the floor.
+      if (!this.arcLands(v3(at.x - l.dir.x * 0.3, this.view.self.pos.y, at.z - l.dir.z * 0.3), v3(0, 0, 0), l.dir, true, gap + 0.2, null)) return false;
+      this.leaps = this.leaps.filter((k) => dist2D(k.at, at) > 0.6);
+      this.leaps.push({ at, gap });
+      this.invalidate();
+      return true;
+    }
+    return false;
+  }
+
+  /**
    * Standing at a deck's end: would a jump now toward `dir` clear the gap ahead and come down on land, body and all,
    * no lower than a hurtful drop? (Not landing back on the deck itself: the arc has to pass over open floor first.)
    * The walk across a short gap (STEP_GAP) is judged from a stride's start; from the very tip the body's edges are
@@ -754,7 +785,20 @@ export class Nav {
   landsAcross(dir: Vec3, sprint: boolean): boolean {
     const me = this.view.self;
     if (this.view.groundAt(me.pos.x, me.pos.z) === null || !this.onDeck(me.pos)) return false;
-    let x = me.pos.x, z = me.pos.z, y = me.pos.y, vx = me.vel.x, vz = me.vel.z, vy = PLAYER.jumpVelocity, gap = false;
+    // The deck I take off from (hanging over its end: the nearest one). Coming down on it again is no crossing.
+    const from = this.deckUnder(me.pos) ?? this.view.pieces.filter((q) => q.kind === 'scaffold')
+      .reduce<PieceState | null>((b, q) => !b || dist2D(q.pos, me.pos) < dist2D(b.pos, me.pos) ? q : b, null);
+    // Only the short gap nav already counts as walked across (STEP_GAP), or one judged a leap (leapAcross): a wider one
+    // is a bridge's or a hook's job (botDrown 'grapple to a ledge': a part-built bridge's tip 4 m from the center's
+    // edge leapt, the fight goal steered it mid-air, it came down on its own decks and never hooked).
+    const lk = this.leaps.find((k) => dist2D(k.at, me.pos) < 3); // (held back by safeDir up to ~2.5 m short of the tip)
+    return this.arcLands(me.pos, me.vel, dir, sprint, Math.max(STEP_GAP, lk ? lk.gap + 0.2 : 0), from);
+  }
+
+  /** The jump arc from `pos` (velocity `vel`) steering toward `dir`: it passes over a gap no wider than maxGap and
+   *  comes down with the body on a floor no lower than a hurtful drop, and not on the deck `from` again. */
+  private arcLands(pos: Vec3, vel: Vec3, dir: Vec3, sprint: boolean, maxGap: number, from: PieceState | null): boolean {
+    let x = pos.x, z = pos.z, y = pos.y, vx = vel.x, vz = vel.z, vy = PLAYER.jumpVelocity, gap = false;
     let gapFrom: number | null = null, gapTo = 0;
     const speed = sprint ? PLAYER.sprint : PLAYER.walk, wx = dir.x * speed, wz = dir.z * speed;
     for (let t = 0; t < 2; t += JUMP_STEP) {
@@ -763,13 +807,13 @@ export class Nav {
       vy -= PLAYER.gravity * JUMP_STEP;
       x += vx * JUMP_STEP; z += vz * JUMP_STEP; y += vy * JUMP_STEP;
       const g = this.view.groundAt(x, z);
-      if (g === null) { gap = true; gapFrom ??= Math.hypot(x - me.pos.x, z - me.pos.z); gapTo = Math.hypot(x - me.pos.x, z - me.pos.z); }
+      if (g === null) { gap = true; gapFrom ??= Math.hypot(x - pos.x, z - pos.z); gapTo = Math.hypot(x - pos.x, z - pos.z); }
       if (vy > 0) continue;
       if (g !== null && y <= g + 0.05) {
-        // Only the short gap nav already counts as walked across (STEP_GAP): a wider one is a bridge's or a hook's
-        // job (botDrown 'grapple to a ledge': a part-built bridge's tip 4 m from the center's edge leapt, the fight
-        // goal steered it mid-air, it came down on its own decks and never hooked).
-        if (!gap || gapTo - gapFrom! > STEP_GAP || this.deckUnder(v3(x, g, z)) || me.pos.y - g > MAX_DROP) return false;
+        // Another deck across the gap is a landing too (a crossing bridge at an angle: the body's edges see more than
+        // STEP_GAP, so no walk gets there; botGapAngle), just not the one I took off from.
+        const on = this.deckUnder(v3(x, g, z));
+        if (!gap || gapTo - gapFrom! > maxGap || (on && on === from) || pos.y - g > MAX_DROP) return false;
         return [[PLAYER.radius, 0], [-PLAYER.radius, 0], [0, PLAYER.radius], [0, -PLAYER.radius]]
           .filter(([ox, oz]) => this.view.groundAt(x + ox, z + oz) !== null).length >= 3;
       }
