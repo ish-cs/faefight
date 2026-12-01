@@ -5,6 +5,7 @@ import { bankAboveLoadout, emptyLoadout, funds, isUnit as isUnitKind, itemUnits,
 import { iconGroup } from './icons';
 import { shopArt } from './shopArt';
 import { RARITY_LABEL, rarityOf, rarityOfPrice } from './shop/shopModel';
+import { statRow } from './shop/shopView';
 import { bumpLoadout, cellCount, keepCashAction, loadoutKinds, moveAction, moveCount, vaultCells, type MoveMods } from './vaultUi';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] => {
@@ -127,8 +128,8 @@ export class VaultPanel {
     this.upgradeBtn.dataset.testid = 'vault-upgrade';
     this.upgradeBtn.onclick = () => { if (this.upgradeBtn.getAttribute('aria-disabled') !== 'true') this.send({ upgrade: true }); };
     for (const n of [this.upgradeBtn, this.levelText]) {
-      n.addEventListener('mouseenter', () => { setText(this.info, n.title); this.info.classList.add('on'); });
-      n.addEventListener('mouseleave', () => { setText(this.info, VAULT_HINT); this.info.classList.remove('on'); });
+      n.addEventListener('mouseenter', () => { this.setInfo(n.title); this.info.classList.add('on'); });
+      n.addEventListener('mouseleave', () => { this.setInfo(VAULT_HINT); this.info.classList.remove('on'); });
     }
     const hero = el('div', 'sh-hero');
     const art = shopArt('vault');
@@ -193,6 +194,7 @@ export class VaultPanel {
 
     const foot = el('div', 'sh-foot vault-foot');
     this.info.dataset.testid = 'vault-info';
+    this.setInfo(VAULT_HINT);
     const hint = el('div', 'sh-hint');
     hint.innerHTML = KEY_HINT;
     foot.append(hint, this.info, this.moreBtn);
@@ -244,7 +246,7 @@ export class VaultPanel {
     }
     this.saved = null;
     if (refillOn(l)) this.editLoadout(l);
-    else { this.loadoutOn.checked = false; setText(this.info, 'Nothing on you to refill: add items with +'); this.info.classList.add('on'); }
+    else { this.loadoutOn.checked = false; this.setInfo('Nothing on you to refill: add items with +'); this.info.classList.add('on'); }
     this.showEdit(true);
   }
 
@@ -305,24 +307,18 @@ export class VaultPanel {
     const now = VAULT_LEVELS[lv - 1], next = VAULT_LEVELS[Math.min(VAULT_MAX_LEVEL, lv + 1) - 1], top = VAULT_LEVELS[VAULT_MAX_LEVEL - 1];
     const arrow = (a: string | number, b: string | number) => (a === b ? `${a}` : `${a} → ${b}`);
     const pct = (r: number) => `${Math.round(r * 100)}%`;
+    const f = (v: number, max: number) => Math.max(0.04, Math.min(1, v / max));
+    // Solid = this level, lighter = what the next level adds (scaled against the top level).
     const rows = [
-      { label: 'Interest', k: next.rate / top.rate, text: `${arrow(pct(now.rate), pct(next.rate))}/min` },
-      { label: 'Earns on', k: next.base / top.base, text: `$${arrow(now.base, next.base)}` },
-      { label: 'Holds', k: next.storage / top.storage, text: arrow(now.storage, next.storage) },
-      { label: 'Refills', k: next.kinds / top.kinds, text: `${arrow(now.kinds, next.kinds)} kinds` },
+      { label: 'Interest', k0: f(now.rate, top.rate), k: f(next.rate, top.rate), text: `${arrow(pct(now.rate), pct(next.rate))}/min` },
+      { label: 'Earns on', k0: f(now.base, top.base), k: f(next.base, top.base), text: `$${arrow(now.base, next.base)}` },
+      { label: 'Holds', k0: f(now.storage, top.storage), k: f(next.storage, top.storage), text: arrow(now.storage, next.storage) },
+      { label: 'Refills', k0: f(now.kinds, top.kinds), k: f(next.kinds, top.kinds), text: `${arrow(now.kinds, next.kinds)} kinds` },
     ];
     const key = rows.map((r) => r.text).join('|');
     if (this.cardStats.dataset.key === key) return;
     this.cardStats.dataset.key = key;
-    this.cardStats.replaceChildren(...rows.map((r) => {
-      const row = el('div', 'sh-stat');
-      const bar = el('div', 'sh-bar');
-      const fill = el('i');
-      fill.style.transform = `scaleX(${Math.max(0.04, Math.min(1, r.k)).toFixed(3)})`;
-      bar.append(fill);
-      row.append(el('span', 'sh-sl', r.label), bar, el('em', '', r.text));
-      return row;
-    }));
+    this.cardStats.replaceChildren(...rows.map(statRow));
   }
 
   /** Keys while the vault is open: 1–9 banks that hotbar slot's stack (Shift: just one), like clicking it. */
@@ -442,7 +438,7 @@ export class VaultPanel {
     if (!me) return;
     const a = moveAction(kind, n, from, from === 'carried' ? me.inv : me.vault);
     if (a?.deposit && itemUnits(me.vault) + (isUnitKind(kind) ? 1 : n) > vaultSpec(me).storage) {
-      setText(this.info, `Vault full: Lv${vaultLevel(me)} holds ${vaultSpec(me).storage} items (upgrade for more)`);
+      this.setInfo(`Vault full: Lv${vaultLevel(me)} holds ${vaultSpec(me).storage} items (upgrade for more)`);
       this.info.classList.add('on');
       return;
     }
@@ -469,7 +465,7 @@ export class VaultPanel {
     const v = Math.max(0, Math.min(max, this.exact() + step));
     this.amount.value = v ? String(v) : '';
     this.showMore(true); // the amount box shows what a click will move now
-    setText(this.info, v ? `Moves ${v} per click or drag (scroll to change, clear the box for the whole stack)` : VAULT_HINT);
+    this.setInfo(v ? `Moves ${v} per click or drag (scroll to change, clear the box for the whole stack)` : VAULT_HINT);
     this.info.classList.toggle('on', true);
   }
 
@@ -510,7 +506,7 @@ export class VaultPanel {
         b.onclick = (e) => {
           const next = bumpLoadout(this.draft, kind, d * (e.shiftKey ? 5 : 1), maxKinds);
           if (next) this.editLoadout(next);
-          else if (d > 0 && n === 0) { setText(this.info, `Lv${vaultLevel(me)} refills ${maxKinds} kinds: remove one first (or upgrade the vault)`); this.info.classList.add('on'); }
+          else if (d > 0 && n === 0) { this.setInfo(`Lv${vaultLevel(me)} refills ${maxKinds} kinds: remove one first (or upgrade the vault)`); this.info.classList.add('on'); }
         };
         return b;
       };
@@ -524,10 +520,16 @@ export class VaultPanel {
     this.loadoutBox.replaceChildren(...rows);
   }
 
+  /** The footer tip line: truncated with "…" when long, so the full text is also its tooltip. */
+  private setInfo(t: string) {
+    setText(this.info, t);
+    if (this.info.title !== t) this.info.title = t;
+  }
+
   private tip(node: HTMLElement, text: string) {
     node.title = text;
-    node.addEventListener('mouseenter', () => { setText(this.info, text); this.info.classList.add('on'); });
-    node.addEventListener('mouseleave', () => { setText(this.info, VAULT_HINT); this.info.classList.remove('on'); });
+    node.addEventListener('mouseenter', () => { this.setInfo(text); this.info.classList.add('on'); });
+    node.addEventListener('mouseleave', () => { this.setInfo(VAULT_HINT); this.info.classList.remove('on'); });
   }
 }
 

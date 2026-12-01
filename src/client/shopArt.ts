@@ -41,7 +41,10 @@ export function shopArtStyle(item: string): { backgroundImage: string; backgroun
   };
 }
 
-/** A square span showing the item's render, filling its container's width; null for items without art. */
+/**
+ * A square span showing the item's render; null for items without art. It is sized by CSS (ui/shop.css .shop-art):
+ * the biggest centred square that fits its box, so a non-square box never squishes or stretches the render.
+ */
 export function shopArt(item: string): HTMLElement | null {
   const s = shopArtStyle(item);
   if (!s) return null;
@@ -49,6 +52,6 @@ export function shopArt(item: string): HTMLElement | null {
   el.className = 'shop-art';
   el.dataset.item = item;
   el.setAttribute('aria-hidden', 'true');
-  Object.assign(el.style, s, { display: 'block', width: '100%', aspectRatio: '1', backgroundRepeat: 'no-repeat' });
+  Object.assign(el.style, s, { display: 'block', backgroundRepeat: 'no-repeat' });
   return el;
 }

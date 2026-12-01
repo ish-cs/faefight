@@ -58,7 +58,11 @@
 .shop2 .sh-glow { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 40%, var(--rg), transparent 66%); pointer-events: none; }
 .shop2 .sh-art { position: absolute; left: 10%; right: 10%; top: 12%; bottom: 30%; display: flex; align-items: center; justify-content: center; filter: drop-shadow(0 6px 8px rgba(0, 0, 0, 0.6)); }
 .shop2 .sh-tile.big .sh-art { top: 14%; bottom: 24%; }
-.shop2 .sh-art > * { width: 100%; height: 100%; }
+/* Item renders (shopArt): every box that holds one is a size container and the render is the biggest centred square
+ * inside it, so the atlas cell's 1:1 aspect is kept in any box (tile, hero, vault cell). tests/e2e/shopsAll checks it. */
+.sh-art, .sh-hero, .sicon:has(> .shop-art) { container-type: size; }
+.sh-art > .shop-art, .sicon > .shop-art { width: min(100cqw, 100cqh); height: min(100cqw, 100cqh); flex: none; margin: auto; }
+.shop2 .sicon:has(> .shop-art), .vghost .sicon { display: flex; }
 .shop2 .sh-rar { position: absolute; top: 9px; left: 9px; z-index: 2; padding: 1px 6px; border: 1px solid var(--rc); background: rgba(11, 16, 22, 0.8); color: var(--rc); font-family: var(--ff-display); font-weight: 700; font-size: 10.5px; letter-spacing: 0.16em; text-transform: uppercase; line-height: 1.35; }
 .shop2 .sh-key { position: absolute; top: 9px; right: 9px; z-index: 2; min-width: 18px; text-align: center; padding: 0 5px; border: 1px solid #3c4b5c; background: #0b1016; color: #c9d3dd; font: 700 11.5px/1.5 var(--ff-display); }
 .shop2 .sh-key:empty { display: none; }
@@ -96,16 +100,18 @@
 .shop2 .sh-kicker { font: 700 12.5px var(--ff-display); letter-spacing: 0.22em; text-transform: uppercase; color: var(--rc); }
 .shop2 .sh-name { flex: none; font: 900 clamp(22px, 4.2vh, 42px)/0.95 var(--ff-display); letter-spacing: 0.04em; text-transform: uppercase; color: var(--c-text); }
 .shop2 .sh-hero { position: relative; flex: 1 1 0; min-height: 44px; max-height: 220px; display: flex; align-items: center; justify-content: center; border: 1px solid #2a3643; background: radial-gradient(ellipse at 50% 45%, var(--rg), #0b1016 72%); }
-.shop2 .sh-hero > * { height: 88%; width: auto; max-width: 90%; aspect-ratio: 1; filter: drop-shadow(0 8px 10px rgba(0, 0, 0, 0.6)); }
+.shop2 .sh-hero > .shop-art { width: min(90cqw, 88cqh); height: min(90cqw, 88cqh); flex: none; filter: drop-shadow(0 8px 10px rgba(0, 0, 0, 0.6)); }
 .shop2 .sh-detail.locked .sh-hero::after { content: "LOCKED ✓"; position: absolute; top: 8px; right: 8px; padding: 2px 8px; font: 800 11px/1.4 var(--ff-display); letter-spacing: 0.14em; color: #7fe0c8; background: #16302c; }
 .shop2 .sh-stats { display: flex; flex-direction: column; gap: clamp(4px, 0.8vh, 7px); flex: none; }
 .shop2 .sh-stat { display: flex; align-items: center; gap: 10px; font: 700 12px var(--ff-display); letter-spacing: 0.18em; text-transform: uppercase; color: #9fb0c2; }
 .shop2 .sh-sl { width: 84px; flex: none; }
-.shop2 .sh-bar { flex: 1; height: 7px; background: #1f2a36; overflow: hidden; }
-.shop2 .sh-bar i { display: block; height: 100%; background: var(--c-yellow); transform-origin: 0 50%; }
+.shop2 .sh-bar { position: relative; flex: 1; height: 7px; background: #1f2a36; overflow: hidden; }
+.shop2 .sh-bar i { position: relative; display: block; height: 100%; background: var(--c-yellow); transform-origin: 0 50%; }
+/* Upgrades: the solid fill is what you have, the lighter striped part is what the next level adds. */
+.shop2 .sh-bar .sh-gain { position: absolute; inset: 0; transform-origin: 0 50%; background: repeating-linear-gradient(135deg, rgba(255, 209, 64, 0.55) 0 4px, rgba(255, 209, 64, 0.25) 4px 8px); }
 .shop2 .sh-stat em { width: 78px; flex: none; text-align: right; font-style: normal; color: var(--c-text); letter-spacing: 0.06em; white-space: nowrap; }
 .shop2 .sh-desc { flex: none; color: #c3ccd6; font: 500 clamp(13px, 1.8vh, 15px)/1.35 var(--ff-body); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.hud .panel:is([data-kind="shop"], [data-kind="potions"], [data-kind="vault"]) .shop2 .shop-info { position: static; transform: none; margin: 0; padding: 0; background: none; border: 0; box-shadow: none; opacity: 1; color: #8996a4; font: 500 12.5px/1.35 var(--ff-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; text-align: left; }
+.hud .panel:is([data-kind="shop"], [data-kind="potions"], [data-kind="vault"]) .shop2 .shop-info { display: block; position: static; transform: none; margin: 0; padding: 0; background: none; border: 0; box-shadow: none; opacity: 1; color: #8996a4; font: 500 12.5px/1.35 var(--ff-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; text-align: left; }
 .shop2 .sh-buyrow { margin-top: auto; display: flex; gap: 8px; flex: none; }
 .shop2 .sh-buy { flex: 1; padding: clamp(8px, 1.5vh, 12px); background: var(--c-orange); color: #160a02; border: 0; cursor: pointer; font: 900 clamp(18px, 3vh, 26px)/1 var(--ff-display); letter-spacing: 0.16em; text-transform: uppercase; }
 .shop2 .sh-buy[aria-disabled="true"] { background: #2a3643; color: #8996a4; cursor: not-allowed; }
@@ -197,5 +203,7 @@
 /* contain: the long tips line never widens the panel (its intrinsic width is the body's). */
 .vault2 .vault-foot { margin: 0; contain: inline-size; }
 .vault2 .vault-foot .sh-hint { flex: 0 1 auto; }
-.hud .panel[data-kind="vault"] .vault2 .vault-foot .shop-info { flex: 1 1 0; min-width: 0; min-height: 30px; margin: 0; justify-content: flex-start; padding: 0 10px; border-radius: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+/* A block (not the info bar's flex): text-overflow only works on a block, so a long tip ends in "…" (full text in the title). */
+.hud .panel[data-kind="vault"] .vault2 .vault-foot .shop-info { display: block; flex: 1 1 0; min-width: 0; min-height: 0; margin: 0; padding: 7px 10px; line-height: 16px; border-radius: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; text-align: left; }
+.vault2 .vault-foot .vault-link { flex: none; margin-left: 0; }
 @media (max-width: 1100px) { .vault2 .vault-foot .sh-hint { display: none; } }

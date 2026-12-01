@@ -15,7 +15,7 @@ import type { PlayerState, ShopItem } from '../../sim/types';
 import { funds } from '../../sim/vault';
 import {
   HOME_CATALOG, RARITY_LABEL, SUPPORT_NOTE, TAB_LABEL, addToLoadout, blurbOf, loadoutPrice, rarityOf, roleOf, statsOf, tabItems, tabOf, tileView,
-  type Loadout, type ShopCatalog, type ShopTab, type TileCtx, type TileView,
+  type Loadout, type ShopCatalog, type ShopTab, type Stat, type TileCtx, type TileView,
 } from './shopModel';
 
 /** Pieces bought by BUY ×N / Shift+click (main.ts BULK_PIECES). */
@@ -44,6 +44,25 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''):
 const setText = (e: Element | null, t: string) => { if (e && e.textContent !== t) e.textContent = t; };
 const toggle = (e: Element, cls: string, on: boolean) => { if (e.classList.contains(cls) !== on) e.classList.toggle(cls, on); };
 const setAttr = (e: Element, k: string, v: string) => { if (e.getAttribute(k) !== v) e.setAttribute(k, v); };
+
+/** One detail-panel stat row (label, bar, value); an upgrade's bar shows now (solid) + the next level's gain (light). */
+export function statRow(s: Stat): HTMLElement {
+  const row = el('div', 'sh-stat');
+  const bar = el('div', 'sh-bar');
+  const fill = el('i');
+  const now = s.k0 ?? s.k;
+  fill.style.transform = `scaleX(${now.toFixed(3)})`;
+  if (s.k0 !== undefined && s.k > s.k0) {
+    const gain = el('span', 'sh-gain');
+    gain.style.transform = `scaleX(${s.k.toFixed(3)})`;
+    bar.append(gain);
+  }
+  bar.append(fill);
+  row.dataset.now = now.toFixed(3);
+  row.dataset.next = s.k.toFixed(3);
+  row.append(el('span', 'sh-sl', s.label), bar, el('em', '', s.text));
+  return row;
+}
 
 /** Remembered across opens and matches (prefs): the home shop's last tab and each counter's last loadout. */
 let lastTab: ShopTab | null = null;
@@ -315,22 +334,17 @@ export class ShopView {
     setText(d.querySelector('.sh-name'), v.mode === 'lock' ? `Lock ${this.deps.name(item)}` : this.deps.name(item));
     const stats = statsOf(item, me, ctx.genLevel, ctx.hookRange);
     const box = d.querySelector('.sh-stats') as HTMLElement;
-    const key = stats.map((s) => `${s.label}${s.text}${s.k}`).join('|');
+    const key = stats.map((s) => `${s.label}${s.text}${s.k}${s.k0}`).join('|');
     if (box.dataset.key !== key) {
       box.dataset.key = key;
-      box.replaceChildren(...stats.map((s) => {
-        const row = el('div', 'sh-stat');
-        const bar = el('div', 'sh-bar');
-        const fill = el('i');
-        fill.style.transform = `scaleX(${s.k.toFixed(3)})`;
-        bar.append(fill);
-        row.append(el('span', 'sh-sl', s.label), bar, el('em', '', s.text));
-        return row;
-      }));
+      box.replaceChildren(...stats.map(statRow));
     }
     setText(d.querySelector('.sh-desc'), blurbOf(item, v.mode));
     const why = v.status === 'Home shop' ? ' · only at your home shop' : v.status && v.status !== 'Max' && v.status !== 'Locked' ? ` · ${v.status}` : v.poor ? ` · need $${v.price - funds(me)} more` : '';
-    setText(d.querySelector('.shop-info'), this.deps.details(v.action ?? item, v.price) + why);
+    const info = d.querySelector('.shop-info') as HTMLElement;
+    const infoText = this.deps.details(v.action ?? item, v.price) + why;
+    setText(info, infoText);
+    if (info.title !== infoText) info.title = infoText; // the line ends in "…" when long
     const buy = d.querySelector('.sh-buy') as HTMLButtonElement;
     const label = v.mode === 'locked' ? 'Locked ✓' : v.status === 'Max' ? 'Max level' : v.status ? v.status : v.mode === 'lock' ? `Lock · $${v.price}` : ctx.practice ? 'Buy · Free' : `Buy · $${v.price}`;
     setText(buy, label);

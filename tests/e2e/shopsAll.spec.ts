@@ -162,6 +162,25 @@ test('vault: shop v2 frame, item-render cells, upgrade card with stats, 1–9 ba
   const empty = (await me()).hotbar.findIndex((k) => !k);
   if (empty >= 0) { await page.keyboard.press(`Digit${empty + 1}`); await page.waitForTimeout(300); expect((await me()).vault.medkits).toBe(1); }
 
+  // Stat bars show what you have (solid) and what the next level adds (lighter), not four identical full bars.
+  const bars = await card.locator('.sh-stat').evaluateAll((rows) => rows.map((r) => [Number((r as HTMLElement).dataset.now), Number((r as HTMLElement).dataset.next)]));
+  for (const [now, next] of bars) { expect(next).toBeGreaterThan(now); expect(now).toBeLessThan(1); }
+  await expect(card.locator('.sh-gain')).toHaveCount(4);
+
+  // The long upgrade tip in the footer is set up to end in "…" (full text as its tooltip) and never runs into MORE, even at 1024 wide.
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await up.hover();
+  const info = page.getByTestId('vault-info');
+  await expect(info).toContainText('interest');
+  const foot = await info.evaluate((el) => {
+    const cs = getComputedStyle(el), more = el.parentElement!.querySelector('.vault-link')!.getBoundingClientRect(), r = el.getBoundingClientRect();
+    return { cut: el.scrollWidth > el.clientWidth, ellipsis: cs.textOverflow === 'ellipsis' && cs.display === 'block' && cs.overflowX === 'hidden', tip: (el as HTMLElement).title === el.textContent, gap: more.left - r.right };
+  });
+  expect(foot.ellipsis).toBe(true);
+  expect(foot.tip).toBe(true);
+  expect(foot.gap).toBeGreaterThanOrEqual(0);
+  await page.setViewportSize({ width: 1600, height: 900 });
+
   // Upgrade with enough cash: the card moves on to the next level.
   await dbg(page, 'give', { cash: 500 });
   await expect(up).toHaveAttribute('aria-disabled', 'false');
@@ -172,5 +191,60 @@ test('vault: shop v2 frame, item-render cells, upgrade card with stats, 1–9 ba
   if (SHOTS) { await page.waitForTimeout(300); await page.screenshot({ path: `${SHOTS}/vault.png` }); }
   await page.keyboard.press('Escape');
   await expect(panel).toHaveCount(0);
+  expect(errors, errors.join('\n')).toEqual([]);
+});
+
+/** Width / height of every visible item render under `root` (atlas cells are square: 1.0). */
+const aspects = (page: Page, sel: string) => page.locator(sel).evaluateAll((es) => es.map((e) => {
+  const r = e.getBoundingClientRect();
+  return { item: (e as HTMLElement).dataset.item ?? '?', ar: r.height > 0 ? r.width / r.height : 0, w: Math.round(r.width) };
+}));
+
+test('item renders keep the atlas cell aspect (±3%) in every tile and detail hero: shop tabs, potion seller, vault', async ({ page }) => {
+  test.setTimeout(180_000);
+  const errors: string[] = [];
+  await start(page, errors);
+  const want = 1; // shopArt.ts SHOP_ART_CELL: square 256×256 cells
+  const bad: string[] = [];
+  const checkAll = async (where: string, sel: string) => {
+    for (const a of await aspects(page, sel)) if (a.w < 8 || Math.abs(a.ar / want - 1) > 0.03) bad.push(`${where} ${a.item}: aspect ${a.ar.toFixed(3)} (w ${a.w})`);
+  };
+  await dbg(page, 'give', { cash: 5000, pieces: { wood: 5, metal: 2 }, medkits: 1, grenades: 1 });
+  for (const vp of [{ width: 1600, height: 900 }, { width: 1024, height: 768 }]) {
+    await page.setViewportSize(vp);
+    const at = `${vp.width}x${vp.height}`;
+    // Home shop: every tab, every tile, and the hero of every item (hover paints the detail panel).
+    await dbg(page, 'openPanel', 'shop');
+    for (const tab of ['weapons', 'building', 'gear', 'support']) {
+      await page.getByTestId(`shop-tab-${tab}`).click();
+      await checkAll(`${at} shop/${tab} tile`, '.sh-grid .shop-art');
+      await checkAll(`${at} shop quick`, '.sh-qbtn .shop-art');
+      for (const t of await page.locator('.sh-grid .shop-item').all()) {
+        await t.hover();
+        const item = await t.getAttribute('data-item');
+        await expect(page.locator('.sh-detail')).toHaveAttribute('data-item', item!);
+        await checkAll(`${at} shop/${tab} hero`, '.sh-hero .shop-art');
+      }
+    }
+    await page.keyboard.press('Escape');
+    // Potion seller.
+    await dbg(page, 'openPanel', 'potions');
+    await checkAll(`${at} potions tile`, '.sh-grid .shop-art');
+    for (const t of await page.locator('.sh-grid .shop-item').all()) {
+      await t.hover();
+      await expect(page.locator('.sh-detail')).toHaveAttribute('data-item', (await t.getAttribute('data-item'))!);
+      await checkAll(`${at} potions hero`, '.sh-hero .shop-art');
+    }
+    if (SHOTS && vp.width === 1600) { await page.getByTestId('buy-shieldBig').hover(); await page.waitForTimeout(300); await page.screenshot({ path: `${SHOTS}/potions-detail.png` }); }
+    await page.keyboard.press('Escape');
+    // Vault: the cells and the upgrade card's safe.
+    await dbg(page, 'openPanel', 'vault');
+    await expect(page.getByTestId('vault-card')).toBeVisible();
+    await checkAll(`${at} vault cell`, '.vault-grid .shop-art');
+    await checkAll(`${at} vault hero`, '.vault-card .sh-hero .shop-art');
+    if (SHOTS && vp.width === 1600) { await page.waitForTimeout(300); await page.screenshot({ path: `${SHOTS}/vault-detail.png` }); }
+    await page.keyboard.press('Escape');
+  }
+  expect(bad, bad.join('\n')).toEqual([]);
   expect(errors, errors.join('\n')).toEqual([]);
 });

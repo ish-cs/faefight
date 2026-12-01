@@ -169,7 +169,8 @@ export function tileView(item: ShopItem, me: PlayerState, ctx: TileCtx): TileVie
   return { item, action, price, priceText, mode, status, poor, badge, disabled: !action || !!status || poor };
 }
 
-export type Stat = { label: string; k: number; text: string };
+/** `k`: bar fill 0..1. `k0` (upgrades): what you have now; the bar shows k0 solid + the gain up to k lighter. */
+export type Stat = { label: string; k: number; text: string; k0?: number };
 const k = (v: number, max: number) => Math.max(0.04, Math.min(1, v / max));
 
 /** The detail panel's stat bars, from the real item params (bars scaled against the best in the category). */
@@ -226,9 +227,9 @@ export function statsOf(item: ShopItem, me: PlayerState, genLevel: number, hookR
     case 'genUpgrade': {
       const now = generatorSpec(genLevel), next = generatorSpec(Math.min(GENERATOR_MAX_LEVEL, genLevel + 1)), top = generatorSpec(GENERATOR_MAX_LEVEL);
       return [
-        { label: 'Income', k: k(next.rate, top.rate), text: genLevel >= GENERATOR_MAX_LEVEL ? `$${now.rate}/s` : `$${now.rate} → ${next.rate}/s` },
-        { label: 'Holds', k: k(next.cap, top.cap), text: `$${next.cap}` },
-        { label: 'Level', k: k(Math.min(GENERATOR_MAX_LEVEL, genLevel + 1), GENERATOR_MAX_LEVEL), text: `${genLevel} / ${GENERATOR_MAX_LEVEL}` },
+        { label: 'Income', k: k(next.rate, top.rate), k0: k(now.rate, top.rate), text: genLevel >= GENERATOR_MAX_LEVEL ? `$${now.rate}/s` : `$${now.rate} → ${next.rate}/s` },
+        { label: 'Holds', k: k(next.cap, top.cap), k0: k(now.cap, top.cap), text: `$${next.cap}` },
+        { label: 'Level', k: k(Math.min(GENERATOR_MAX_LEVEL, genLevel + 1), GENERATOR_MAX_LEVEL), k0: k(genLevel, GENERATOR_MAX_LEVEL), text: `${genLevel} / ${GENERATOR_MAX_LEVEL}` },
       ];
     }
     default: return [];

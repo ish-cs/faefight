@@ -61,6 +61,30 @@ const overlaps = (page: Page) => page.evaluate(([sels, overlay, banners, maxH]) 
   return out;
 }, [WIDGETS, OVERLAY, BANNERS, BANNER_MAX_H] as const);
 
+/**
+ * Inside an open panel: the footer's parts never overlap each other (the vault's long tip line vs its MORE button), and
+ * a line that doesn't fit ends in an ellipsis (block, overflow hidden, text-overflow) with the full text as its tooltip.
+ */
+const panelText = (page: Page) => page.evaluate(() => {
+  const out: { a: string; b: string; ar: number[]; br: number[] }[] = [];
+  const box = (r: DOMRect) => [r.left, r.top, r.width, r.height].map(Math.round);
+  for (const foot of document.querySelectorAll('.hud .panel.open :is(.sh-foot, .vault-foot)')) {
+    const kids = Array.from(foot.children).filter((k) => (k as HTMLElement).offsetWidth > 1 && getComputedStyle(k).display !== 'none');
+    for (let i = 0; i < kids.length; i++) for (let j = i + 1; j < kids.length; j++) {
+      const A = kids[i].getBoundingClientRect(), B = kids[j].getBoundingClientRect();
+      if (Math.min(A.right, B.right) - Math.max(A.left, B.left) > 1 && Math.min(A.bottom, B.bottom) - Math.max(A.top, B.top) > 1) out.push({ a: `panel foot .${kids[i].className}`, b: `.${kids[j].className}`, ar: box(A), br: box(B) });
+    }
+  }
+  for (const el of document.querySelectorAll<HTMLElement>('.hud .panel.open :is(.vault-foot .shop-info, .sh-detail .shop-info, .sh-hint)')) {
+    if (el.offsetWidth < 2 || el.scrollWidth <= el.clientWidth + 2) continue;
+    const cs = getComputedStyle(el);
+    const clean = cs.display === 'block' && cs.overflowX === 'hidden' && cs.textOverflow === 'ellipsis' && cs.whiteSpace === 'nowrap';
+    const tip = !el.classList.contains('shop-info') || el.title === el.textContent;
+    if (!clean || !tip) out.push({ a: `panel text .${el.className}`, b: `CLIPPED ${el.scrollWidth}>${el.clientWidth} (display ${cs.display}, text-overflow ${cs.textOverflow}, tooltip ${tip})`, ar: box(el.getBoundingClientRect()), br: [] });
+  }
+  return out;
+});
+
 test('HUD widgets never overlap and stay on screen, banners capped: playing, shop, potions, vault, build, dead, sudden death, spectating, cinematic; 5 sizes × HUD scale min/max', async ({ page }) => {
   test.setTimeout(300_000);
   await page.setViewportSize(VIEWPORTS[0]);
@@ -81,7 +105,7 @@ test('HUD widgets never overlap and stay on screen, banners capped: playing, sho
       await setScale(k);
       await page.waitForTimeout(250);
       if (SHOTS && (vp.width === 1024 || vp.width === 1046) && k === SCALES[SCALES.length - 1]) await page.screenshot({ path: `${SHOTS}/overlap-${state}-${vp.width}x${vp.height}-hud${k}.png` });
-      for (const h of (await overlaps(page)) as Hit[]) {
+      for (const h of [...(await overlaps(page)), ...(await panelText(page))] as Hit[]) {
         bad.push(`${state} @${vp.width}x${vp.height} hud ${k}: ${h.a} [${h.ar}] × ${h.b} [${h.br}]`);
       }
     }
@@ -102,6 +126,8 @@ test('HUD widgets never overlap and stay on screen, banners capped: playing, sho
   for (const kind of ['potions', 'vault'] as const) {
     await dbg(page, 'openPanel', kind);
     await expect(page.locator(`.hud .panel.open[data-kind="${kind}"]`)).toBeVisible();
+    // The vault's longest footer tip (the upgrade's): it must end in "…" with a tooltip, never run into MORE.
+    if (kind === 'vault') await page.getByTestId('vault-upgrade').hover();
     await check(kind);
     await page.keyboard.press('Escape');
     await expect(page.locator('.hud .panel.open')).toHaveCount(0);
