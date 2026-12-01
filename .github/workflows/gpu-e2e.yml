@@ -47,11 +47,14 @@ on:
         required: false
         default: ''
       runner:
-        description: macOS runner image
+        # Standard macos-15/26 runners expose only an 'Apple Paravirtual device': WebGPU initialises but the game's
+        # world draws black / hits Metal GPU timeouts (device lost) — validated 2026-12-01, not usable as a gate.
+        # macos-15-xlarge (M2 Pro, 8 GPU cores, hardware acceleration) is a PAID larger runner ($0.16/min): needs billing.
+        description: macOS runner image (standard images can't render the game; xlarge is paid)
         required: false
         default: macos-15
         type: choice
-        options: [macos-15, macos-26]
+        options: [macos-15, macos-26, macos-15-xlarge]
       build:
         description: Run vite build first (sanity check; the specs themselves use the vite dev server)
         required: false
