@@ -129,6 +129,10 @@ button, input { font-family: inherit; }
   --hud-scale: 1;
   --hud-auto: 1;
   --hud-k: calc(var(--hud-scale) * var(--hud-auto));
+  /* Room the top-right column (hud.css .tr) leaves above the bottom-right ammo cluster (px, at HUD scale). */
+  --hud-br-reserve: calc(150px * var(--hud-k));
+  /* Width each top corner column (cash / fps + minimap) keeps clear of the top-centre cluster. */
+  --hud-side-reserve: calc(290px * var(--hud-k));
   /* Distance from the screen edge, never inside a notch / rounded corner. */
   --hud-edge: 16px;
   --hud-top: max(var(--hud-edge), env(safe-area-inset-top, 0px));

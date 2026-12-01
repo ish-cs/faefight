@@ -28,6 +28,8 @@ export type SoundId =
   // Hooks for round-11 features (playSfx in api.ts). kind = Surface where it says so.
   | 'grappleFire' | 'grappleAttach' | 'grappleReel' | 'grappleRelease' | 'grappleSnap'
   | 'spikeArm' | 'spikeTrigger'
+  /** Sentry turret (world/turrets.ts): its shot, the lock-on beep ("turret spotted"; louder on you), being set down. */
+  | 'turretShot' | 'turretLock' | 'turretSet'
   | 'shellCasing' | 'ragdollThud'
   | 'dockCreak' | 'dockBreak'
   /** An island beacon shutting down (its owner is out of the game). */
@@ -347,6 +349,17 @@ export class SoundDirector {
           if (d.what === 'fired') out.push({ sound: 'spikeTrigger', pos: at, gain: 1 });
           else if (d.what === 'placed') out.push({ sound: 'spikeArm', pos: at, gain: 0.8 });
           else if (d.what === 'broken') out.push({ sound: 'destroyed', kind: 'metal', pos: at, gain: 0.6 });
+          break;
+        }
+        case 'turret': {
+          // Sentry turret: a dry mechanical shot, the lock-on beep (2D and louder when it locks on you), set down
+          // with servo whirr, broken like a metal piece going.
+          const at = (d.from ?? d.pos) as Vec3 | undefined;
+          if (!at) break;
+          if (d.what === 'shot') out.push({ sound: 'turretShot', pos: at, gain: 0.75 });
+          else if (d.what === 'lock') out.push(d.target === this.humanId ? { sound: 'turretLock', kind: 'me', pos: null, gain: 0.9, own: true } : { sound: 'turretLock', pos: at, gain: 0.45 });
+          else if (d.what === 'placed') out.push({ sound: 'turretSet', pos: at, gain: 0.8, own: d.by === this.humanId });
+          else if (d.what === 'broken') out.push({ sound: 'destroyed', kind: 'metal', pos: at, gain: 0.85 }, { sound: 'hazard', kind: 'clang', pos: at, gain: 0.6 });
           break;
         }
         case 'placed': {

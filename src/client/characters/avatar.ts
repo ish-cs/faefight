@@ -16,7 +16,7 @@ import { BODY_LOD, HAND_BONE, loadCharacters, makeBody, type Body, type Characte
 import { buildMuzzleFlash, buildWeapon } from './weapons';
 import { buildHeld, heldKind, type HeldKind } from './throwables';
 import { Ragdoll } from './ragdoll';
-import { revealShell } from './revealOutline';
+import { revealDebug, revealOn, revealShell, revealWarm } from './revealOutline';
 import { deathKick, ragdollBudget, RP, RP_COUNT } from './ragdollSim';
 
 const AIM_HOLD_S = 0.6; // keep the aim pose this long after a shot
@@ -345,7 +345,7 @@ export class Avatar {
     }
   }
 
-  /** Sudden-death reveal: outline this body through walls (revealOutline.ts). No-op when unchanged. */
+  /** Sudden-death reveal: this body's mask twin on (revealOutline.ts: an outline through walls). No-op when unchanged. */
   reveal(on: boolean) {
     if (this.revealOn === on) return;
     this.revealOn = on;
@@ -380,7 +380,7 @@ export class Avatar {
       m.frustumCulled = true;
     }
     // Built up front (hidden) so the loading warm-up compiles the outline shader, not the first sudden-death frame.
-    for (const m of body.lods) this.shells.push(revealShell(m as THREE.SkinnedMesh, color));
+    for (const m of body.lods) this.shells.push(revealShell(m as THREE.SkinnedMesh));
 
     this.mixer = new THREE.AnimationMixer(model);
     for (const [name, clip] of assets.clips) this.actions.set(name, this.mixer.clipAction(clip));
@@ -779,6 +779,8 @@ export class Avatar {
 }
 
 /** Owns every player's avatar; render.ts feeds it snapshots each frame. */
+const _hitSrc = new THREE.Vector3();
+
 export class CharacterSystem {
   private avatars = new Map<number, Avatar>();
   /** Whether smoke hides a player standing at `feet` from the camera: their tags go too (they'd show through it). */
@@ -843,6 +845,9 @@ export class CharacterSystem {
     return this.avatars.get(id)?.handPoint(out) ?? null;
   }
 
+  /** Where a hit came from when that isn't the attacker's avatar (a turret's muzzle); set by the renderer. */
+  hitSource: ((e: MatchEvent) => Vec3 | null) | null = null;
+
   onEvent(e: MatchEvent) {
     const now = performance.now();
     // echo = the host confirming a shot we already showed (client shot prediction): animated once.
@@ -850,7 +855,10 @@ export class CharacterSystem {
     else if (e.type === 'hit') {
       const shooter = this.avatars.get(e.data.by as number);
       const d = e.data as { pos?: Vec3; part?: string; weapon?: string };
-      this.avatars.get(e.data.target as number)?.onHit(now, Number(e.data.amount) || 0, shooter ? shooter.group.position : null, d);
+      // A sentry turret's hit comes from the turret, not from its owner (who may be anywhere).
+      const src = d.weapon === 'turret' ? this.hitSource?.(e) ?? null : null;
+      const from = src ? _hitSrc.set(src.x, src.y, src.z) : shooter ? shooter.group.position : null;
+      this.avatars.get(e.data.target as number)?.onHit(now, Number(e.data.amount) || 0, from, d);
     } else if (e.type === 'explosion') {
       const pos = e.data.pos as Vec3 | undefined;
       if (!pos) return;
@@ -903,6 +911,7 @@ export class CharacterSystem {
     const fov = cam && (cam as THREE.PerspectiveCamera).isPerspectiveCamera ? (cam as THREE.PerspectiveCamera).fov : 70;
     const farAt = this.farM * (TAN_35 / Math.tan(THREE.MathUtils.degToRad(fov) / 2));
     let nFar = 0;
+    revealOn.value = (reveal?.size && !revealDebug.off) || revealWarm.on ? 1 : 0;
     for (const p of players) {
       // Not perceivable (interest management): keep the avatar, just don't show it — rebuilding a skinned
       // model each time someone steps round a corner is a frame hitch.

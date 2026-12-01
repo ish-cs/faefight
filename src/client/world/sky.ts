@@ -11,6 +11,7 @@ import { cascadeToRefresh, type CascadeCacheState, nearCascadeDue, newCacheState
 import { buildPipeline, grade, type PostOptions, sunScreen, upscaleInput } from './post';
 import { lightU } from './lightUniforms';
 import { beginBatchCullFrame } from './batchCull';
+import { setRevealPixelRatio } from '../characters/revealOutline';
 
 export type Quality = 'low' | 'high' | 'ultra';
 const QUALITIES: Quality[] = ['low', 'high', 'ultra'];
@@ -101,6 +102,8 @@ export class SkyLighting {
   private pipeline: THREE.RenderPipeline | null = null;
   /** Main lit-scene pass of the post chain (render target + MRT + context every world material compiles for). */
   scenePass: THREE.PassNode | null = null;
+  /** The sudden-death outline's mask pass (characters/revealOutline.ts). */
+  revealMask: THREE.PassNode | null = null;
   private sunTmp = new THREE.Vector3();
   private dome: SkyMesh;
 
@@ -209,10 +212,12 @@ export class SkyLighting {
     // upscaling: dynamic resolution scales the scene's input resolution only; the output (and TAAU's history) keep
     // their size, so a governor step never reallocates output targets or restarts accumulation
     this.gpu.setPixelRatio(Math.min(2, Math.max(0.5, base * this.resScale * (t ? 1 : this.dynScale))));
+    setRevealPixelRatio(this.gpu.getPixelRatio()); // outline width: constant in CSS px
     if (t && this.scenePass) {
       const s = t.scale * this.dynScale;
       upscaleInput.value = s;
       this.scenePass.setResolutionScale(s);
+      this.revealMask?.setResolutionScale(s);
       this.bloomPass?.setResolutionScale(0.5 * s);
       this.applyAoBudget();
     }
@@ -250,6 +255,7 @@ export class SkyLighting {
     this.upscale = opts.upscale ?? null;
     this.pipeline = built.pipe;
     this.scenePass = built.scenePass;
+    this.revealMask = built.revealMask;
     this.aoPass = built.aoPass;
     this.bloomPass = built.bloomPass;
     this.applyPixelRatio(); // TAAU input scale onto the new scene pass

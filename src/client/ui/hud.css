@@ -336,8 +336,7 @@
 .hud .br { bottom: var(--hud-bottom); right: var(--hud-right); transform: scale(var(--hud-k)); transform-origin: 100% 100%; }
 .hud .tc { top: calc(var(--hud-top) - 4px); transform: translateX(-50%) scale(var(--hud-k)); transform-origin: 50% 0; }
 .hud .hotbar { bottom: var(--hud-bottom); transform: translateX(-50%) scale(var(--hud-k)); transform-origin: 50% 100%; }
-.hud .killfeed { top: calc(var(--hud-top) + 40px * var(--hud-k)); right: var(--hud-right); transform: scale(var(--hud-k)); transform-origin: 100% 0; }
-.hud .fps { top: var(--hud-top); right: var(--hud-right); transform: scale(var(--hud-k)); transform-origin: 100% 0; }
+.hud .tr { top: var(--hud-top); right: var(--hud-right); transform: scale(var(--hud-k)); transform-origin: 100% 0; }
 .hud .prompt { transform: translateX(-50%) scale(var(--hud-k)); transform-origin: 50% 0; }
 
 /* ---- hierarchy: HP and ammo lead; cash is a secondary read ---- */
@@ -424,3 +423,106 @@
   .hud .panel.open, .hud .feed-item, .hud .sealed-banner, .hud .hp.low .hp-text::before { animation: none; }
   .hud .hotbar, .hud .stamina { transition: none; }
 }
+/* FPS cap reason beside the counter (menu / unfocused / browser throttle) */
+.hud .fps .fps-tag { margin-left: 6px; font-family: var(--ff-body); font-weight: 700; font-size: 11px; letter-spacing: 0.02em; color: var(--gold); }
+/* Browser frame-rate throttle hint (fpsHint.ts): above the pause menu so it can be dismissed there */
+.fps-hint { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 1001; width: min(440px, calc(100vw - 32px)); padding: 12px 40px 12px 14px;
+  font-family: var(--ff-body); font-size: 14px; line-height: 1.35; color: var(--c-text); background: var(--plate-strong); border-left: 3px solid var(--gold); border-radius: var(--r-sm); pointer-events: auto; }
+.fps-hint b { display: block; margin-bottom: 4px; font-family: var(--ff-display); font-weight: 800; font-size: 15px; letter-spacing: 0.04em; color: var(--gold); }
+.fps-hint button { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--c-text-dim); font-size: 18px; cursor: pointer; }
+.fps-hint button:hover { color: var(--c-text); background: rgba(255, 255, 255, 0.08); }
+
+/* ---- top-right column (hud.ts .tr): fps · ALIVE · net · minimap · bot brain · kill feed flow in one column, so they
+ * can never overlap; it stops above the bottom-right cluster (the kill feed, last, gives way first) ---- */
+.hud .tr {
+  position: absolute; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: none;
+  max-height: calc((100vh - var(--hud-top) - var(--hud-br-reserve)) / var(--hud-k)); overflow: hidden;
+  /* Never wider than the corner reserve (tokens.css --hud-side-reserve): the top-centre cluster and banners stop there. */
+  max-width: 280px;
+}
+.hud .tr > .killfeed, .hud .tr > .brain-panel { max-width: 100%; box-sizing: border-box; }
+.hud .tr > .killfeed > * { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.hud.hud .tr > * { position: static; inset: auto; transform: none; margin: 0; flex-shrink: 0; }
+.hud .tr > [hidden] { display: none !important; }
+.hud .tr > .fps { order: 0; }
+.hud .tr > .cine-alive { order: 1; }
+.hud .tr > .qol-net { order: 2; }
+.hud .tr > .minimap { order: 3; }
+.hud .tr > .brain-panel { order: 4; pointer-events: auto; }
+.hud .tr > .killfeed { order: 5; flex-shrink: 1; min-height: 0; overflow: hidden; }
+.hud .cine-alive { font-family: var(--ff-display); font-weight: 800; font-size: 14px; letter-spacing: 0.08em; padding: 5px 12px; background: var(--plate-strong); border-radius: var(--r-xs); }
+
+/* ---- minimap (minimap/minimap.ts): a round corner map, and the big whole-map view (G) ---- */
+.hud .minimap { border-radius: 50%; box-shadow: var(--sh-1); background: transparent; }
+.hud .minimap canvas { display: block; width: 100%; height: 100%; }
+.hud .minimap-big {
+  position: absolute; left: 50%; top: 50%; width: min(78vw, 82vh); height: min(78vw, 82vh); transform: translate(-50%, -50%);
+  display: flex; flex-direction: column; gap: 6px; padding: 12px; background: var(--plate-strong); border-radius: var(--r-sm, 6px); pointer-events: none; z-index: 4;
+}
+.hud .minimap-big[hidden] { display: none; }
+.hud .minimap-big-title { font-family: var(--ff-display); font-weight: 800; font-size: 14px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--c-text-dim); }
+.hud .minimap-big canvas { flex: 1; min-height: 0; width: 100%; display: block; }
+
+/* The top-centre cluster (compass, seal chips) stops short of the corner columns: the chips wrap instead of
+ * running under the cash (top-left) or the fps / minimap column (top-right). */
+.hud .tc { max-width: max(calc((100vw - 2 * (var(--hud-right) + var(--hud-side-reserve))) / var(--hud-k)), calc(min(100vw - 2 * var(--hud-right), 300px) / var(--hud-k))); }
+.hud .seals { flex-wrap: wrap; justify-content: center; }
+
+/* =============================================================================================
+ * Layout regions: nothing on the HUD overlaps (tests/e2e/hudOverlap.spec.ts checks every widget pair).
+ *  - top-left cluster (.tl) · top-right column (.tr, above) · top-centre column (.tstack, below);
+ *  - bottom: vitals (.bl) and ammo (.br) in the corners, the hotbar between them, then chat / captions / hints
+ *    stacked above whatever is under them by ui/hudLayout.ts (it only sets `bottom`, `max-width` and .compact).
+ * =========================================================================================== */
+
+/* ---- top-centre column (hud.ts topStack): timer / compass / seal chips, then every top-centre call-out under it ----
+ * One flex column, scaled from its top centre, never wider than the room between the corner columns: a call-out
+ * wraps rather than running under the cash or the minimap, and two call-outs stack instead of landing on each other. */
+.hud .tstack {
+  /* The room between the corner columns, but never under 300 px (or the window less its margins): in a very narrow
+   * window the column may reach under a corner column, which beats a call-out clipped off both screen edges. */
+  --ts-w: max(calc((100vw - 2 * (var(--hud-right) + var(--hud-side-reserve))) / var(--hud-k)), calc(min(100vw - 2 * var(--hud-right), 300px) / var(--hud-k)));
+  position: absolute; top: calc(var(--hud-top) - 4px); left: 50%; width: max-content; max-width: var(--ts-w);
+  transform: translateX(-50%) scale(var(--hud-k)); transform-origin: 50% 0;
+  display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none;
+}
+.hud.hud .tstack > * { position: static; inset: auto; transform: none; margin: 0; max-width: 100%; box-sizing: border-box; flex-shrink: 0; text-align: center; overflow-wrap: anywhere; }
+.hud .tstack > .tc { order: 0; }
+.hud .tstack > .sealed-banner { order: 1; }
+.hud .tstack > .storm-warn { order: 2; }
+.hud .tstack > .qol-doors { order: 3; white-space: normal; justify-content: center; }
+.hud .tstack > .qol-reopened { order: 4; }
+.hud .tstack > .spectate-banner { order: 5; white-space: normal; z-index: auto; }
+.hud .tstack > .elim-banner { order: 6; }
+/* In the column the call-outs animate in place: no centring translate, and they only shrink (a pulse that grew would
+ * touch its neighbours). */
+.hud .tstack > .sealed-banner { animation-name: ui-alarm-col; }
+@keyframes ui-alarm-col { 50% { transform: scale(0.97); } }
+.hud .tstack > .elim-banner { animation-name: elim-pop-col; }
+@keyframes elim-pop-col { from { transform: scale(0.85); opacity: 0; } to { transform: none; opacity: 1; } }
+.hud .tstack > .qol-reopened { animation-name: qol-in-col; }
+@keyframes qol-in-col { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: none; } }
+/* Narrow column: the stencil call-outs size down to keep to one or two lines (their natural size from ~1400 px wide). */
+.hud .tstack > .sealed-banner:not(.outside) { font-size: clamp(24px, calc((var(--ts-w) - 60px) / 13), 42px); }
+.hud .tstack .storm-warn-seal { font-size: clamp(20px, calc((var(--ts-w) - 80px) / 12), 30px); }
+.hud .tstack > .spectate-banner { font-size: clamp(14px, calc((var(--ts-w) - 40px) / 28), 17px); }
+/* The compass gives way first when the column is narrow (qol/hudExtras.ts maps its ±100° onto whatever width it gets). */
+.hud .tstack .qol-compass { max-width: 100%; }
+
+/* ---- centre-screen banners (respawn countdown, death recap): sized to their content, never a stretched panel ----
+ * Both edges are never set at once (hudLayout.ts clears the other role's offset), and as a backstop the box is capped:
+ * at most the window width less the margins and 35% of its height (hudOverlap checks the cap). */
+.hud .center-msg { box-sizing: border-box; height: auto; max-width: min(720px, calc(100vw - 2 * var(--hud-edge))); max-height: 35vh; overflow: hidden; text-align: center; }
+.hud .center-msg:not(.small) { bottom: auto; }
+.hud .center-msg.small { top: auto; }
+.hud .qol-recap { box-sizing: border-box; max-width: min(340px, calc(100vw - 2 * var(--hud-edge))); max-height: 35vh; overflow: hidden; }
+
+/* ---- bottom centre: the compact hotbar (hudLayout.ts sets .compact when the full bar would touch the corners) ---- */
+.hud .hotbar { transform: translateX(-50%) scale(calc(var(--hud-k) * var(--hb-fit, 1))); }
+.hud .hotbar.compact .hb-slot { width: 60px; }
+.hud .hotbar.compact .hb-slot.empty { width: 26px; padding: 0; }
+.hud .hotbar.compact .hb-slot.empty .hb-key { left: 50%; transform: translateX(-50%); }
+
+/* ---- chat: bottom-left, above the vitals (hudLayout.ts lifts it); faded lines stop taking room until you type ---- */
+.chat { width: min(380px, 30vw); min-width: min(260px, calc(100vw - 36px)); }
+.chat:not(.typing) .chat-line.gone { display: none; }

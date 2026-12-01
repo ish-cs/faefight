@@ -1,0 +1,152 @@
+import { expect, test, type Page } from '@playwright/test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { NEEDS_GPU, ON_CI } from './gpu';
+
+test.skip(ON_CI, NEEDS_GPU);
+
+// HUD elements never overlap: in each match state, at five window sizes (incl. tall/narrow 1046×1734) and the smallest /
+// largest HUD scale, the boxes of every visible HUD widget are pairwise disjoint (modal panels excepted), every widget
+// is fully inside the window, and centre/top banners stay under 35% of its height. Fps counter on (the default).
+const SHOTS = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.E2E_SHOTS;
+
+const dbg = <T>(page: Page, fn: string, ...args: unknown[]) =>
+  page.evaluate(([f, a]) => (window as unknown as { __faefight: Record<string, (...x: unknown[]) => unknown> }).__faefight[f as string](...(a as unknown[])) as T, [fn, args] as const);
+
+/** Every HUD widget the player can see at once. Containers and their own children are never compared. */
+const WIDGETS = [
+  '.hud .tl', '.hud .bl', '.hud .br', '.hud .tc', '.hud .hotbar', '.hud .fps', '.hud .fps-detail', '.hud .killfeed', '.hud .qol-net',
+  '.hud .minimap', '.cine-alive', '.cine-l3 .cine-card', '.cine-hint', '.spectate-banner', '.hud .storm-warn', '.hud .storm-warn-seal',
+  '.hud .sealed-banner', '.hud .elim-banner', '.hud .brain-panel', '.qol-compass', '.chat', '.toast', '.ui-toast', '.hud .center-msg',
+  '.hud .prompt', '.hud .watch-tag', '.hud .qol-doors', '.hud .qol-reopened', '.hud .qol-recap', '.click-hint', '.commentary-caption',
+  '.commentary-status', '.hud .qol-killcam', '.hud .panel',
+];
+/**
+ * Intentional overlays, never compared: a modal panel (shop / potions / vault) sits over the play area by design and
+ * takes the input while it is open; the HUD under it is not meant to be read until it closes.
+ */
+const OVERLAY = ['.hud .panel'];
+// 1046×1734: the user's tall, narrow window (r2 bug: a stretched respawn panel pushed the death recap off screen).
+const VIEWPORTS = [{ width: 1280, height: 720 }, { width: 1920, height: 1080 }, { width: 1024, height: 768 }, { width: 1046, height: 1734 }, { width: 1100, height: 700 }];
+/** Centre / top call-outs: sized to their content, never taller than this share of the window. */
+const BANNERS = ['.hud .center-msg', '.hud .qol-recap', '.spectate-banner', '.hud .elim-banner', '.hud .sealed-banner', '.hud .storm-warn', '.hud .storm-warn-seal', '.hud .qol-reopened', '.hud .qol-doors'];
+const BANNER_MAX_H = 0.35;
+const SCALES = [0.75, 1.25];
+
+type Hit = { a: string; b: string; ar: number[]; br: number[] };
+
+const overlaps = (page: Page) => page.evaluate(([sels, overlay, banners, maxH]) => {
+  const vis: { sel: string; el: Element; r: DOMRect }[] = [];
+  for (const sel of sels) for (const el of document.querySelectorAll(sel)) {
+    const e = el as HTMLElement & { checkVisibility?: (o: object) => boolean };
+    if (e.checkVisibility && !e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true, opacityProperty: true, visibilityProperty: true })) continue;
+    const r = e.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) continue;
+    vis.push({ sel, el, r });
+  }
+  const out: { a: string; b: string; ar: number[]; br: number[] }[] = [];
+  // Every visible widget is fully on screen (1 px slack for subpixel edges); a banner is never taller than its cap.
+  for (const { sel, el, r } of vis) {
+    const box = [r.left, r.top, r.width, r.height].map(Math.round);
+    if (r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1) out.push({ a: sel, b: 'VIEWPORT', ar: box, br: [0, 0, innerWidth, innerHeight] });
+    if (banners.includes(sel) && r.height > maxH * innerHeight) out.push({ a: sel, b: `BANNER CAP ${Math.round(maxH * 100)}% height`, ar: box, br: [0, 0, innerWidth, innerHeight] });
+    // Text spilling out of its own box (a word wider than a squeezed column) is clipped on screen even when the box fits.
+    if ((banners.includes(sel) || sel === '.hud .tc') && el instanceof HTMLElement && el.scrollWidth > el.clientWidth + 2) out.push({ a: sel, b: `BANNER TEXT OVERFLOW ${el.scrollWidth}>${el.clientWidth}`, ar: box, br: [0, 0, innerWidth, innerHeight] });
+  }
+  for (let i = 0; i < vis.length; i++) for (let j = i + 1; j < vis.length; j++) {
+    const A = vis[i], B = vis[j];
+    if (A.el.contains(B.el) || B.el.contains(A.el) || overlay.includes(A.sel) || overlay.includes(B.sel)) continue;
+    const ix = Math.min(A.r.right, B.r.right) - Math.max(A.r.left, B.r.left), iy = Math.min(A.r.bottom, B.r.bottom) - Math.max(A.r.top, B.r.top);
+    if (ix > 1 && iy > 1) out.push({ a: A.sel, b: B.sel, ar: [A.r.left, A.r.top, A.r.width, A.r.height].map(Math.round), br: [B.r.left, B.r.top, B.r.width, B.r.height].map(Math.round) });
+  }
+  return out;
+}, [WIDGETS, OVERLAY, BANNERS, BANNER_MAX_H] as const);
+
+test('HUD widgets never overlap and stay on screen, banners capped: playing, shop, build, dead, sudden death, spectating, cinematic; 5 sizes × HUD scale min/max', async ({ page }) => {
+  test.setTimeout(300_000);
+  await page.setViewportSize(VIEWPORTS[0]);
+  await page.goto('/?debug=1&bots=7');
+  await page.getByTestId('play-easy').click();
+  await expect(page.getByTestId('cash')).toHaveText(/\$\d+/, { timeout: 60_000 });
+  await expect(page.getByTestId('fps')).toBeVisible();
+  // Keys reach the game only once the loading screen (shader warm-up) has gone.
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __faefight: { input: { enabled: boolean } } }).__faefight.input.enabled), { timeout: 60_000 }).toBe(true);
+  await page.locator('canvas.game').focus();
+  const humanId = await dbg<number>(page, 'humanId');
+  const setScale = (k: number) => page.evaluate((x) => (window as unknown as { __faefight: { updateSettings(f: (d: { gameplay: { hudScale: number } }) => void): void } }).__faefight.updateSettings((d) => { d.gameplay.hudScale = x; }), k);
+
+  const bad: string[] = [];
+  const check = async (state: string) => {
+    for (const vp of VIEWPORTS) for (const k of SCALES) {
+      await page.setViewportSize(vp);
+      await setScale(k);
+      await page.waitForTimeout(250);
+      if (SHOTS && (vp.width === 1024 || vp.width === 1046) && k === SCALES[SCALES.length - 1]) await page.screenshot({ path: `${SHOTS}/overlap-${state}-${vp.width}x${vp.height}-hud${k}.png` });
+      for (const h of (await overlaps(page)) as Hit[]) {
+        bad.push(`${state} @${vp.width}x${vp.height} hud ${k}: ${h.a} [${h.ar}] × ${h.b} [${h.br}]`);
+      }
+    }
+    await page.setViewportSize(VIEWPORTS[0]);
+    await setScale(1);
+    await page.waitForTimeout(250);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/overlap-${state}.png` });
+  };
+
+  await check('playing');
+  await dbg(page, 'openShop');
+  await expect(page.locator('.hud .panel')).toBeVisible();
+  await check('shop');
+  await page.keyboard.press('Escape');
+  await page.locator('canvas.game').focus();
+
+  // Dead while a build piece is selected (the respawn countdown must not keep the build hint's look or offsets), then
+  // the build hint again after the respawn (it must not keep the countdown's offset: both used to stretch the box).
+  type Snap = { players: { id: number; alive: boolean; hotbar: string[] }[] };
+  const me = async () => (await dbg<Snap>(page, 'snapshot')).players.find((p) => p.id === humanId)!;
+  await dbg(page, 'give', { pieces: { wood: 3 } });
+  await expect.poll(async () => (await me()).hotbar.indexOf('wood'), { timeout: 10_000 }).toBeGreaterThanOrEqual(0);
+  const woodKey = `Digit${(await me()).hotbar.indexOf('wood') + 1}`;
+  await page.keyboard.press(woodKey);
+  await expect(page.locator('.hud .center-msg.small')).toBeVisible({ timeout: 10_000 });
+  await check('build');
+  await dbg(page, 'kill', humanId);
+  await page.waitForTimeout(800);
+  await expect(page.locator('.hud .center-msg')).toContainText(/respawn/i);
+  await expect(page.getByTestId('death-recap')).toBeVisible();
+  await check('dead');
+  // Very narrow windows (and big browser zoom): overlaps between the corner clusters are allowed there, but the top
+  // column (controls hint, respawn banner, death recap) stays fully on screen and wraps instead of being clipped.
+  for (const vp of [{ width: 640, height: 1000 }, { width: 800, height: 1300 }]) for (const k of SCALES) {
+    await page.setViewportSize(vp);
+    await setScale(k);
+    await page.waitForTimeout(250);
+    for (const h of (await overlaps(page)) as Hit[]) if (h.b === 'VIEWPORT' || h.b.startsWith('BANNER')) bad.push(`dead-narrow @${vp.width}x${vp.height} hud ${k}: ${h.a} [${h.ar}] × ${h.b}`);
+  }
+  await page.setViewportSize(VIEWPORTS[0]);
+  await setScale(1);
+  await expect.poll(async () => (await me()).alive, { timeout: 30_000 }).toBe(true);
+  await page.locator('canvas.game').focus();
+  if (!(await page.locator('.hud .center-msg.small').isVisible())) await page.keyboard.press(woodKey);
+  await expect(page.locator('.hud .center-msg.small')).toBeVisible({ timeout: 10_000 });
+  await check('build-after-respawn');
+  await page.keyboard.press(woodKey === 'Digit1' ? 'Digit2' : 'Digit1');
+
+  await dbg(page, 'time', 899.5);
+  await expect(page.getByTestId('storm-warn')).toBeVisible({ timeout: 10_000 });
+  await check('sudden-death');
+
+  await page.locator('canvas.game').focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('/spectate');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => dbg<number>(page, 'humanId'), { timeout: 15_000 }).toBe(0);
+  await page.keyboard.press('Digit2');
+  await page.waitForTimeout(600);
+  await check('spectating');
+  await page.keyboard.press('KeyN');
+  await expect(page.getByTestId('cinematic-alive')).toBeVisible({ timeout: 10_000 });
+  await check('cinematic');
+
+  mkdirSync('test-results', { recursive: true });
+  writeFileSync('test-results/hud-overlap.json', JSON.stringify(bad, null, 1));
+  expect(bad, bad.join('\n')).toEqual([]);
+});

@@ -36,6 +36,8 @@ import { buildWater, type Ocean } from './water';
 
 /** Many-cluster maps: building pieces are instanced per grid cell of this size (m) so whole cells cull (pieces.ts). */
 const PIECE_CELL_M = 128;
+/** ?bundle=1: the static render bundle on every preset, ultra on mains too (A/B; world.applyBundle) */
+const FORCE_BUNDLE = typeof location !== 'undefined' && /[?&]bundle=1\b/.test(location.search);
 
 export { pieceGeometry } from './pieces';
 export type { Quality } from './sky';
@@ -315,13 +317,13 @@ export class World {
   powerSaver = false;
   private bundleOn = true;
   /**
-   * The static render bundle (islands.ts) cuts main-thread submit cost but draws its map-wide meshes before the
-   * opaque list, so their pixels can't be early-z rejected under near objects: on ultra at 2× DPR (GPU-bound when
-   * plugged in) that cost ~5 % GPU-done fps at some views. So: on for low/high and whenever the power saver runs
-   * (battery: CPU-bound); off for ultra on mains. Off = the bundle group is drawn as a plain, culled group.
+   * The static render bundle (islands.ts, bundleSubmit.ts) cuts main-thread submit cost. On for low/high and whenever
+   * the power saver runs (battery: CPU-bound); off for ultra on mains (= drawn as a plain, culled group). Ultra 2× DPR
+   * is GPU-bound: with the bundle's lower CPU cost the frame queue fills (refresh.ts FrameQueue, vsync off) and >50 ms
+   * frame gaps went from ~18 to ~58 per run (perfMatch vs main, 6 quiet rounds) for +4 % fps. ?bundle=1: on everywhere.
    */
   private applyBundle() {
-    const want = this.sky.quality !== 'ultra' || this.powerSaver;
+    const want = this.sky.quality !== 'ultra' || this.powerSaver || FORCE_BUNDLE;
     if (want === this.bundleOn || !this.islands) return;
     this.bundleOn = want;
     for (const o of this.islands.children) if ((o as THREE.BundleGroup).type === 'BundleGroup') {

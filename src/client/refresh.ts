@@ -105,3 +105,45 @@ if (typeof requestAnimationFrame !== 'undefined') {
   };
   requestAnimationFrame(tick);
 }
+
+/**
+ * Browser / OS frame-rate throttle (fps30 diagnosis, faefight-ops/fps30/diagnosis.md). Chrome's Energy Saver (Settings →
+ * Performance; "when unplugged" or "battery ≤ 20%") delivers rAF at a rock-steady 30 Hz whatever the display and the
+ * game ask for: measured 33.3 ms ± 1 on a 120 Hz ProMotion Mac, main thread 4 ms, GPU idle. The game can't lift it,
+ * only tell the player. Signature, over THROTTLE.windows consecutive windows of rAF intervals (raw rAF callbacks, not
+ * drawn frames: the game's own caps skip callbacks, they don't slow them) taken while the loop wants more than 30 fps:
+ * a median of ~33 ms with a tight spread and light main-thread work. A GPU-bound game wobbles (and the governor sheds
+ * load); a throttle doesn't. Clears once rAF runs well above 30 Hz. Pure (main.ts feeds it).
+ */
+export const THROTTLE = { window: 90, windows: 3, medLo: 31, medHi: 36, p10: 29, p90: 38, maxWorkMs: 12, clearMs: 25, hz: 30 };
+
+export class RafThrottle {
+  throttled = false;
+  private iv: number[] = [];
+  private work: number[] = [];
+  private hits = 0;
+  /** the last full window (debug / diagnosis): median, p10, p90 interval ms and median main-thread ms */
+  last = { med: 0, p10: 0, p90: 0, work: 0 };
+
+  /**
+   * One rAF callback: `ms` since the previous one, `workMs` main-thread time of the last drawn frame, `active` = the loop
+   * wants more than 30 fps now (focused, visible, no menu, effective cap above 30). Returns true when `throttled` changed.
+   */
+  frame(ms: number, workMs: number, active: boolean): boolean {
+    if (!active || !(ms > 0) || ms > 250) { this.iv.length = 0; this.work.length = 0; if (!active) this.hits = 0; return false; }
+    this.iv.push(ms);
+    this.work.push(workMs);
+    if (this.iv.length < THROTTLE.window) return false;
+    const s = [...this.iv].sort((a, b) => a - b), w = [...this.work].sort((a, b) => a - b);
+    this.iv.length = 0; this.work.length = 0;
+    const q = (k: number) => s[Math.floor(s.length * k)];
+    const med = q(0.5), wMed = w[w.length >> 1];
+    this.last = { med, p10: q(0.1), p90: q(0.9), work: wMed };
+    const was = this.throttled;
+    if (med < THROTTLE.clearMs) { this.hits = 0; this.throttled = false; }
+    else if (med >= THROTTLE.medLo && med <= THROTTLE.medHi && q(0.1) >= THROTTLE.p10 && q(0.9) <= THROTTLE.p90 && wMed < THROTTLE.maxWorkMs) {
+      if (++this.hits >= THROTTLE.windows) this.throttled = true;
+    } else this.hits = 0;
+    return this.throttled !== was;
+  }
+}

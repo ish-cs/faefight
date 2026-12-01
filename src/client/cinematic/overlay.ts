@@ -23,7 +23,8 @@ export class CinematicOverlay {
   private alive = document.createElement('div');
   private last = 0;
 
-  constructor(parent: HTMLElement) {
+  /** `aliveParent`: where the ALIVE count goes (the HUD's top-right column, so it stacks under the fps counter). */
+  constructor(parent: HTMLElement, aliveParent: HTMLElement = parent) {
     this.root.className = 'cine-l3';
     this.root.dataset.testid = 'cinematic-overlay';
     this.root.hidden = true;
@@ -45,11 +46,13 @@ export class CinematicOverlay {
     const hint = document.createElement('div');
     hint.className = 'cine-hint';
     hint.textContent = 'CINEMATIC · N or Esc to exit';
-    this.root.append(card, this.alive, hint);
+    this.alive.hidden = true;
+    this.root.append(card, hint);
     parent.append(this.root);
+    aliveParent.append(this.alive);
   }
 
-  show(on: boolean) { this.root.hidden = !on; }
+  show(on: boolean) { this.root.hidden = !on; this.alive.hidden = !on; }
 
   update(now: number, p: OverlayPlayer | undefined, reason: ShotReason | undefined, alive: number) {
     if (now - this.last < 200) return;
@@ -65,7 +68,7 @@ export class CinematicOverlay {
     set(this.info, p.alive ? `${Math.ceil(p.hp)} HP${p.shield > 0 ? ` · ${Math.ceil(p.shield)} shield` : ''} · ${w} · ${p.kills} kill${p.kills === 1 ? '' : 's'}` : 'DOWN');
   }
 
-  destroy() { this.root.remove(); }
+  destroy() { this.root.remove(); this.alive.remove(); }
 }
 
 function set(el: HTMLElement, text: string) { if (el.textContent !== text) el.textContent = text; }

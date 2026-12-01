@@ -1,6 +1,6 @@
 import { BUILD } from '../sim/constants';
 import { HOTBAR_SIZE, isGunItem, isPieceItem, isPotionItem } from '../sim/hotbar';
-import type { HotbarItem, PieceKind, PlayerInput, TrapRequest, UtilityKind } from '../sim/types';
+import type { HotbarItem, PieceKind, PlayerInput, TrapRequest, TurretRequest, UtilityKind } from '../sim/types';
 import { AimLatch, effectiveButton, isCtrlCode, isMacPlatform, platformNav } from './aimInput';
 import { ClickGate } from './clickGate';
 import { RecoilRecovery } from './recoil';
@@ -49,6 +49,10 @@ export class InputController {
   trapReq: TrapRequest | null = null;
   /** Called when a click places a trap from `trapReq` (ghost pulse). */
   onTrapPlaced: (() => void) | null = null;
+  /** Holding a sentry turret: the validated spot under the crosshair (main sets it each frame), null when it can't go there. */
+  turretReq: TurretRequest | null = null;
+  /** Called when a click places a turret from `turretReq`. */
+  onTurretPlaced: (() => void) | null = null;
   /** Reorder mode: pointer released so hotbar slots can be dragged. */
   inventory = false;
   buildRot = 0;
@@ -314,6 +318,7 @@ export class InputController {
     if (this.held === 'grenade' || this.held === 'smoke' || this.held === 'flash') { this.charge.start(this.held, performance.now()); return; }
     if (this.held === 'charge') { this.oneShot.placeCharge = true; return; }
     if (this.held === 'trap') { if (this.trapReq) { this.oneShot.trap = this.trapReq; this.onTrapPlaced?.(); } return; }
+    if (this.held === 'turret') { if (this.turretReq) { this.oneShot.turret = this.turretReq; this.onTurretPlaced?.(); } return; }
     if (this.held === 'medkit') { this.oneShot.useMedkit = true; return; }
     if (isPotionItem(this.held)) { this.oneShot.drink = true; return; }
     if (this.held === 'grapple') { this.oneShot.grapple = true; return; } // fires, or lets go of the one that's out

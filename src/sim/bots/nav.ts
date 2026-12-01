@@ -1,5 +1,5 @@
 import * as dm from '../dmath';
-import { MAP, PIECES, PLAYER } from '../constants';
+import { MAP, PIECES, PLAYER, TURRET } from '../constants';
 import { MOVE } from '../movement';
 import { BARRIER } from '../barriers';
 import type { Box, Bunker, CenterIsland, Doorway, IslandLayout, StaticBox } from '../map';
@@ -407,6 +407,10 @@ export class Nav {
   /** Per node, the nodes a bridge from it can reach (same rule; ascending). */
   private adj: number[][] = [];
 
+  /** Enemy sentry turrets (positions) and the extra metres route() charges a bridge one covers (bot.noteTurrets). */
+  risk: Vec3[] = [];
+  riskM = 0;
+
   constructor(private readonly ttl = 0.5) {}
 
   /** Shared scans (view.navShare) older than this were made before my last invalidate(): not trusted by me. */
@@ -568,7 +572,7 @@ export class Nav {
       done[u] = true;
       for (const v of this.adj[u]) {
         if (done[v]) continue;
-        const w = d[u] + dist2D(this.nodeList[u].center, this.nodeList[v].center);
+        const w = d[u] + dist2D(this.nodeList[u].center, this.nodeList[v].center) + (this.risk.length ? this.laneRisk(u, v) : 0);
         if (w >= d[v] || !this.bridge(u, v)) continue;
         d[v] = w; prev[v] = u;
       }
@@ -577,6 +581,17 @@ export class Nav {
     const path = [b];
     while (path[0] !== a) path.unshift(prev[path[0]]);
     return path;
+  }
+
+  /** Extra cost of walking the bridge u-v: riskM per enemy turret within reach of its deck (TURRET.range). */
+  private laneRisk(u: number, v: number): number {
+    const l = this.lane(u, v);
+    let r = 0;
+    for (const p of this.risk) {
+      const s = Math.max(0, Math.min(l.length, laneS(l, p)));
+      if (dist2D(laneAt(l, s), p) <= TURRET.range - 2) r += this.riskM;
+    }
+    return r;
   }
 
   /** Walking length of route(a, b) (centre to centre), or Infinity when there is none. */
@@ -749,7 +764,10 @@ export class Nav {
         }
       }
     } else {
-      l = this.nearestLane(dest);
+      // (Preferring a lane out of my island: a far island's lane runs right over the center island's own, and its tip
+      // past the center read as the center's lane left me with no way there (ci/turret-r2 mixed seed 267: a PRO
+      // bridging to the far island stood at home 70 s, its 'bridge' goal walking nowhere).)
+      l = this.nearestLane(dest, a);
       if (!l || (l.from !== a && l.to !== a)) return null;
       sTarget = laneS(l, dest);
     }

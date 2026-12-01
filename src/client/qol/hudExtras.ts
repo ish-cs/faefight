@@ -9,6 +9,7 @@ import { ammoWarning, slotAmmoState } from './combatQol';
 import { barX, headingDeg, relAngle, yawToward } from './compassMath';
 import { LinkHealth, pingLabel, type HostTick } from './netQuality';
 import { AlertHud } from './alertHud';
+import { turretSource } from '../world/turretLook';
 import type { Cue } from '../audio/events';
 import { RecapTracker, SOURCE_LABEL, type Recap } from './recap';
 import { awards, fmtLife, summaryOrder } from './summaryData';
@@ -34,14 +35,14 @@ const show = (e: HTMLElement, on: boolean) => { const d = on ? '' : 'none'; if (
 export const netStatus: { rtt: (number | null)[]; host: HostTick; online: boolean; isHost: boolean } = { rtt: [], host: 'ok', online: false, isHost: false };
 
 const SPAN = (100 * Math.PI) / 180; // ±100° visible
-const HALF_W = 230; // px (bar is 460 wide)
+const HALF_W = 230; // px (bar is 460 wide; narrower when the top-centre column is, see Compass.halfW)
 const DANGER_SEC = 3;
 /** Sudden-death reveal: at most this many rival markers on the compass (the nearest). */
 const SD_RIVALS = 8;
 
 /** `x` undefined = never placed yet (so the first place() always writes). */
 /** `v`: the value the label was last built from (teammate distance), so an unchanged label allocates nothing. */
-type Marker = { node: HTMLElement; label?: HTMLElement; x?: number | null; v?: number };
+type Marker = { node: HTMLElement; label?: HTMLElement; x?: number | null; v?: number; op?: string };
 
 class Compass {
   readonly root = el('div', 'qol-compass glass');
@@ -50,9 +51,12 @@ class Compass {
   private ticks: { node: HTMLElement; deg: number; x?: number | null }[] = [];
   private markers = new Map<string, Marker>();
   private danger: { from: { x: number; z: number }; at: number }[] = [];
+  /** Half the bar's width: the full ±100° always fits, even when a narrow window narrows the bar (ui/hud.css .tstack). */
+  private halfW = HALF_W;
 
   constructor() {
     this.root.dataset.testid = 'compass';
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => { const w = this.root.clientWidth; if (w > 0) this.halfW = w / 2; }).observe(this.root);
     for (let deg = 0; deg < 360; deg += 15) {
       const card = ({ 0: 'N', 90: 'E', 180: 'S', 270: 'W' } as Record<number, string>)[deg];
       const node = el('div', `qc-tick${card ? ' card' : deg % 45 === 0 ? ' mid' : ''}`, card ?? (deg % 45 === 0 ? String(deg) : ''));
@@ -93,7 +97,7 @@ class Compass {
   frame(yaw: number, me: { x: number; z: number } | null, snap: Snapshot | null, map: IslandLayout[], myIsland: number, nowMs: number, homeThreat = false) {
     setText(this.heading, String(headingDeg(yaw)).padStart(3, '0'));
     for (const t of this.ticks) {
-      this.place(t, barX(relAngle((-t.deg * Math.PI) / 180, yaw), SPAN, HALF_W));
+      this.place(t, barX(relAngle((-t.deg * Math.PI) / 180, yaw), SPAN, this.halfW));
       const under = t.x != null && Math.abs(t.x) < 14 && t.deg % 90 !== 0; // the caret covers a number; letters stay
       if (t.node.classList.contains('atcaret') !== under) t.node.classList.toggle('atcaret', under);
     }
@@ -102,7 +106,7 @@ class Compass {
     const at = (key: string, p: { x: number; z: number }) => {
       const m = this.markers.get(key)!;
       const d = Math.hypot(p.x - me.x, p.z - me.z);
-      this.place(m, d < 4 ? null : barX(relAngle(yawToward(me, p), yaw), SPAN, HALF_W));
+      this.place(m, d < 4 ? null : barX(relAngle(yawToward(me, p), yaw), SPAN, this.halfW));
       if (m.x != null && m.label) labelled.push({ m, d });
     };
     // Cluster maps (past 10 islands): only the islands of the cluster you're in (the nearest island's) get a marker,
@@ -190,8 +194,10 @@ class Compass {
       const m = this.marker(`danger${i}`, 'danger');
       const d = this.danger[i];
       if (!d) { this.place(m, null); continue; }
-      m.node.style.opacity = String(1 - (nowMs - d.at) / (DANGER_SEC * 1000));
-      this.place(m, barX(relAngle(yawToward(me, d.from), yaw), SPAN, HALF_W) ?? (relAngle(yawToward(me, d.from), yaw) > 0 ? HALF_W : -HALF_W));
+      // 5 % fade steps, written only when they change: a write per frame per marker restyled the HUD every frame.
+      const op = String(Math.round((1 - (nowMs - d.at) / (DANGER_SEC * 1000)) * 20) / 20);
+      if (m.op !== op) { m.op = op; m.node.style.opacity = op; }
+      this.place(m, barX(relAngle(yawToward(me, d.from), yaw), SPAN, this.halfW) ?? (relAngle(yawToward(me, d.from), yaw) > 0 ? this.halfW : -this.halfW));
     }
   }
 }
@@ -241,7 +247,7 @@ function recapCard(r: Recap): HTMLElement {
 
 const WEAPON_NAME: Record<string, string> = {
   fists: 'Fists', pistol: 'Pistol', smg: 'SMG', shotgun: 'Shotgun', rifle: 'Rifle', sniper: 'Sniper', rocket: 'Rocket', grenade: 'Grenade', charge: 'Breach charge',
-  barrel: 'Fuel barrel', propane: 'Propane tank', trap: 'Spike trap',
+  barrel: 'Fuel barrel', propane: 'Propane tank', trap: 'Spike trap', turret: 'Sentry turret',
 };
 const ITEM_NAME: Record<string, string> = {
   ...WEAPON_NAME, sandbags: 'Sandbags', wood: 'Wood', metal: 'Metal', steel: 'Steel', scaffold: 'Scaffold', ramp: 'Ramp', container: 'Container',
@@ -319,7 +325,8 @@ export class QolHud {
     show(this.net, false);
     const tc = hudRoot.querySelector('.tc');
     if (tc) tc.prepend(this.compass.root); else { console.warn('[qol] HUD top-centre not found; compass on its own'); hudRoot.append(this.compass.root); }
-    hudRoot.append(this.ammo, this.net);
+    hudRoot.append(this.ammo);
+    (hudRoot.querySelector('.tr') ?? hudRoot).append(this.net); // the top-right column (hud.ts), never over the fps / minimap
     this.alerts = new AlertHud(hudRoot, (c) => act.play(c));
     netStatus.online = opts.online;
     netStatus.isHost = opts.isHost;
@@ -347,6 +354,9 @@ export class QolHud {
     const me = s.players.find((p) => p.id === this.humanId);
     for (const e of s.events) {
       if (e.type !== 'hit' || e.data.target !== this.humanId || typeof e.data.by !== 'number' || e.data.by === this.humanId) continue;
+      // A sentry turret's hit: the compass points at the turret, not its owner.
+      const tu = e.data.weapon === 'turret' ? turretSource(s.turrets, e.data.turret) : null;
+      if (tu) { this.compass.hurtFrom(tu, now); continue; }
       const by = s.players.find((p) => p.id === e.data.by);
       if (by && !s.hidden?.includes(by.id)) this.compass.hurtFrom(by.pos, now);
     }

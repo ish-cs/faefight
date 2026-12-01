@@ -1,6 +1,7 @@
-import { displayRefresh, FrameQueue, frameBudgetMs } from './refresh';
+import { displayRefresh, FrameQueue, frameBudgetMs, RafThrottle, THROTTLE } from './refresh';
 import './style.css';
 import type { Intersection, Object3D } from 'three/webgpu';
+import { bundleOptions, bundleStats } from './bundleSubmit';
 import type { HostMsg, Slot, ViewExtras } from '../net/protocol';
 import { SnapshotDecoder, type NetSnapshot } from '../net/snapshotCodec';
 import { WireDecoder } from '../net/wire';
@@ -11,6 +12,7 @@ import { snapPlacement, validatePlacement, type Placement } from '../sim/buildin
 import { BuildAim, CLIENT_REACH, type AimOutcome } from './buildAim';
 import { GrappleMarker } from './grappleMarker';
 import { trapAim, validateTrap } from '../sim/traps';
+import { turretAim, validateTurret } from '../sim/turrets';
 import { DT, HEAD, LIFECYCLE, PLAYER, TICK_HZ, TRAP, WEAPONS } from '../sim/constants';
 import { spreadDeg } from '../sim/gunplay';
 import type { MoveCmd } from '../sim/movement';
@@ -81,12 +83,17 @@ import type { PracticeCmd } from '../sim/practice';
 import { PracticePanel } from './practicePanel';
 import { director } from './cinematic/director';
 import { CinematicOverlay } from './cinematic/overlay';
+import { Minimap } from './minimap/minimap';
+import { perfOff } from './world/perfFlags';
+import { mapBounds } from './minimap/model';
+import { InterestManager } from '../net/interest';
 import { EmoteWheel } from './emoteWheel';
 import { isWheelId, quipLines, type WheelId } from '../sim/emotes';
 // UI theme last: its tokens and skin win over style.css / qol.css / settings.css (docs/ui-style.md).
 import { setLeaveGuard } from './leaveGuard';
 import { probe, S } from './perfHud';
-import { PowerState, watchBattery } from './power';
+import { fpsCapTag, PowerState, watchBattery, WindowFocus } from './power';
+import { showFpsThrottleHint } from './fpsHint';
 import './ui/theme.css';
 import './ui/skin.css';
 import './ui/hud.css';
@@ -1237,6 +1244,8 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
   // lods/pbrStats come through the lazy render module: a static import would pull three.js onto the phone card.
   const { Renderer, lods, pbrStats, blurInfo } = mods.render, { ThirdPersonCamera } = mods.camera, { FirstPersonView } = mods.viewmodel;
   const { DamageFx } = mods.damageFx, { Hud } = mods.hud, { Spectator } = mods.spectator;
+  // the minimap bake uses three.js too: lazy, like render (a static import would pull three.js onto the phone card)
+  const { bakeTopDown, softwareRenderer } = mods.minimapBake;
   const offCharProgress = mods.characters.onCharacterProgress((f) => loading.progress('characters', f, 'Downloading characters'));
 
   const scope = new GameScope([app, document.body]);
@@ -1332,10 +1341,15 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
   };
   const offBattery = watchBattery((discharging) => { const was = power.saver; power.onBattery = discharging; if (power.saver !== was) applyPower(); });
   // menus / unfocused window: a low frame cap (hidden tabs get no rAF at all)
-  let focused = true;
-  const onBlur = () => { focused = false; }, onFocus = () => { focused = true; };
+  // (power.ts WindowFocus: input or pointer lock undo a blur whose focus event never came)
+  const winFocus = new WindowFocus();
+  const onBlur = () => winFocus.blur(), onFocus = () => winFocus.focus(), onInput = () => winFocus.input();
+  const onLock = () => { if (document.pointerLockElement) winFocus.input(); };
   window.addEventListener('blur', onBlur);
   window.addEventListener('focus', onFocus);
+  window.addEventListener('keydown', onInput, true);
+  window.addEventListener('pointerdown', onInput, true);
+  document.addEventListener('pointerlockchange', onLock);
   /** Shift + the FPS key (F3 / `): perf detail under the FPS counter (Settings → Video → Performance stats). */
   let perfDetail = settings.get().video.perfDetail || DEBUG, detailShown = false;
 
@@ -1372,7 +1386,7 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
       };
       mods.warmup.warmUp(renderer, loop, fpv, (f, label) => loading.progress('shaders', f, label))
         .catch((err) => console.warn('[loading] shader warm-up failed; continuing', err))
-        .finally(() => { warmed = true; warmLoop.paused = false; });
+        .finally(() => { warmed = true; warmLoop.paused = false; bakeMinimap(); });
     });
   }
   function reveal() {
@@ -1414,6 +1428,9 @@ const camFeel = new CamFeel();
   let trapAimOk: { ok: boolean; reason: string | null } | null = null;
   /** Last trap click (ms): the host's count lags a moment, so the ghost holds off briefly after placing. */
   let trapSentAt = -Infinity;
+  /** Holding a sentry turret: the same, for the turret ghost and its range ring. */
+  let turretAimOk: { ok: boolean; reason: string | null } | null = null;
+  let turretSentAt = -Infinity;
   /** Newest snapshot as received (not delayed by the interpolation buffer): busy state, pieces. */
   let latest: Snapshot | null = null;
   /** Own placements shown at once and reconciled with the host's pieces (buildPredict.ts); also paces placing. */
@@ -1559,6 +1576,7 @@ const camFeel = new CamFeel();
     },
   });
   input.onTrapPlaced = () => { trapSentAt = performance.now(); renderer.traps.setGhost(null); };
+  input.onTurretPlaced = () => { turretSentAt = performance.now(); renderer.turrets.setGhost(null); };
 
   const chat = new ChatUi(app, {
     send: (text) => {
@@ -1687,7 +1705,7 @@ const camFeel = new CamFeel();
     else settings.update((d) => { d.video.showFps = !d.video.showFps; });
   });
 
-  const spectator = new Spectator(app, renderer.camera, () => renderer.collidables, canvas, () => input.enabled);
+  const spectator = new Spectator(hud.topStack, renderer.camera, () => renderer.collidables, canvas, () => input.enabled);
   spectator.speed = loadPrefs().flySpeed;
   const bodyCam = new BodyCam();
   // The followed player was killed: once their killcam has played, follow whoever killed them (viewed.ts).
@@ -1710,7 +1728,37 @@ const camFeel = new CamFeel();
   // Cinematic mode: the broadcast director picks the action and frames it (cinematic/*.ts). Watch bots starts
   // in it; while spectating in any match N toggles it; Esc leaves it.
   const cineCam = new mods.cinematic.CinematicCamera(renderer.camera, () => renderer.collidables);
-  const cineOverlay = new CinematicOverlay(app);
+  const cineOverlay = new CinematicOverlay(app, hud.tr);
+  // Minimap (top-right column) + big map (G). Host / solo: its fog uses the same line-of-sight test the host's
+  // anti-ESP filter applies to remote players; a remote client trusts the host's `hidden` list instead.
+  const minimap = new Minimap(hud.tr, hud.root);
+  let minimapLos: InterestManager | null = null;
+  let minimapHome: number | null | undefined;
+  let minimapPiecesAt = -1;
+  const minimapFwd = new THREE.Vector3(), minimapAt = new THREE.Vector3();
+  // The ground under the minimap: a top-down bake of the real world, once per map, right after the shader warm-up (its
+  // pipelines are the scene pass's own, so this costs tens of ms, in small tasks). The schematic shows until it lands.
+  let minimapBakedFor: MapDef | null = null;
+  const bakeMinimap = () => {
+    const def = mapDef;
+    if (!def || minimapBakedFor === def || perfOff('nominibake')) return; // ?nominibake: schematic only (A/B)
+    minimapBakedFor = def;
+    if (softwareRenderer(renderer.gpu)) { console.info('[minimap] software renderer: keeping the schematic map (no bake)'); return; }
+    // the map plus a margin of sea (the corner map centred on you at the edge looks past the islands)
+    const m = mapBounds(def), pad = 32;
+    const b = { minX: m.minX - pad, maxX: m.maxX + pad, minZ: m.minZ - pad, maxZ: m.maxZ + pad };
+    // ~8 px/m (an 8-player map: 2560² in 25 tiles); a 100-player ring (≈1 km) gets 4096² (~4 px/m)
+    bakeTopDown(renderer, b, 8, Math.max(b.maxX - b.minX, b.maxZ - b.minZ) > 400 ? 4096 : 2560)
+      .then((baked) => { if (mapDef === def) minimap.setBake(baked); })
+      .catch((err) => console.warn('[minimap] top-down bake failed; the schematic map stays', err));
+  };
+  window.addEventListener('keydown', (e) => {
+    const t = e.target as HTMLElement | null;
+    if (e.repeat || (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable))) return;
+    if (!isAction('map', e.code) || chat.open || hud.panelOpen || !mapDef) return;
+    e.preventDefault();
+    minimap.toggleBig();
+  });
   let cineWant = !!end.cinematic;
   const setCine = (on: boolean) => {
     if (director.active === on) return;
@@ -2018,8 +2066,9 @@ const camFeel = new CamFeel();
     // Spectating someone: the HUD shows their view (hotbar, ammo, cash, hp/shield/stamina, crosshair).
     const viewId = spectator.following;
     const viewed = viewId !== null ? s.players.find((p) => p.id === viewId) : undefined;
-    hud.update(s, { selected: input.selected, ghostOk: input.buildMode ? ghostState() : trapAimOk ? trapAimOk.ok : null, buildNote: input.buildMode ? buildNote() : null,
-      trapHint: trapAimOk ? `Spike trap (${meNow?.inv.traps ?? 0})  ·  floor or wall  ·  Z/X rotate${trapAimOk.reason ? `  ·  ✕ ${trapAimOk.reason}` : ''}` : null,
+    hud.update(s, { selected: input.selected, ghostOk: input.buildMode ? ghostState() : trapAimOk ? trapAimOk.ok : turretAimOk ? turretAimOk.ok : null, buildNote: input.buildMode ? buildNote() : null,
+      trapHint: trapAimOk ? `Spike trap (${meNow?.inv.traps ?? 0})  ·  floor or wall  ·  Z/X rotate${trapAimOk.reason ? `  ·  ✕ ${trapAimOk.reason}` : ''}`
+        : turretAimOk ? `Sentry turret (${meNow?.inv.turrets ?? 0})  ·  your own island  ·  Z/X rotate${turretAimOk.reason ? `  ·  ✕ ${turretAimOk.reason}` : ''}` : null,
       free: input.free, inventory: input.inventory,
       stamina: predictor?.stamina ?? null, viewId, ...(viewed ? gunHud(viewed, false) : gunHud(meNow)) });
     brainX.setFollow(viewed?.isBot ? viewId : null, s.players, selfId);
@@ -2061,6 +2110,10 @@ const camFeel = new CamFeel();
   function mapReady(def: MapDef, id: number, island: number) {
     mapDef = def;
     map = def.islands;
+    minimap.setTitle(def.name);
+    minimap.setMap(def, null);
+    minimapHome = undefined;
+    minimapLos = backend.buffered ? null : new InterestManager(def.islands, def.statics);
     hookRange = grappleRange(map);
     if (practice) renderer.dayNight.setCycle(null); // the range has no sudden death: always day
     loading.progress('map', 1, `Building ${def.name}`);
@@ -2105,6 +2158,12 @@ const camFeel = new CamFeel();
     predictor?.onSnapshot(s);
     killcam.push(s);
     latest = s;
+    {
+      const mine0 = s.players.find((p) => p.id === humanId);
+      const home = mine0 ? mine0.island : null;
+      if (mapDef && home !== minimapHome) { minimapHome = home; minimap.setMap(mapDef, home); }
+      minimap.onEvents(s.events, s.time, mine0, s.players);
+    }
     if (buffer) qol.onNetSnapshot();
     shots.reconcile(s.events, humanId, performance.now());
     renderer.ingest(s);
@@ -2171,6 +2230,18 @@ const camFeel = new CamFeel();
       renderInfo: () => renderer.info(),
       /** Sudden-death reveal: players whose outline is on this frame (tests/e2e/sdReveal.spec.ts). */
       sdOutlined: () => renderer.characters.outlinedIds(),
+      /** Sudden-death outline drawing on/off (the reveal itself stays): e2e on/off pixel compare, perf A/B. */
+      sdOutlineDraw: (on: boolean) => renderer.revealDraw(on),
+      /** The outline's mask (last frame): one char per pixel, '1' = a revealed body covers it (e2e: body-interior pixels). */
+      sdMask: async () => {
+        const rt = renderer.world.sky.revealMask?.renderTarget;
+        if (!rt) throw new Error('sdMask: no reveal mask pass');
+        const { width: w, height: h } = rt;
+        const px = await renderer.gpu.readRenderTargetPixelsAsync(rt, 0, 0, w, h) as Uint8Array;
+        let s = '';
+        for (let i = 0; i < w * h; i++) s += px[i * 4] > 127 ? '1' : '0';
+        return { w, h, mask: s };
+      },
       /** The reveal timeout firing now (tests/e2e/revealRace.spec.ts: a slow load timing out mid shader compile). */
       revealTimeout: revealTimedOut,
       /** Wildlife: drawn instances per species / swarm, and live agents (incl. hidden + off-screen) per species. */
@@ -2196,7 +2267,26 @@ const camFeel = new CamFeel();
         const g = (renderer as unknown as { ghost: Object3D | null }).ghost;
         return g?.visible ? { x: g.position.x, y: g.position.y, z: g.position.z } : null;
       },
+      /** Sentry turrets as drawn: count, shots played, the placement ghost (ok = green) and range ring. */
+      turrets: () => renderer.turrets.info(),
       /** E2E: open the shop panel wherever we stand (its buttons may still refuse away from the shop). */
+      minimap: () => ({ ...minimap.stats, big: minimap.bigOpen, markers: minimap.fog.count, baked: minimap.baked, bake: minimap.bakeStats }),
+      /** The minimap's top-down bake: size, share of sea-blue / land pixels and colour variety (tests), or a PNG. */
+      minimapBake: (png = false) => {
+        const c = minimap.bakeCanvas;
+        if (!c) return null;
+        if (png) return c.toDataURL('image/png');
+        const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+        let n = 0, sea = 0, opaque = 0;
+        const hues = new Set<number>();
+        for (let i = 0; i < d.length; i += 4 * 37) {
+          n++;
+          if (d[i + 3] === 255) opaque++;
+          if (d[i + 2] > d[i] + 20 && d[i + 2] >= d[i + 1]) sea++;
+          hues.add((d[i] >> 4) << 8 | (d[i + 1] >> 4) << 4 | d[i + 2] >> 4);
+        }
+        return { w: c.width, h: c.height, opaque: opaque / n, sea: sea / n, colours: hues.size };
+      },
       openShop: () => { hud.openShop(); if (document.pointerLockElement) document.exitPointerLock(); },
       spectator: () => ({
         ...spectator.info(),
@@ -2240,8 +2330,14 @@ const camFeel = new CamFeel();
       frameLog: () => ({ t: frameT.slice(), dt: frameMs.slice() }),
       /** ?perf: per-system main-thread ms (EMA), heap, GC count (perfHud.ts). */
       perfProbe: () => probe.stats(),
+      /** static render bundle (bundleSubmit.ts): recordings, stale re-records, skipped stale submits */
+      bundleStats: () => ({ ...bundleStats }),
+      /** live placement of the static bundle (A/B): 'late' after the opaque list, 'first' before it */
+      bundleOrder: (o?: 'first' | 'late') => { if (o) bundleOptions.order = o; return bundleOptions.order; },
       /** Power mode state (power.ts): mode, battery, saver on/off and why. */
       power: () => power.info(),
+      /** Frame pacing inputs as the loop sees them now (fps30 diagnosis): the cap it applies and why. */
+      pace: () => ({ cap: power.cap(settings.get().video.frameCap, !!paused || !winFocus.focused), userCap: settings.get().video.frameCap, focused: winFocus.focused, hasFocus: document.hasFocus(), paused: !!paused, inFlight: gpuQueue.inFlight, displayHz: displayRefresh.hz, throttled: rafThrottle.throttled, rafWindow: rafThrottle.last, tag: fpsTag }),
       resetFrames: () => { frameMs.length = 0; frameT.length = 0; workMs.length = 0; renderer.gpuMs.length = 0; gpuDoneT.length = 0; },
       /** frames the GPU actually finished per second (true throughput; rAF fps overstates it when frames queue) */
       gpuFps: () => (gpuDoneT.length > 1 ? ((gpuDoneT.length - 1) * 1000) / (gpuDoneT[gpuDoneT.length - 1] - gpuDoneT[0]) : 0),
@@ -2363,6 +2459,9 @@ const camFeel = new CamFeel();
   };
   let fpsFrames = 0, fpsSince = last;
   let lastDrawn = 0;
+  /** browser rAF throttle (refresh.ts RafThrottle) and the FPS counter's cap tag (power.ts fpsCapTag) */
+  const rafThrottle = new RafThrottle();
+  let lastRaf = 0, fpsTag: string | null = null;
   // ?gpuqueue=ms: GPU queue latency cap (0 = unbounded, A/B only)
   const PACE_TIMER = !new URLSearchParams(location.search).has('pacerafonly');
   const gpuQueue = new FrameQueue(Number(new URLSearchParams(location.search).get('gpuqueue') ?? 40) || Infinity, Infinity);
@@ -2370,10 +2469,21 @@ const camFeel = new CamFeel();
   // ?pacelog: census ring (rAF entries, submits, GPU-done callbacks)
   type PaceLog = { raf: number[]; sub: number[]; done: number[] };
   const paceLog: PaceLog | null = new URLSearchParams(location.search).has('pacelog') ? ((window as unknown as { __pace: PaceLog }).__pace = { raf: [], sub: [], done: [] }) : null;
-  const frame = () => {
+  const frame = (rafT?: number) => {
     const now = performance.now();
     // Settings → Video frame cap (rAF itself is vsync-locked; this only skips frames below it).
-    const cap = power.cap(settings.get().video.frameCap, !!paused || !focused);
+    const idle = !!paused || !winFocus.focused;
+    const cap = power.cap(settings.get().video.frameCap, idle);
+    // browser throttle (Chrome Energy Saver: rAF at 30 Hz): raw rAF callbacks only (a pacing timer passes no time)
+    if (typeof rafT === 'number') {
+      const want = power.cap(settings.get().video.frameCap, false);
+      if (lastRaf && rafThrottle.frame(rafT - lastRaf, workMs[workMs.length - 1] ?? 0, !idle && revealed && document.visibilityState === 'visible' && (!want || want > THROTTLE.hz + 6))) {
+        console.info(`[fps] browser rAF throttle ${rafThrottle.throttled ? `detected: steady ${THROTTLE.hz} Hz with a light main thread (Chrome Energy Saver / OS low power)` : 'lifted'}`);
+        power.browserCapped = rafThrottle.throttled;
+        if (rafThrottle.throttled) showFpsThrottleHint();
+      }
+      lastRaf = rafT;
+    }
     if (cap && now - lastDrawn < 1000 / cap - 2) { requestAnimationFrame(frame); return; }
     // GPU queue too deep: wait (look→GPU-done latency stays ≈ 40 ms however GPU-bound; refresh.ts FrameQueue)
     const held = gpuQueue.busy(now);
@@ -2386,7 +2496,8 @@ const camFeel = new CamFeel();
     if (revealed) {
       // main-thread work of the previous frame tells the governor whether frames are GPU- or CPU-bound
       // budget: the frame cap, else the display's refresh (120 Hz ProMotion → 8.3 ms, not 60 fps)
-      if (governor.frame(now - last, frameBudgetMs(cap, displayRefresh.hz), workMs[workMs.length - 1] ?? now - last)) applyGovernor();
+      // a browser throttle sets the rate: budget for it, or the governor sheds quality for frames it can't get back
+      if (governor.frame(now - last, frameBudgetMs(cap, rafThrottle.throttled ? THROTTLE.hz : displayRefresh.hz), workMs[workMs.length - 1] ?? now - last)) applyGovernor();
       if (power.frame(now - last, workMs[workMs.length - 1] ?? now - last)) applyPower();
     }
     frameMs.push(now - last);
@@ -2399,6 +2510,8 @@ const camFeel = new CamFeel();
     fpsFrames++;
     if (now - fpsSince >= 500) {
       hud.setFps((fpsFrames * 1000) / (now - fpsSince));
+      const tag = fpsCapTag({ menu: !!paused, focused: winFocus.focused, throttled: rafThrottle.throttled });
+      if (tag !== fpsTag) { fpsTag = tag; hud.setFpsTag(tag); }
       if (!perfDetail && detailShown) { hud.setFpsDetail(null); detailShown = false; }
       if (perfDetail) {
         detailShown = true;
@@ -2529,9 +2642,36 @@ const camFeel = new CamFeel();
       renderer.characters.hiddenId = spectator.firstPerson && spectator.following !== null ? spectator.following : humanId;
       replayUi?.setFollow(spectator.following);
     } else { spectator.exit(); hud.setMirror(null); setCine(false); }
+    // Sudden-death reveal: never outline whoever the camera watches (killcam: the killer), nor our own seat (kept by a
+    // bot after /spectate).
+    renderer.revealSkip.follow = kc ? killcam.killer : spectating ? spectator.following ?? -1 : -1;
+    renderer.revealSkip.self = selfId;
     // Online: tell the host who we watch, so it can send that player's HUD state (only while we're dead).
     const following = spectator.following;
     if (following !== lastFollow) { lastFollow = following; backend.follow?.(following); }
+    // Not during the killcam: its column is hidden then (.killcam-on), so no canvas raster or fog work competes with
+    // the replay's frames (killcam.spec's start-hitch check); the next redraw after it catches up.
+    if (snap && mapDef && !kc && minimap.due(now)) {
+      const g = settings.get().gameplay;
+      // Centre: the player you play or follow (smoothed render position), else the free camera.
+      const cid = spectating ? spectator.following : me?.alive ? humanId : null;
+      const at = cid !== null ? renderer.playerPos(cid, minimapAt) : null;
+      renderer.camera.getWorldDirection(minimapFwd);
+      const cx = at ? at.x : renderer.camera.position.x, cz = at ? at.z : renderer.camera.position.z;
+      // Host / solo line of sight: piece occluders refreshed at most twice a second.
+      if (minimapLos && snap.time - minimapPiecesAt > 0.5) { minimapLos.update(snap); minimapPiecesAt = snap.time; }
+      if (minimapPiecesAt > snap.time) minimapPiecesAt = -1;
+      const los = minimapLos;
+      minimap.frame(now, {
+        snap, cx, cz, meX: at ? at.x : null, meZ: at ? at.z : null, fwdX: minimapFwd.x, fwdZ: minimapFwd.z,
+        viewerId: me && !me.eliminated && !watching ? humanId : spectator.following,
+        // Everyone shows only once you are out (eliminated, watching, a replay, match over): dead-and-respawning keeps the fog.
+        spectator: !!replay || hud.ended || watching || !me || me.eliminated,
+        suddenDeath: snap.suddenDeath, remote: backend.buffered,
+        canSee: los ? (a, b) => los.sees(a, b) : undefined,
+        opts: { on: g.minimap, size: g.minimapSize, rotate: g.minimapRotate },
+      });
+    }
     const bd = brainX.overlayOn ? brainX.current : null;
     brainFx.update(bd, bd ? renderer.playerPos(bd.id, brainFeet) : null, (id) => renderer.playerPos(id, brainTmp), now / 1000);
     input.applyKick(dt);
@@ -2599,6 +2739,25 @@ const camFeel = new CamFeel();
         renderer.setTrapGhost(null);
         input.trapReq = null;
         trapAimOk = null;
+      }
+      // Sentry turret ghost + range ring: a floor under the crosshair on my own island, validated with the sim's rules.
+      if (input.held === 'turret' && me.alive && predictor) {
+        const cam = renderer.camera;
+        cam.getWorldDirection(aimDir);
+        const req = turretAim(predictor.world, { x: cam.position.x, y: cam.position.y, z: cam.position.z }, { x: aimDir.x, y: aimDir.y, z: aimDir.z },
+          input.yaw + input.buildRot, CLIENT_REACH + 4);
+        const meLatest = latest?.players.find((p) => p.id === humanId) ?? me;
+        const turrets = (latest ?? snap)?.turrets ?? [];
+        const v = req ? validateTurret(predictor.world, req, { x: feet.x, y: feet.y, z: feet.z }, map[meLatest.island], turrets) : null;
+        const why = !req ? 'nothing in reach' : (meLatest.inv.turrets ?? 0) <= 0 ? 'none left' : v && !v.ok ? v.reason : null;
+        const ok = !!v?.ok && why === null && now - turretSentAt > 600;
+        turretAimOk = { ok, reason: why };
+        renderer.setTurretGhost(v?.ok ? { pos: v.pos, rotY: v.rotY } : req, ok);
+        input.turretReq = ok && v?.ok ? { pos: v.pos, rotY: v.rotY } : null;
+      } else {
+        renderer.setTurretGhost(null);
+        input.turretReq = null;
+        turretAimOk = null;
       }
     }
     probe.lap(S.build);
@@ -2739,7 +2898,7 @@ const camFeel = new CamFeel();
     destroy() {
       if (!running) return;
       running = false;
-      offSettings(); offBattery(); window.removeEventListener('blur', onBlur); window.removeEventListener('focus', onFocus);
+      offSettings(); offBattery(); window.removeEventListener('blur', onBlur); window.removeEventListener('keydown', onInput, true); window.removeEventListener('pointerdown', onInput, true); document.removeEventListener('pointerlockchange', onLock); window.removeEventListener('focus', onFocus);
       clearTimeout(revealTimer);
       if (!revealed) { revealed = true; void loading.hide(); }
       input.enabled = false;

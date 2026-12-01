@@ -478,6 +478,20 @@ export const TRAP = {
 } as const;
 
 /**
+ * Sentry turret (sim/turrets.ts): area denial on your own island. Pistol-level hits (`dmg`, no headshots) at
+ * `rps` out to `range` m, after a `warmSec` lock-on; `armSec` after placing. `hp` decays by `decayPerMin` (so it
+ * stands ~10 min at most); bullets do full damage to it, blasts `blastDmg` at the centre falling off to the edge.
+ * `turnDegPerSec`/`aimDeg`: how fast the head swings and how close it must be to shoot; `coneDeg` its spread.
+ * `scanSec`: how often it looks for a new target; `muzzleY`/`half`/`height`: its shape; `minGap` between two.
+ * No cap on how many: unlimited by design (measure before capping).
+ */
+export const TURRET = {
+  price: 300, hp: 200, dmg: 10, rps: 2, range: 25, warmSec: 0.8, armSec: 1.5, decayPerMin: 20,
+  blastDmg: 400, turnDegPerSec: 240, aimDeg: 8, coneDeg: 1.2, scanSec: 0.2, placeSec: 0.6,
+  half: 0.4, height: 1.2, muzzleY: 1.05, minGap: 1.2,
+} as const;
+
+/**
  * Supply crate drop table (weights sum to 100). Expected value ≈ $39 per crate (ammo ≈ $10 a mag at the
  * ammo-box price, medkit $75, cash $50 mean, grenade $100, 2 sandbags $20): about 8 s of a level-1
  * generator, so a few crates per island respawning every 2 min add ~10-15% income for whoever farms them.

@@ -1,9 +1,9 @@
 import { generatorSpec } from '../../sim/economy';
 import type { IslandLayout } from '../../sim/map';
-import type { Snapshot } from '../../sim/types';
+import type { Snapshot, Vec3 } from '../../sim/types';
 import type { Cue } from '../audio/events';
 import { settings } from '../settings/store';
-import { BunkerWatch, GenWatch, blockedByOthers, doorsText, enemiesOnIsland, genAlertText } from './alerts';
+import { BunkerWatch, GenWatch, blockedByOthers, doorsText, enemiesOnIsland, genAlertText, turretLockOn } from './alerts';
 import { relAngle, yawToward } from './compassMath';
 
 /**
@@ -22,6 +22,7 @@ const setText = (e: HTMLElement, t: string) => { if (e.textContent !== t) e.text
 const show = (e: HTMLElement, on: boolean) => { const d = on ? '' : 'none'; if (e.style.display !== d) e.style.display = d; };
 
 const TOAST_MS = 3200;
+const TURRET_MS = 2200;
 
 export class AlertHud {
   private doors = el('div', 'qol-doors');
@@ -35,6 +36,11 @@ export class AlertHud {
   private homeLv = el('span', 'qh-lv');
   private homeThreat = el('span', 'qh-threat', '⚠');
   private genToast = el('div', 'qol-gentoast');
+  /** "Turret spotted you" (a sentry turret locked on): arrow at the turret, a couple of seconds. */
+  private turret = el('div', 'qol-turret');
+  private turretArrow = el('span', 'qt-arrow', '↑');
+  private turretAt: Vec3 | null = null;
+  private turretUntil = 0;
   private bunker = new BunkerWatch();
   private gen = new GenWatch();
   private reopenedUntil = 0;
@@ -49,6 +55,8 @@ export class AlertHud {
     this.reopened.dataset.testid = 'bunker-reopened';
     this.home.dataset.testid = 'home-panel';
     this.genToast.dataset.testid = 'gen-toast';
+    this.turret.dataset.testid = 'turret-spotted';
+    this.turret.append(this.turretArrow, el('span', 'qt-text', 'Turret spotted you'));
     this.homeThreat.title = 'Enemy on your island';
     this.homeVault.title = 'Banked cash: safe when you die';
     this.doors.append(this.doorsArrow, this.doorsLabel);
@@ -56,11 +64,16 @@ export class AlertHud {
     bar.append(this.homeFill);
     // Generator level next to the generator, vault level next to the vault (one "Lv" read as the vault's).
     this.home.append(el('span', 'qh-k', 'Home'), this.homeGen, this.homeLv, bar, this.homeVault, this.homeThreat);
-    for (const n of [this.doors, this.reopened, this.home, this.genToast, this.homeThreat]) show(n, false);
+    for (const n of [this.doors, this.reopened, this.home, this.genToast, this.homeThreat, this.turret]) show(n, false);
     const tl = hudRoot.querySelector('.tl');
     if (tl) tl.append(this.home, this.genToast);
     else { console.warn('[alerts] HUD top-left not found; home panel on its own'); hudRoot.append(this.home, this.genToast); }
-    hudRoot.append(this.doors, this.reopened);
+    // Top-centre call-outs stack in the HUD's top-centre column (hud.ts topStack) so they never cover the timer or each other.
+    const stack = hudRoot.querySelector('.tstack');
+    if (!stack) console.warn('[alerts] HUD top-centre column not found; door alerts on their own');
+    (stack ?? hudRoot).append(this.doors, this.reopened);
+    // The turret warning sits mid-screen (qol.css .qol-turret), not in the top-centre column.
+    hudRoot.append(this.turret);
   }
 
   private ownId = 0;
@@ -90,9 +103,20 @@ export class AlertHud {
     const isl = me ? this.map[me.island] : undefined;
     this.live = !!me && (!me.isBot || me.id !== this.ownId) && !me.eliminated && s.winner === null && !!isl;
     if (!me || !isl || !this.live) {
-      for (const n of [this.doors, this.reopened, this.home, this.genToast]) show(n, false);
+      for (const n of [this.doors, this.reopened, this.home, this.genToast, this.turret]) show(n, false);
+      this.turretUntil = 0;
       return;
     }
+
+    // ---- a sentry turret locked on (the beep is the SoundDirector's) ----
+    const lock = me.alive ? turretLockOn(s, me.id) : null;
+    if (lock) {
+      this.turretAt = lock;
+      this.turretUntil = now + TURRET_MS;
+      console.info('[alerts] turret spotted you');
+    }
+    if (!me.alive) this.turretUntil = 0;
+    show(this.turret, now < this.turretUntil);
 
     // ---- bunker doorways ----
     this.count = Math.max(0, Math.min(3, me.doorsBlocked ?? 0));
@@ -139,6 +163,12 @@ export class AlertHud {
 
   /** Every frame: point the warning's arrow at your bunker. */
   frame(yaw: number, me: { x: number; z: number } | null, myIsland: number) {
+    if (me && this.turretAt && this.turret.style.display !== 'none') {
+      if (performance.now() >= this.turretUntil) show(this.turret, false);
+      const deg = Math.round((relAngle(yawToward(me, this.turretAt), yaw) * 180) / Math.PI);
+      const tf = `rotate(${deg}deg)`;
+      if (this.turretArrow.style.transform !== tf) this.turretArrow.style.transform = tf;
+    }
     if (!me || this.doors.style.display === 'none') return;
     const b = this.map[myIsland]?.bunker.center;
     if (!b) return;

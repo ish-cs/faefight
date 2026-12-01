@@ -22,7 +22,7 @@ function steps(): { icon: keyof typeof ICON; title: string; text: string }[] {
   const e = bindingLabel(activeKeymap(), 'interact');
   return [
     { icon: 'goal', title: 'The goal', text: 'Seal every enemy bunker, then eliminate them. Last one standing wins.' },
-    { icon: 'cash', title: 'Cash and shop', text: `Press ${e} to collect cash at your generator. The shop sells guns, smoke to hide in and flashbangs.` },
+    { icon: 'cash', title: 'Cash and shop', text: `Press ${e} to collect cash at your generator. Shop: guns, smoke, flashbangs, sentry turrets.` },
     { icon: 'bridge', title: 'Cross over', text: 'Lay scaffolds toward an enemy island; a grappling hook only spans the last gap.' },
     { icon: 'rocket', title: 'Rocket jump', text: `Fire a rocket at your feet to launch high: ${ROCKET.selfDmgMax} damage at most, soft landing.` },
     { icon: 'seal', title: 'Seal their bunker', text: 'Plug all 3 doorways of their bunker while they are dead or outside it.' },
@@ -51,10 +51,13 @@ function controls(): { id: string; keys: string[]; label: string }[] {
     { id: 'rotate', keys: [k('rotateLeft'), k('rotateRight')], label: 'Rotate piece' },
     { id: 'freePlace', keys: [k('freePlace')], label: 'Free-place (hold)' },
     { id: 'scoreboard', keys: [k('scoreboard')], label: 'Scoreboard (hold)' },
+    { id: 'map', keys: [k('map')], label: 'Big map' },
     { id: 'chat', keys: [k('chat')], label: 'Chat' },
     { id: 'emote', keys: [k('emote')], label: 'Emotes (hold)' },
     { id: 'camera', keys: [k('camera')], label: 'First person' },
     { id: 'mute', keys: [k('mute')], label: 'Mute' },
+    // every binding (F3 and `): on a Mac F3 is Mission Control. Settings → Video → Performance stats has the same toggle.
+    { id: 'fps', keys: bindingLabel(activeKeymap(), 'fps').split(' / '), label: 'FPS (+Shift: perf detail)' },
   ];
 }
 

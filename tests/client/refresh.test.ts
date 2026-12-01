@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FrameQueue, RefreshProbe, frameBudgetMs, snapHz } from '../../src/client/refresh';
+import { FrameQueue, RafThrottle, RefreshProbe, THROTTLE, frameBudgetMs, snapHz } from '../../src/client/refresh';
 
 describe('GPU frame queue limit', () => {
   it('lets frames pipeline while the oldest unfinished one is young (completion callbacks arrive late)', () => {
@@ -94,5 +94,44 @@ describe('display refresh estimate', () => {
     expect(frameBudgetMs(0, 120)).toBeCloseTo(8.33, 2);
     expect(frameBudgetMs(60, 120)).toBeCloseTo(16.67, 2);
     expect(frameBudgetMs(120, 60)).toBeCloseTo(16.67, 2);
+  });
+});
+
+describe('RafThrottle (browser 30 Hz throttle, e.g. Chrome Energy Saver)', () => {
+  /** feed `sec` seconds of rAF intervals from `gen` */
+  const feed = (t: RafThrottle, sec: number, gen: (i: number) => number, work = 4, active = true) => {
+    let changes = 0;
+    for (let ms = 0, i = 0; ms < sec * 1000; i++) { const iv = gen(i); ms += iv; if (t.frame(iv, work, active)) changes++; }
+    return changes;
+  };
+  // measured under Chrome Energy Saver on a 120 Hz Mac: 33.3 ms, p05 32.4, p95 34.3
+  const saver = (i: number) => 33.3 + ((i * 7) % 5 - 2) * 0.45;
+
+  it('flags a steady 30 Hz with a light main thread after a few windows, and clears at 120 Hz', () => {
+    const t = new RafThrottle();
+    feed(t, 3, saver);
+    expect(t.throttled).toBe(false); // needs THROTTLE.windows windows
+    feed(t, 8, saver);
+    expect(t.throttled).toBe(true);
+    feed(t, 2, () => 8.33);
+    expect(t.throttled).toBe(false);
+  });
+
+  it('not while idle (menus / unfocused: the game caps itself), and not at 120 or 60 Hz', () => {
+    const t = new RafThrottle();
+    feed(t, 20, saver, 4, false);
+    expect(t.throttled).toBe(false);
+    feed(t, 20, () => 8.33);
+    feed(t, 20, () => 16.7);
+    expect(t.throttled).toBe(false);
+  });
+
+  it('not a CPU-bound 30 fps (heavy main thread) nor a GPU-bound wobble (25 / 33 / 42 ms)', () => {
+    const t = new RafThrottle();
+    feed(t, 30, saver, 28);
+    expect(t.throttled).toBe(false);
+    feed(t, 30, (i) => [25, 33.3, 41.7, 33.3, 25, 50][i % 6]);
+    expect(t.throttled).toBe(false);
+    expect(THROTTLE.hz).toBe(30);
   });
 });

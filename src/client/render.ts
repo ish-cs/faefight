@@ -8,10 +8,10 @@ import * as THREE from 'three/webgpu';
 import { GENERATOR_MAX_LEVEL, LIFECYCLE, PLAYER, WEAPONS } from '../sim/constants';
 import { PROP_HALF } from '../sim/physics';
 import { mapCenters, type IslandLayout, type MapDef } from '../sim/map';
-import type { MatchEvent, PieceKind, PieceState, Snapshot, TrapRequest, Vec3, WeaponKind } from '../sim/types';
+import type { MatchEvent, PieceKind, PieceState, Snapshot, TrapRequest, TurretRequest, Vec3, WeaponKind } from '../sim/types';
 import { buildMuzzleFlash, buildWeapon } from './characters/weapons';
 import { CharacterSystem, type Motion } from './characters/avatar';
-import { revealIds } from './characters/revealOutline';
+import { revealDebug, revealIds } from './characters/revealOutline';
 import { NpcSystem } from './characters/npcs';
 import { CLUSTER_LOD_HIDE } from './world/clusterLod';
 import { GunFx } from './gunFx';
@@ -29,6 +29,8 @@ import { StormFx } from './world/storm';
 import { IslandBeacons } from './world/beacons';
 import { settings } from './settings/store';
 import { TrapLayer } from './world/traps';
+import { TurretLayer } from './world/turrets';
+import { turretSource } from './world/turretLook';
 import { ThrowArc } from './world/throwArc';
 import { SmokeFx, smokeDepth } from './world/smokeFx';
 import { ScopeGlints } from './world/scopeGlint';
@@ -48,6 +50,7 @@ export { blurInfo } from './world/post';
 export { pieceGeometry };
 import { islandColor, setIslandPalette } from './colors';
 import { probe, S } from './perfHud';
+import { installBundleSubmit } from './bundleSubmit';
 export { ISLAND_COLORS, ISLAND_NAMES } from './colors';
 
 /** WebGPURenderer tone-maps everything on output (per-material toneMapped is ignored), so unlit
@@ -58,26 +61,6 @@ let reducedMotion: MediaQueryList | null | undefined;
 const boosted = (hex: number) => new THREE.Color(hex).multiplyScalar(UNLIT_BOOST);
 
 /** Thud sound per ground surface (audio/events.ts Surface). */
-/**
- * three's WebGPU backend queues render bundles (the static island BundleGroup, world/index.ts applyBundle) and executes
- * them at the END of the pass, after the transparent objects. Anything transparent that doesn't write depth (smoke,
- * dust, explosions, decals, beams) was then painted over by bundled geometry behind it: a smoke cloud in front of an
- * island showed the island through it. Execute each bundle where three draws it — first, before opaque and
- * transparent objects — and drop the pass's cached pipeline/bind groups/buffers, which executeBundles clears.
- */
-function bundlesFirst(gpu: THREE.WebGPURenderer) {
-  type Data = { currentPass: { executeBundles?: (b: unknown[]) => void } | null; currentSets: unknown };
-  const be = gpu.backend as unknown as { isWebGPUBackend?: boolean; addBundle?: (rc: unknown, b: unknown) => void; get(o: unknown): Data & { bundleGPU?: unknown } };
-  if (!be.isWebGPUBackend || typeof be.addBundle !== 'function') return;
-  const queue = be.addBundle;
-  be.addBundle = function (rc, bundle) {
-    const d = this.get(rc), gpuBundle = this.get(bundle).bundleGPU;
-    if (!d.currentPass?.executeBundles || !gpuBundle) { queue.call(this, rc, bundle); return; } // unexpected: three's own path
-    d.currentPass.executeBundles([gpuBundle]);
-    d.currentSets = { attributes: {}, bindingGroups: [], pipeline: null, index: null };
-  };
-}
-
 const THUD_SURFACE: Record<WorldSurface, Surface> = {
   concrete: 'concrete', quay: 'concrete', asphalt: 'concrete', metal: 'metal', container: 'metal', wood: 'wood', bark: 'wood',
   sand: 'sand', gravel: 'gravel', grass: 'grass', water: 'water',
@@ -103,6 +86,10 @@ export class Renderer {
   /** Landing dust and water-entry splashes (world/bodyFx.ts). */
   readonly bodyFx = new BodyFx();
   private humanId = 0;
+  /** Never outlined by the sudden-death reveal: who the camera follows (spectating / killcam) and our own seat (-1 = none). */
+  readonly revealSkip = { follow: -1, self: -1 };
+  /** Debug / e2e / perf A/B: the sudden-death outline drawn or not (the reveal itself unchanged). */
+  revealDraw(on: boolean) { revealDebug.off = !on; }
   private curr: Snapshot | null = null;
   /** Display-rate playback of other players: adaptive clock + per-player Hermite tracks (interp.ts). */
   private clock = new RenderClock();
@@ -126,6 +113,8 @@ export class Renderer {
   private potionSellers = new PotionSellers(this.scene);
   /** Spike traps (world/traps.ts) and their placement ghost. */
   readonly traps = new TrapLayer();
+  /** Sentry turrets (world/turrets.ts), their placement ghost and range ring. */
+  readonly turrets = new TurretLayer();
   /** Throw preview while a grenade / smoke / flash is charged (world/throwArc.ts). */
   readonly throwArc = new ThrowArc();
   /** Smoke grenade clouds (one instanced sprite). */
@@ -206,7 +195,7 @@ export class Renderer {
   static async create(canvas: HTMLCanvasElement): Promise<Renderer> {
     const r = new Renderer(canvas);
     await r.gpu.init();
-    bundlesFirst(r.gpu);
+    installBundleSubmit(r.gpu); // static bundle: staleness guard + placement (bundleSubmit.ts)
     installRefreshSkip(r.gpu);
     installEmptySkip(r.gpu);
     // compressed PBR maps in place before any material samples them; the baked container + structures before the world builds
@@ -226,6 +215,14 @@ export class Renderer {
     r.scene.add(r.gunFx.root);
     r.scene.add(r.glints.root);
     r.scene.add(r.traps.root);
+    r.scene.add(r.turrets.root);
+    r.turrets.onShotFx = (tip, to, mine) => r.gunFx.turretShot(tip, to, mine);
+    r.characters.hitSource = (e) => turretSource((r.replay?.snap ?? r.curr)?.turrets, e.data.turret);
+    r.turrets.isFriend = (owner) => {
+      if (owner === r.humanId) return true;
+      const ps = r.curr?.players, team = ps?.find((p) => p.id === r.humanId)?.team;
+      return team !== undefined && ps?.find((p) => p.id === owner)?.team === team;
+    };
     r.scene.add(r.throwArc.root);
     r.scene.add(r.smoke.sprite);
     r.dayNight = new DayNight(r.world.sky);
@@ -365,6 +362,7 @@ export class Renderer {
         this.world.syncPieces(r.snap.pieces, r.snap.fires);
         this.gunFx.syncProjectiles(r.snap.projectiles ?? []);
         this.traps.sync(r.snap.traps);
+        this.turrets.sync(r.snap.turrets, r.snap.time);
         this.snapArrived = performance.now();
       }
       this.replay = r;
@@ -374,7 +372,7 @@ export class Renderer {
     this.replay = null;
     this.replaySnap = null;
     const c = this.curr;
-    if (c) { this.world.syncPieces(this.predicted.length ? c.pieces.concat(this.predicted) : c.pieces, c.fires); this.gunFx.syncProjectiles(c.projectiles ?? []); this.traps.sync(c.traps); }
+    if (c) { this.world.syncPieces(this.predicted.length ? c.pieces.concat(this.predicted) : c.pieces, c.fires); this.gunFx.syncProjectiles(c.projectiles ?? []); this.traps.sync(c.traps); this.turrets.sync(c.turrets, c.time); }
   }
 
   get replaying() { return this.replay !== null; }
@@ -411,7 +409,11 @@ export class Renderer {
 
   /** Effects of past events during a replay (tracers, muzzle flashes, hit sparks, explosions). */
   replayEvents(events: readonly MatchEvent[]) {
-    for (const e of events) if (e.type === 'shot' || e.type === 'hit' || e.type === 'explosion' || e.type === 'smoke' || e.type === 'flash') this.onEvent(e);
+    for (const e of events) {
+      if (e.type === 'shot' || e.type === 'hit' || e.type === 'explosion' || e.type === 'smoke' || e.type === 'flash') this.onEvent(e);
+      // A turret's tracer at once (the killcam plays events at its own pace, not on the live render clock).
+      else if (e.type === 'turret' && e.data.what === 'shot') this.turrets.playShot(e, this.humanId);
+    }
   }
 
   /** Feed a snapshot's discrete state (pieces, loot, events). Returns its events for the HUD. */
@@ -429,6 +431,7 @@ export class Renderer {
     this.world.syncProps(snap.props);
     this.world.syncHazards(snap.hz);
     this.traps.sync(snap.traps);
+    this.turrets.sync(snap.turrets, snap.time);
     this.world.syncDocks(snap.docks, snap.dockHurt);
     this.world.syncBroken(snap.broken ?? [], snap.docks ?? [], snap.hz);
     this.syncLoot(snap);
@@ -480,6 +483,8 @@ export class Renderer {
       this.world.hazardEvent(e);
     } else if (e.type === 'trap') {
       this.traps.onEvent(e, this.world.pieceFx.particles);
+    } else if (e.type === 'turret') {
+      this.turrets.onEvent(e, this.world.pieceFx.particles);
     } else if (e.type === 'dockBroken') {
       this.world.dockEvent(e, this.waterY);
     } else if (e.type === 'explosion') {
@@ -659,6 +664,11 @@ export class Renderer {
     this.traps.setGhost(req?.pos ?? null, req?.rotY ?? 0, req?.wall ?? false, ok);
   }
 
+  /** Sentry turret placement ghost + range ring at `pos` (null hides them). */
+  setTurretGhost(req: TurretRequest | null, ok = false) {
+    this.turrets.setGhost(req?.pos ?? null, req?.rotY ?? 0, ok);
+  }
+
   /** Brief flash/pop on the ghost when a piece is placed from it. */
   pulseGhost() {
     this.ghostPulse = 1;
@@ -717,9 +727,10 @@ export class Renderer {
     this.smokeClouds = snap?.smokes;
     this.smokeNow = this.replay ? this.replay.snap.time : this.playT ?? snap?.time ?? 0;
     if (snap) {
-      // Replay: nobody is "local" (everyone's yaw comes from the recording).
+      // Replay: nobody is "local" (everyone's yaw comes from the recording). The reveal never outlines you
+      // (killcam: the victim) nor whoever the camera follows.
       const viewer = this.replay ? -1 : this.humanId;
-      this.characters.sync(snap.players, viewer, localYaw, snap.time, motion, snap.hidden, revealIds(snap, viewer));
+      this.characters.sync(snap.players, viewer, localYaw, snap.time, motion, snap.hidden, revealIds(snap, this.humanId, this.revealSkip.follow, this.revealSkip.self));
       // Labels within reach of the player (predicted feet when playing, else the camera).
       this.lootView.frame(dt, now / 1000, this.local?.pos ?? this.camera.position, this.camera);
     }
@@ -753,6 +764,7 @@ export class Renderer {
     this.storm.frame(dt, this.camera, this.world.sky.quality, simT);
     this.beacons.frame(dt, settings.get().gameplay.islandBeacons);
     this.traps.frame(simT);
+    this.turrets.frame(simT, this.world.pieceFx.particles, this.humanId, this.camera);
     this.smoke.frame(snap?.smokes, this.smokeNow, this.camera.position);
     this.smokeFog = smokeDepth(snap?.smokes, this.camera.position, this.smokeNow);
     this.barriers?.frame(simT, this.world.pieceFx.particles);
