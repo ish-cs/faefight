@@ -65,12 +65,16 @@ test('browser rAF throttle (steady 30 Hz, light main thread): detected, tagged, 
   test.setTimeout(120_000);
   await page.addInitScript(() => {
     localStorage.setItem('faefight.settings.v1', JSON.stringify({ v: 2, onboarding: { howToSeen: true }, video: { frameCap: 120, showFps: true, quality: 'low' } }));
-    // what Chrome's Energy Saver does: every rAF callback at a steady 30 Hz
+    // what Chrome's Energy Saver does: animation frames at a steady 30 Hz (every callback of an allowed frame runs
+    // in it; the others wait for the next allowed frame)
     const raf = window.requestAnimationFrame.bind(window);
-    let next = 0;
+    let next = 0, open = -1;
     window.requestAnimationFrame = (cb: FrameRequestCallback) => raf(function gate(t) {
-      if (t + 1 < next) { raf(gate); return; }
-      next = Math.max(next + 1000 / 30, t + 1000 / 30 - 4);
+      if (t !== open) {
+        if (t + 1 < next) { raf(gate); return; }
+        open = t;
+        next = Math.max(next + 1000 / 30, t + 1000 / 30 - 4);
+      }
       cb(t);
     });
   });
@@ -78,6 +82,8 @@ test('browser rAF throttle (steady 30 Hz, light main thread): detected, tagged, 
   await page.locator('canvas.game').focus();
   await expect.poll(async () => { const p = await dbg<Pace>(page, 'pace'); if (env.FPS_DEBUG) console.log(JSON.stringify(p)); return p.throttled; }, { timeout: 30_000, intervals: [2000] }).toBe(true);
   await expect(page.getByTestId('fps-tag')).toHaveText('browser · 30 fps cap');
+  // the slow-frames saver (cap 60, trims) gives way: saving can't buy back frames the browser withholds
+  await expect.poll(async () => (await dbg<Pace>(page, 'pace')).cap).toBe(120);
   const hint = page.getByTestId('fps-throttle-hint');
   await expect(hint).toBeVisible();
   await expect(hint).toContainText('30 fps');

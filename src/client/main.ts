@@ -2376,6 +2376,7 @@ const camFeel = new CamFeel();
       const want = power.cap(settings.get().video.frameCap, false);
       if (lastRaf && rafThrottle.frame(rafT - lastRaf, workMs[workMs.length - 1] ?? 0, !idle && revealed && document.visibilityState === 'visible' && (!want || want > THROTTLE.hz + 6))) {
         console.info(`[fps] browser rAF throttle ${rafThrottle.throttled ? `detected: steady ${THROTTLE.hz} Hz with a light main thread (Chrome Energy Saver / OS low power)` : 'lifted'}`);
+        power.browserCapped = rafThrottle.throttled;
         if (rafThrottle.throttled) showFpsThrottleHint();
       }
       lastRaf = rafT;

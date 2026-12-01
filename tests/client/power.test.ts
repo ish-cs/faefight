@@ -173,3 +173,19 @@ describe('fps30 (battery 30 fps diagnosis)', () => {
     expect(fpsCapTag({ menu: false, focused: true, throttled: false })).toBeNull();
   });
 });
+
+describe('browser-capped (rAF throttled to 30 Hz)', () => {
+  it('slow-frame saving neither starts nor stays on while the browser caps frames', () => {
+    const p = new PowerState();
+    run(p, POWER.slowSec + 2, 33.3, 4);
+    expect(p.reason).toBe('slow frames'); // before the throttle is detected
+    p.browserCapped = true;
+    expect(p.frame(33.3, 4)).toBe(true);
+    expect(p.saver).toBe(false);
+    expect(p.cap(120, false)).toBe(120);
+    run(p, 30, 33.3, 4);
+    expect(p.saver).toBe(false);
+    p.browserCapped = false;
+    expect(until(p, 20, 33.3, 4)).toBeLessThan(POWER.slowSec + 1);
+  });
+});

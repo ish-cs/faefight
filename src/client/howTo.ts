@@ -56,7 +56,7 @@ function controls(): { id: string; keys: string[]; label: string }[] {
     { id: 'camera', keys: [k('camera')], label: 'First person' },
     { id: 'mute', keys: [k('mute')], label: 'Mute' },
     // every binding (F3 and `): on a Mac F3 is Mission Control. Settings → Video → Performance stats has the same toggle.
-    { id: 'fps', keys: bindingLabel(activeKeymap(), 'fps').split(' / '), label: 'FPS counter (+Shift: perf detail)' },
+    { id: 'fps', keys: bindingLabel(activeKeymap(), 'fps').split(' / '), label: 'FPS (+Shift: perf detail)' },
   ];
 }
 

@@ -55,6 +55,11 @@ export class PowerState {
   private heldT = 0;
   private hold = POWER.holdSec;
   private sinceExit = Infinity;
+  /**
+   * The browser caps rAF at 30 Hz (refresh.ts RafThrottle, e.g. Chrome Energy Saver): slow frames are then not the
+   * game's load, and saving can't buy them back, so slow-frame saving neither starts nor stays on.
+   */
+  browserCapped = false;
 
   get saver(): boolean {
     if (this.mode === 'performance') return true;
@@ -82,6 +87,13 @@ export class PowerState {
     // otherwise never leave (its exit is not evaluated here) and pin a max frame cap at 60 (cap())
     if (this.mode === 'auto' && this.onBattery === true && this.slow) { this.slow = false; this.sinceExit = 0; }
     if (this.mode !== 'auto' || this.onBattery === true) { this.overT = this.underT = 0; return false; }
+    if (this.browserCapped) {
+      this.overT = this.underT = 0;
+      if (!this.slow) return false;
+      this.slow = false;
+      this.sinceExit = 0;
+      return true;
+    }
     if (!this.slow) {
       this.overT = this.ema > budget * POWER.slowFrac ? this.overT + dt : 0;
       if (this.overT < POWER.slowSec) return false;
