@@ -1,0 +1,213 @@
+name: gpu-e2e
+
+# Real-GPU browser e2e + deploy probes on a GitHub-hosted Apple-silicon macOS runner (WebGPU through Metal).
+# The Linux CI (ci.yml) skips every NEEDS_GPU spec; this runs them, plus faefight-ops probe.mjs, without
+# depending on a dev Mac's screen being unlocked. Manual only, one runner, one run at a time.
+#   gh workflow run gpu-e2e.yml --repo ish-cs/faefight --ref ci/gpu-e2e-macos -f ref=<sha> [-f specs="smoke killcam"] [-f repeat=2]
+#   probes: -f probe_url=https://<preview>.vercel.app -f probe_runs=10 [-f share_url=<share link>] [-f specs=none]
+# Helpers (.github/gpu-e2e/) always come from the commit this workflow runs from, so any ref can be tested.
+
+on:
+  # Registration only: GitHub can dispatch a workflow by --ref only once it has run at least once. A push that
+  # edits this file creates a no-op run (the job is skipped on push).
+  push:
+    paths: [.github/workflows/gpu-e2e.yml]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Git ref (branch, tag or SHA) to test
+        required: true
+        default: main
+      specs:
+        description: "Space-separated spec names (tests/e2e/<name>.spec.ts; name:line ok). Missing ones are skipped with a warning. 'none' = probes only."
+        required: false
+        default: smoke liveToggles turret killcam minimap hudOverlap fpsCap
+      repeat:
+        description: Run each spec N times (playwright --repeat-each)
+        required: false
+        default: '1'
+      probe_url:
+        description: Optional deploy URL(s) to probe, space-separated (preview and/or https://faefight.vercel.app)
+        required: false
+        default: ''
+      probe_runs:
+        description: Probe runs per URL
+        required: false
+        default: '5'
+      share_url:
+        description: "Optional Vercel share link for an SSO-protected preview (masked in logs; short-lived links only, this repo is public)"
+        required: false
+        default: ''
+      quality:
+        description: Probe quality preset (empty = game default)
+        required: false
+        default: ''
+      chrome_args:
+        description: Extra Chromium flags for specs + probes (e.g. --use-angle=metal)
+        required: false
+        default: ''
+      runner:
+        description: macOS runner image
+        required: false
+        default: macos-15
+        type: choice
+        options: [macos-15, macos-14]
+      build:
+        description: Run vite build first (sanity check; the specs themselves use the vite dev server)
+        required: false
+        default: true
+        type: boolean
+      require_webgpu:
+        description: Fail fast if the runner has no hardware WebGPU adapter
+        required: false
+        default: true
+        type: boolean
+
+run-name: "gpu-e2e @ ${{ inputs.ref }} [${{ inputs.specs }}] ×${{ inputs.repeat }}${{ inputs.probe_url != '' && ' +probe' || '' }}"
+
+# One gpu-e2e run at a time across the repo (queued, never cancelled).
+concurrency:
+  group: gpu-e2e
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  gpu:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 120
+    env:
+      EXTRA_CHROME_ARGS: ${{ inputs.chrome_args }}
+      GPUCI_OUT: ${{ github.workspace }}/out
+    steps:
+      - name: mask share link
+        env:
+          SHARE: ${{ inputs.share_url }}
+        run: |
+          if [ -n "$SHARE" ]; then
+            echo "::add-mask::$SHARE"
+            tok=$(printf '%s' "$SHARE" | sed -n 's/.*_vercel_share=\([^&]*\).*/\1/p')
+            [ -n "$tok" ] && echo "::add-mask::$tok"
+          fi
+          true
+      - uses: actions/checkout@v4
+        with: { path: tools }
+      - uses: actions/checkout@v4
+        with: { path: target, ref: '${{ inputs.ref }}' }
+      - name: target sha
+        working-directory: target
+        run: echo "testing $(git rev-parse HEAD) ($(git log -1 --format=%s | cut -c1-100))" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: pnpm/action-setup@v4
+        with: { version: 9.15.9 }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: target/pnpm-lock.yaml
+      - name: install
+        working-directory: target
+        run: pnpm install --frozen-lockfile
+      - name: Playwright version
+        id: pw
+        working-directory: target
+        run: echo "version=$(pnpm exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browsers
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.pw.outputs.version }}
+      - name: Install Chromium
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        working-directory: target
+        run: pnpm exec playwright install chromium
+      - name: GPU check
+        id: gpucheck
+        working-directory: target
+        env:
+          REQUIRE: ${{ inputs.require_webgpu }}
+        run: |
+          system_profiler SPDisplaysDataType | sed -n '1,25p' || true
+          if node ../tools/.github/gpu-e2e/gpu-check.mjs; then echo "WebGPU: hardware adapter ✓" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "WebGPU: NO hardware adapter ✗" >> "$GITHUB_STEP_SUMMARY"
+            [ "$REQUIRE" = true ] && { echo "::error::no hardware WebGPU adapter on this runner (set require_webgpu=false to run anyway)"; exit 1; }
+          fi
+      - name: build
+        if: ${{ inputs.build }}
+        working-directory: target
+        run: pnpm exec vite build
+      - name: e2e
+        id: e2e
+        if: ${{ inputs.specs != 'none' }}
+        working-directory: target
+        env:
+          SPECS: ${{ inputs.specs }}
+          REPEAT: ${{ inputs.repeat }}
+        run: |
+          set -uo pipefail
+          [[ "$REPEAT" =~ ^[0-9]+$ ]] && [ "$REPEAT" -ge 1 ] && [ "$REPEAT" -le 20 ] || { echo "::error::repeat must be 1..20, got '$REPEAT'"; exit 1; }
+          files=()
+          for s in $SPECS; do
+            name=${s%%:*}; line=; [[ "$s" == *:* ]] && line=":${s#*:}"
+            name=${name%.ts}; name=${name%.spec}
+            f="tests/e2e/$name.spec.ts"
+            if [ -f "$f" ]; then files+=("$f$line"); else echo "::warning::$f not in this ref, skipped"; fi
+          done
+          [ ${#files[@]} -gt 0 ] || { echo "::error::none of the requested specs exist in this ref"; exit 1; }
+          echo "specs: ${files[*]} ×$REPEAT" | tee -a "$GITHUB_STEP_SUMMARY"
+          cp ../tools/.github/gpu-e2e/pw-gpuci.config.ts pw-gpuci.config.ts
+          t0=$(date +%s)
+          # CI unset: the repo config then takes its local real-GPU path (WebGPU, no NEEDS_GPU skips).
+          CI= pnpm exec playwright test --config pw-gpuci.config.ts --repeat-each "$REPEAT" "${files[@]}"
+          rc=$?
+          echo "e2e wall time: $(( $(date +%s) - t0 )) s, exit $rc" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit $rc
+      - name: e2e summary
+        if: ${{ always() && inputs.specs != 'none' }}
+        working-directory: target
+        run: |
+          [ -f "$GPUCI_OUT/results.json" ] || { echo "no results.json"; exit 0; }
+          node -e '
+            const r = require(process.argv[1]); const rows = {};
+            const walk = (s) => { for (const sp of s.specs ?? []) for (const t of sp.tests) for (const x of t.results) {
+              const k = `${sp.file}:${sp.line} ${sp.title}`; rows[k] ??= { pass: 0, fail: 0, skip: 0, ms: 0 };
+              const o = rows[k]; if (x.status === "passed") o.pass++; else if (x.status === "skipped") o.skip++; else o.fail++; o.ms += x.duration; }
+              for (const c of s.suites ?? []) walk(c); };
+            r.suites.forEach(walk);
+            let md = "| spec | pass | fail | skip | avg s |\n|---|---|---|---|---|\n";
+            for (const [k, o] of Object.entries(rows)) md += `| ${k} | ${o.pass} | ${o.fail} | ${o.skip} | ${(o.ms / 1000 / Math.max(1, o.pass + o.fail + o.skip)).toFixed(1)} |\n`;
+            console.log(md); require("fs").appendFileSync(process.env.GITHUB_STEP_SUMMARY, md);
+          ' "$GPUCI_OUT/results.json"
+      - name: probes
+        if: ${{ !cancelled() && inputs.probe_url != '' && steps.gpucheck.outcome == 'success' }}
+        working-directory: target
+        env:
+          URLS: ${{ inputs.probe_url }}
+          RUNS: ${{ inputs.probe_runs }}
+          SHARE: ${{ inputs.share_url }}
+          QUALITY: ${{ inputs.quality }}
+          PW_FROM: ${{ github.workspace }}/target
+        run: |
+          set -uo pipefail
+          mkdir -p "$GPUCI_OUT/probe-shots"; export PROBE_SHOTS="$GPUCI_OUT/probe-shots"
+          rc=0
+          for u in $URLS; do
+            # The share link belongs to one preview: only pass it for URLs on the same host.
+            s=""; [ -n "$SHARE" ] && [ "$(node -p 'new URL(process.argv[1]).host' "$u")" = "$(node -p 'new URL(process.argv[1]).host' "$SHARE")" ] && s="$SHARE"
+            t0=$(date +%s)
+            node ../tools/.github/gpu-e2e/probe.mjs "$u" "$RUNS" ${s:+"$s"} | tee -a "$GPUCI_OUT/probe.log"
+            r=${PIPESTATUS[0]}; [ "$r" -ne 0 ] && rc=1
+            echo "probe $u: $(tail -1 "$GPUCI_OUT/probe.log" | sed 's/.*: //') in $(( $(date +%s) - t0 )) s" >> "$GITHUB_STEP_SUMMARY"
+          done
+          exit $rc
+      - name: upload reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpu-e2e-${{ github.run_id }}
+          path: out/
+          retention-days: 14
+          if-no-files-found: ignore
