@@ -203,11 +203,28 @@ jobs:
             echo "probe $u: $(tail -1 "$GPUCI_OUT/probe.log" | sed 's/.*: //') in $(( $(date +%s) - t0 )) s" >> "$GITHUB_STEP_SUMMARY"
           done
           exit $rc
-      - name: upload reports
+      # Small artifact (results.json, probe log + shots, failure screenshots + error contexts) for quick download;
+      # traces + the html report (which embeds them) go in a separate, much larger one.
+      - name: upload results
         if: ${{ always() }}
         uses: actions/upload-artifact@v4
         with:
           name: gpu-e2e-${{ github.run_id }}
-          path: out/
+          path: |
+            out/results.json
+            out/probe.log
+            out/probe-shots/
+            out/test-results/**/*.png
+            out/test-results/**/*.md
           retention-days: 14
+          if-no-files-found: ignore
+      - name: upload traces
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpu-e2e-traces-${{ github.run_id }}
+          path: |
+            out/html/
+            out/test-results/**/*.zip
+          retention-days: 7
           if-no-files-found: ignore
