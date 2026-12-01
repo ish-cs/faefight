@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" href="data:," />
+    <title>FAEFight item bake (dev only)</title>
+    <style>
+      body { margin: 0; background: repeating-conic-gradient(#2a2f36 0 25%, #20242a 0 50%) 0 0 / 24px 24px; color: #ddd; font: 13px system-ui; }
+      #atlas { display: block; max-width: 100%; }
+      #status { padding: 6px 10px; }
+    </style>
+  </head>
+  <body>
+    <!-- Dev-only page (not in `vite build`, which bundles index.html only). Driven by scripts/bake-shop-atlas.mjs. -->
+    <div id="status">baking…</div>
+    <canvas id="gl" width="512" height="512" style="position: absolute; left: -9999px"></canvas>
+    <canvas id="atlas"></canvas>
+    <script type="module" src="/src/client/tools/itemBake.ts"></script>
+  </body>
+</html>

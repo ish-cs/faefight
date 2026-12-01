@@ -72,6 +72,25 @@ function orient(rotY: number, wall: boolean, out: THREE.Quaternion): THREE.Quate
   return out;
 }
 
+function trapMaterials() {
+  const plateMat = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.72, metalness: 0.55 });
+  plateMat.name = 'trap:plate';
+  const spikeMat = new THREE.MeshStandardNodeMaterial({ color: 0x8d9296, roughness: 0.32, metalness: 0.9 });
+  spikeMat.name = 'trap:spikes';
+  return { plateMat, spikeMat };
+}
+
+/** One standalone trap (plate + spikes `ext` 0..1 out), same geometry and materials as the layer (shop art bake). */
+export function trapModel(ext = 1): THREE.Group {
+  const { plateMat, spikeMat } = trapMaterials();
+  const g = new THREE.Group();
+  const spikes = new THREE.Mesh(spikeGeometry(), spikeMat);
+  spikes.position.y = T * 0.7;
+  spikes.scale.y = REST + (1 - REST) * ext;
+  g.add(new THREE.Mesh(plateGeometry(), plateMat), spikes);
+  return g;
+}
+
 export class TrapLayer {
   readonly root = new THREE.Group();
   private plates: THREE.InstancedMesh;
@@ -84,10 +103,7 @@ export class TrapLayer {
 
   constructor() {
     this.root.name = 'traps';
-    const plateMat = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.72, metalness: 0.55 });
-    plateMat.name = 'trap:plate';
-    const spikeMat = new THREE.MeshStandardNodeMaterial({ color: 0x8d9296, roughness: 0.32, metalness: 0.9 });
-    spikeMat.name = 'trap:spikes';
+    const { plateMat, spikeMat } = trapMaterials();
     const plateGeo = plateGeometry(), spikeGeo = spikeGeometry();
     this.plates = new THREE.InstancedMesh(plateGeo, plateMat, CAP);
     this.spikes = new THREE.InstancedMesh(spikeGeo, spikeMat, CAP);
