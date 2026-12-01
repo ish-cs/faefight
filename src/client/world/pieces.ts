@@ -625,6 +625,10 @@ export class PieceLayer {
 
   constructor() {
     this.root.name = 'pieces';
+    // the layer and its instanced meshes sit at the origin forever: skip them in the scene-wide matrix pass
+    // (100 players: ~500 cell meshes + hulls would each re-derive an identity matrix every frame)
+    this.root.matrixAutoUpdate = false;
+    this.root.matrixWorldAutoUpdate = false;
     const pickMat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
     for (const k of KINDS) {
       const v = BUILDERS[k]();
@@ -715,6 +719,7 @@ export class PieceLayer {
       im.castShadow = im.receiveShadow = true;
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       im.name = `piece:${kind}:${slot}`;
+      im.matrixAutoUpdate = false;
       markStaticUniforms(im); // changes arrive as attribute / texture versions (refreshSkip.ts)
       this.root.add(im);
       meshes.push(im);
@@ -723,6 +728,7 @@ export class PieceLayer {
     proxy.count = 0;
     proxy.visible = false; // raycast-only (Raycaster ignores .visible)
     proxy.name = `pieceHull:${kind}`;
+    proxy.matrixAutoUpdate = false;
     this.root.add(proxy);
     this.proxies.push(proxy);
     const at = key.indexOf('@');
