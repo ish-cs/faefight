@@ -80,6 +80,13 @@ calibration (Brier vs the naive "1 / players left", ECE, reliability table, per 
 - **Counterfactual coach (prototype)**: a regressor A(s, goal); at each decision the best alternative goal and its
   predicted gain.
 
+v0 result (run 46595837545, 504 games / 1.85 M rows): AUC 0.77, Brier 0.159 vs naive 0.173 (1v1 0.166 vs 0.250, 8p
+0.152 vs 0.155), ECE 6.2 pts, overconfident at the top (95.8 % predicted → 78.5 % won). v0.1 (committed, not yet run)
+regularises harder and adds out-of-fold isotonic recalibration. First findings: a seal adds +5.8 % win chance at once
+(+6.6 % after 10 s, ±0.6) over a normal moment, more in 1v1 (+8.7 %) than 8p (+5.8 %), more later in the match
+(+4.6 % at 0–3 min → ~+10 % at 6–12 min), more for healthy, geared, aggressive sealers; vulture seals (a rival someone
+else killed) are the weakest (+3.1 %). Full report: faefight-ops/rl/game/judge-46595837545/report.md.
+
 Known limits of v0, fixed in v1:
 
 1. **Confounding.** A bot picks a goal because of the state, so A is an association. v1 gets real counterfactuals from
