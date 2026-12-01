@@ -133,6 +133,17 @@ test('shop v2: tabs, tile states, hotkeys, quick strip, BUY ×N, re-buy, opens o
   await expect.poll(async () => (await me()).inv.pieces.wood ?? 0, { timeout: 15_000 }).toBe((before.inv.pieces.wood ?? 0) + 7);
   await expect.poll(async () => (await me()).inv.medkits).toBe(before.inv.medkits + 1);
   expect(Object.keys((await me()).inv.weapons).sort()).toEqual(Object.keys(before.inv.weapons).sort());
+
+  // Fits every window without scrolling (1024×768 up to 1920×1080, the user's tall 1046×1734, short 1100×700).
+  for (const vp of [{ width: 1024, height: 768 }, { width: 1280, height: 720 }, { width: 1100, height: 700 }, { width: 1920, height: 1080 }, { width: 1046, height: 1734 }]) {
+    await page.setViewportSize(vp);
+    await page.waitForTimeout(200);
+    const fit = await page.evaluate(() => {
+      const s = document.querySelector('.shop2') as HTMLElement, r = document.querySelector('.hud .panel')!.getBoundingClientRect();
+      return { scroll: s.scrollHeight - s.clientHeight, inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight };
+    });
+    expect(fit, `${vp.width}x${vp.height}`).toEqual({ scroll: 0, inside: true });
+  }
   await page.keyboard.press('Escape');
 
   expect(errors).toEqual([]);
