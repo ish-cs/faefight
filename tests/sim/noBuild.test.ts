@@ -3,7 +3,7 @@ import { boxesOverlap, validatePlacement } from '../../src/sim/building';
 import { BuildAim } from '../../src/client/buildAim';
 import { MAP, PIECES } from '../../src/sim/constants';
 import { Physics } from '../../src/sim/physics';
-import { buildMap, type IslandLayout } from '../../src/sim/map';
+import { VAULT_HALF, buildMap, type IslandLayout } from '../../src/sim/map';
 import { add, forward, norm, rotateY, sub, v3 } from '../../src/sim/vec';
 import type { PieceKind, Vec3 } from '../../src/sim/types';
 
@@ -41,18 +41,22 @@ describe('no-build zones', () => {
     expect(place('wood', local(g, 0, -2), stand(g)).ok).toBe(true);
   });
 
+  // The vault is a low floor safe inside the bunker against the back wall (user design 2026-11-29; it was a 2 m
+  // cabinet in the yard): placed from inside the bunker, toward the room centre is -Z in this frame.
   test('rejects a piece intersecting the vault body, accepts one beside it', () => {
-    const v = isl().vault;
-    expect(place('wood', v, stand(v))).toEqual({ ok: false, reason: 'too close to vault' });
-    expect(place('sandbags', local(v, 1.2, 0), stand(v))).toEqual({ ok: false, reason: 'too close to vault' });
-    expect(place('wood', local(v, 0, -2), stand(v)).ok).toBe(true);
+    const v = isl().vault, inside = isl().bunker.center;
+    expect(place('wood', local(v, 0, -0.5), inside)).toEqual({ ok: false, reason: 'too close to vault' });
+    expect(place('sandbags', local(v, 0, -0.5), inside)).toEqual({ ok: false, reason: 'too close to vault' });
+    const r = place('wood', local(v, 0, -1.5), inside);
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.pos.y).toBeCloseTo(v.y, 2);
   });
 
   test('accepts a piece directly above the vault (resting on it)', () => {
     const v = isl().vault;
-    const r = place('sandbags', add(v, v3(0, 2.1, 0)), stand(v));
+    const r = place('sandbags', add(v, v3(0, 0.9, 0)), isl().bunker.center);
     expect(r.ok).toBe(true);
-    if (r.ok) expect(r.pos.y).toBeCloseTo(v.y + 2.0, 2);
+    if (r.ok) expect(r.pos.y).toBeCloseTo(v.y + 2 * VAULT_HALF.y, 2);
   });
 
   test('rejects on the potion seller, accepts nearby; zone follows the seller', async () => {

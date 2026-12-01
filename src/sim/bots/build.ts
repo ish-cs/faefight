@@ -1,6 +1,6 @@
 import * as dm from '../dmath';
 import { PIECES, RAMP_SLAB } from '../constants';
-import type { Bunker, IslandLayout } from '../map';
+import { yardSpot, type Bunker, type IslandLayout } from '../map';
 import { isSealed } from '../seal';
 import type { Difficulty, PieceKind, PieceState, Vec3 } from '../types';
 import { add, dist2D, forward, norm, right, rotateY, scale, sub, v3, yawOf } from '../vec';
@@ -91,7 +91,7 @@ export function fortPlan(map: IslandLayout[], home: number, t: Traits): Slot[] {
     for (const s of sides) out.push({ kind: 'sandbags', pos: at(add(c, scale(right(isl.bunker.facingYaw), s))), rotY: isl.bunker.facingYaw, tag: 'econ' });
   };
   post(near[0]);
-  econ(isl.vault, [-1.05, 1.05]);
+  econ(yardSpot(isl), [-1.05, 1.05]); // the yard where the vault stood before it moved into the bunker
   if (near.length > 1) post(near[1]);
   econ(isl.generator, [0]);
   econ(isl.shop, [0]);

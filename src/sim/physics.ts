@@ -2,7 +2,7 @@ import * as dm from './dmath';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { HEAD, PIECES, PLAYER, rampHull, TICK_HZ } from './constants';
 import { generatorZone, islandNoBuildZones, potionZone, type NoBuildZone } from './building';
-import { bunkerSlitBoxes, bunkerWallBoxes, harborCraneBoxes, type IslandLayout, type MapDef } from './map';
+import { bunkerSlitBoxes, bunkerWallBoxes, harborCraneBoxes, VAULT_HALF, type IslandLayout, type MapDef } from './map';
 import { defaultPotionShops } from './potions';
 import { propColliderDesc, type PropSpawn } from './props';
 import type { PieceState, Vec3 } from './types';
@@ -59,7 +59,7 @@ const CAPSULE_HALF = (PLAYER.height - 2 * PLAYER.radius) / 2;
 const quatY = (r: number) => ({ x: 0, y: dm.sin(r / 2), z: 0, w: dm.cos(r / 2) });
 
 /** Station props (generator, vault, shop NPC) as solid boxes: half extents. */
-export const PROP_HALF = { generator: v3(0.6, 0.7, 0.6), vault: v3(0.6, 1.0, 0.5), shop: v3(0.3, 0.9, 0.3) };
+export const PROP_HALF = { generator: v3(0.6, 0.7, 0.6), vault: v3(VAULT_HALF.x, VAULT_HALF.y, VAULT_HALF.z), shop: v3(0.3, 0.9, 0.3) };
 /** Center island stations as solid boxes (the shield well is a flat pad: no collider). */
 export const CENTER_PROP_HALF = { goldGen: v3(0.6, 0.7, 0.6), supplyGen: v3(0.7, 0.6, 0.7), potionShop: v3(0.3, 0.9, 0.3) };
 

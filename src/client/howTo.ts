@@ -27,7 +27,7 @@ function steps(): { icon: keyof typeof ICON; title: string; text: string }[] {
     { icon: 'rocket', title: 'Rocket jump', text: `Fire a rocket at your feet to launch high: ${ROCKET.selfDmgMax} damage at most, soft landing.` },
     { icon: 'seal', title: 'Seal their bunker', text: 'Plug all 3 doorways of their bunker while they are dead or outside it.' },
     { icon: 'skull', title: 'Respawn', text: `Respawn takes ${LIFECYCLE.respawnSec} s; die with your bunker sealed and you are out for good.` },
-    { icon: 'timer', title: 'Sealed in yourself?', text: `Sealed while dead? Respawn trapped and break out within ${LIFECYCLE.breakoutSec} seconds.` },
+    { icon: 'timer', title: 'Sealed in yourself?', text: `Sealed while dead? Respawn trapped: ${LIFECYCLE.breakoutSec} seconds to blast out with a charge from your floor vault.` },
     { icon: 'storm', title: 'Sudden death', text: 'Doorways barred, no respawns, the storm closes in, and survivors glow through walls.' },
   ];
 }

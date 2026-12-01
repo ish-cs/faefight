@@ -407,7 +407,13 @@ describe('bots and potions', () => {
     m.debugSetPotionShops([at]);
     m.debugGive(2, { cash: 2000 });
     let best = 0;
+    // The idle human stays out of the bot's sight (in a corner of its own bunker, off the line through the two front
+    // doorways): drinking waits while an enemy is in sight, and which way the bot happens to face shouldn't decide this.
+    const hb = m.map[0].bunker;
+    const side = right(hb.facingYaw);
+    const hide = v3(hb.center.x + side.x * 1.5, m.map[0].groundY, hb.center.z + side.z * 1.5);
     for (let i = 0; i < 90; i++) {
+      m.debugTeleport(1, hide);
       m.debugTeleport(2, at);
       const s = m.tick(new Map());
       best = Math.max(best, s.players[1].shield + (s.players[1].drinking ? 1 : 0));

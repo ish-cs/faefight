@@ -46,6 +46,8 @@ describe('skill ladder (1v1 series)', () => {
         if (!spawnedAt.has(p.id)) spawnedAt.set(p.id, snap.time);
         // Walking out after a respawn, or breaking out of a sealed bunker, is what being in there is for.
         if (snap.time - spawnedAt.get(p.id)! < 3 || p.breakoutUntil !== null) continue;
+        // So is a vault trip: the vault is on the bunker floor (user design 2026-11-29).
+        if ((m.botBrain(p.id) as { currentGoal?: string } | undefined)?.currentGoal === 'bank') continue;
         alive++;
         if (insideBunker(m.map[p.island].bunker, p.pos)) near++;
       }
