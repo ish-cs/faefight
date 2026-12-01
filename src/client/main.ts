@@ -2169,6 +2169,18 @@ const camFeel = new CamFeel();
       renderInfo: () => renderer.info(),
       /** Sudden-death reveal: players whose outline is on this frame (tests/e2e/sdReveal.spec.ts). */
       sdOutlined: () => renderer.characters.outlinedIds(),
+      /** Sudden-death outline drawing on/off (the reveal itself stays): e2e on/off pixel compare, perf A/B. */
+      sdOutlineDraw: (on: boolean) => renderer.revealDraw(on),
+      /** The outline's mask (last frame): one char per pixel, '1' = a revealed body covers it (e2e: body-interior pixels). */
+      sdMask: async () => {
+        const rt = renderer.world.sky.revealMask?.renderTarget;
+        if (!rt) throw new Error('sdMask: no reveal mask pass');
+        const { width: w, height: h } = rt;
+        const px = await renderer.gpu.readRenderTargetPixelsAsync(rt, 0, 0, w, h) as Uint8Array;
+        let s = '';
+        for (let i = 0; i < w * h; i++) s += px[i * 4] > 127 ? '1' : '0';
+        return { w, h, mask: s };
+      },
       /** The reveal timeout firing now (tests/e2e/revealRace.spec.ts: a slow load timing out mid shader compile). */
       revealTimeout: revealTimedOut,
       /** Wildlife: drawn instances per species / swarm, and live agents (incl. hidden + off-screen) per species. */
@@ -2552,6 +2564,10 @@ const camFeel = new CamFeel();
       renderer.characters.hiddenId = spectator.firstPerson && spectator.following !== null ? spectator.following : humanId;
       replayUi?.setFollow(spectator.following);
     } else { spectator.exit(); hud.setMirror(null); setCine(false); }
+    // Sudden-death reveal: never outline whoever the camera watches (killcam: the killer), nor our own seat (kept by a
+    // bot after /spectate).
+    renderer.revealSkip.follow = kc ? killcam.killer : spectating ? spectator.following ?? -1 : -1;
+    renderer.revealSkip.self = selfId;
     // Online: tell the host who we watch, so it can send that player's HUD state (only while we're dead).
     const following = spectator.following;
     if (following !== lastFollow) { lastFollow = following; backend.follow?.(following); }

@@ -11,7 +11,7 @@ import type { IslandLayout, MapDef } from '../sim/map';
 import type { MatchEvent, PieceKind, PieceState, Snapshot, TrapRequest, TurretRequest, Vec3, WeaponKind } from '../sim/types';
 import { buildMuzzleFlash, buildWeapon } from './characters/weapons';
 import { CharacterSystem, type Motion } from './characters/avatar';
-import { revealIds } from './characters/revealOutline';
+import { revealDebug, revealIds } from './characters/revealOutline';
 import { NpcSystem } from './characters/npcs';
 import { GunFx } from './gunFx';
 import { PlayerTrack, RenderClock } from './interp';
@@ -82,6 +82,10 @@ export class Renderer {
   /** Landing dust and water-entry splashes (world/bodyFx.ts). */
   readonly bodyFx = new BodyFx();
   private humanId = 0;
+  /** Never outlined by the sudden-death reveal: who the camera follows (spectating / killcam) and our own seat (-1 = none). */
+  readonly revealSkip = { follow: -1, self: -1 };
+  /** Debug / e2e / perf A/B: the sudden-death outline drawn or not (the reveal itself unchanged). */
+  revealDraw(on: boolean) { revealDebug.off = !on; }
   private curr: Snapshot | null = null;
   /** Display-rate playback of other players: adaptive clock + per-player Hermite tracks (interp.ts). */
   private clock = new RenderClock();
@@ -714,9 +718,10 @@ export class Renderer {
     this.smokeClouds = snap?.smokes;
     this.smokeNow = this.replay ? this.replay.snap.time : this.playT ?? snap?.time ?? 0;
     if (snap) {
-      // Replay: nobody is "local" (everyone's yaw comes from the recording).
+      // Replay: nobody is "local" (everyone's yaw comes from the recording). The reveal never outlines you
+      // (killcam: the victim) nor whoever the camera follows.
       const viewer = this.replay ? -1 : this.humanId;
-      this.characters.sync(snap.players, viewer, localYaw, snap.time, motion, snap.hidden, revealIds(snap, viewer));
+      this.characters.sync(snap.players, viewer, localYaw, snap.time, motion, snap.hidden, revealIds(snap, this.humanId, this.revealSkip.follow, this.revealSkip.self));
       // Labels within reach of the player (predicted feet when playing, else the camera).
       this.lootView.frame(dt, now / 1000, this.local?.pos ?? this.camera.position, this.camera);
     }
