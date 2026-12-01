@@ -788,18 +788,20 @@ export class Bot {
       const r = this.aim.track(now, dt, eye, add(foe.pos, v3(0, aimY, 0)), foe.id, cur, (scoped ? this.P.sniper.scopeAim[this.difficulty] : 1) * (me.equipped === 'sniper' ? 1 : longK));
       look = r;
       fire = r.ready && r.onTarget && gunReady(foeDist) && !scratch && !across && !this.burstRest(now, me, foeDist);
+      // A long shot I'd likely miss even set for it (gunSkill.minHit) isn't worth the round or my position, unless they're
+      // on me. Not worth standing for either: no planting or scoped steadying for it (that froze bots in place for minutes).
+      const oddsHold = !hittingMe && g.minHit > 0 && foeDist >= ODDS_FROM_M && this.hitOdds(me, foeDist, now) < g.minHit;
       // (Not while getting away, building or closing in: those shots go out on the move.)
       // Only when the fight is what I'm doing (a chore or a trip doesn't stop for a potshot), and not in a trade (they've
       // hit me lately): a moving body is the harder one to track.
-      const plant = (me.equipped === 'rifle' || me.equipped === 'smg' || me.equipped === 'pistol') && foeDist >= g.longM && !hittingMe &&
+      const plant = (me.equipped === 'rifle' || me.equipped === 'smg' || me.equipped === 'pistol') && foeDist >= g.longM && !hittingMe && !oddsHold &&
         this.goal === 'fight' && !act.build && !act.approach && this.healHideAt === null;
       if (plant && r.ready && gunReady(foeDist) && !scratch && !across) this.plantFor = now;
       if (fire && plant && Math.hypot(me.vel.x, me.vel.z) > PLANT_SPEED) fire = false;
-      // A long shot I'd likely miss (gunSkill.minHit) isn't worth the round or my position, unless they're on me.
-      if (fire && !hittingMe && g.minHit > 0 && foeDist >= ODDS_FROM_M && this.hitOdds(me, foeDist, now) < g.minHit) fire = false;
+      if (oddsHold) fire = false;
       // Sniper: scoped in, then on target for sniper.steadySec before the shot (a steady shot, not a hip flick).
       if (me.equipped === 'sniper') {
-        const steady = scoped && r.ready && r.onTarget && gunReady(foeDist) && !across;
+        const steady = scoped && r.ready && r.onTarget && gunReady(foeDist) && !across && !oddsHold;
         this.steadySince = steady ? this.steadySince ?? now : null;
         // ...and the crosshair settled: the last shot's bloom down to sniper.settleDeg (no firing into the bloom).
         const cone = spreadDeg('sniper', me, now, { speed: Math.hypot(me.vel.x, me.vel.z), grounded: true });
@@ -2722,14 +2724,16 @@ export class Bot {
   }
 
   /**
-   * My own read of a shot's odds at a body `d` m off: my aim error (the tracked, long-range cone, about half a cone
-   * radius per axis) and the gun's spread now, against the half-width and half-height they show.
+   * My own read of a shot's odds at a body `d` m off, set for it (feet planted; a sniper scoped in): my aim error (the
+   * tracked cone as aim.track gets it, about half a cone radius per axis) and the gun's spread, against the half-width
+   * and half-height they show.
    */
   private hitOdds(me: PlayerState, d: number, now: number): number {
     const g = this.P.gunSkill[this.difficulty];
-    const longK = 1 - (1 - g.longAim) * Math.max(0, Math.min(1, (d - g.longM) / 40));
-    const aimSd = AIM[this.difficulty].coneRad * 0.7 * longK * 0.5;
-    const spread = spreadDeg(me.equipped, me, now, { speed: Math.hypot(me.vel.x, me.vel.z), grounded: true }) * (Math.PI / 180) * 0.5;
+    const sniper = me.equipped === 'sniper';
+    const coneK = sniper ? this.P.sniper.scopeAim[this.difficulty] : 1 - (1 - g.longAim) * Math.max(0, Math.min(1, (d - g.longM) / 40));
+    const aimSd = AIM[this.difficulty].coneRad * 0.7 * coneK * 0.5;
+    const spread = spreadDeg(me.equipped, sniper ? { ...me, ads: true } : me, now, { speed: 0, grounded: true }) * (Math.PI / 180) * 0.5;
     const sd = Math.hypot(aimSd, spread);
     const px = Math.min(1, 0.8 * (0.35 / d) / sd), py = Math.min(1, 0.8 * (0.85 / d) / sd);
     return px * py;

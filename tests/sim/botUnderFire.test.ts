@@ -99,3 +99,43 @@ describe('under fire: chores weighed against the hits (drive.underFire)', () => 
     expect(score('hard', ctx(60, 30, true))).toBeGreaterThan(h);
   });
 });
+
+/**
+ * Shot-odds discipline (gunSkill.minHit) must not root a bot to the spot: a shot it won't take is no reason to plant its
+ * feet or steady a scope on it (r4 mixed ×120: Medium snipers stood "steadying" on a far rival for 76-251 s, never
+ * firing). A Medium bot holding only a sniper, a passive rival ~100 m off in plain sight across the water, 60 s: it
+ * either shoots or gets on with something, never stands still for 30 s.
+ */
+describe('a long shot not taken is not stood for', () => {
+  test('Medium with a sniper, a rival ~100 m off: never still ≥30 s without a shot', async () => {
+    const m = await Match.create({
+      players: [{ name: '', isBot: true, difficulty: 'medium' }, { name: 'r', isBot: false }, { name: 'a', isBot: false }, { name: 'b', isBot: false }], seed: 5,
+    }, { makeBot: (id, dd, rng) => new Bot(id, dd, rng) });
+    const players = (m as unknown as { s: { players: Map<number, PlayerState> } }).s.players;
+    const physics = (m as unknown as { physics: { raycast(o: unknown, d: unknown, len: number, skip: number, slits: boolean): unknown } }).physics;
+    const me = players.get(1)!;
+    const y0 = m.map[0].groundY, y2 = m.map[2].groundY;
+    let spot: [number, number, number, number] | null = null;
+    for (const bx of [-50, -54, -58, -62]) for (const bz of [-12, -6, 0, 6, 12]) for (const sx of [46, 50, 54, 58]) for (const sz of [-12, -6, 0, 6, 12]) {
+      if (spot) break;
+      const a = vec3(bx, y0 + 1.6, bz), b = vec3(sx, y2 + 1.2, sz), d = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+      if (d < 96 || d > 112) continue;
+      if (!physics.raycast(a, vec3((b.x - a.x) / d, (b.y - a.y) / d, (b.z - a.z) / d), d, -1, true)) spot = [bx, bz, sx, sz];
+    }
+    if (!spot) throw new Error('no clear 96-112 m line between islands 0 and 2 (map changed?)');
+    m.debugTeleport(1, vec3(spot[0], y0 + 0.05, spot[1]));
+    m.debugTeleport(2, vec3(spot[2], y2 + 0.05, spot[3]));
+    m.debugGive(1, { weapons: { sniper: { mag: WEAPONS.sniper.mag, spare: 20 } } });
+    m.debugSetGenerator(0, 0);
+    let still = { x: me.pos.x, z: me.pos.z, t: 0 }, longest = 0, shots = 0;
+    for (let i = 0; i < 60 * 30; i++) {
+      const snap = m.tick(new Map());
+      if (snap.events.some((e) => e.type === 'shot' && e.data.by === 1)) { shots++; still = { x: me.pos.x, z: me.pos.z, t: snap.time }; }
+      if (Math.hypot(me.pos.x - still.x, me.pos.z - still.z) > 1) still = { x: me.pos.x, z: me.pos.z, t: snap.time };
+      longest = Math.max(longest, snap.time - still.t);
+    }
+    m.dispose();
+    console.log('sniper odds', JSON.stringify({ longest: Math.round(longest), shots }));
+    expect(longest).toBeLessThan(30);
+  }, 120_000);
+});
