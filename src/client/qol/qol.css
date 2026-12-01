@@ -180,4 +180,6 @@
 .hud.killcam-on .qol-killcam-fade { transition: none; }
 /* A clean frame: only the replay, its card and the kill feed (the card carries the recap's facts; it's back after). */
 .hud.killcam-on > :not(.qol-killcam):not(.qol-killcam-frame):not(.qol-killcam-fade):not(.killfeed) { visibility: hidden; }
+/* The kill feed lives in the top-right column (.tr) since the minimap: the column hides, the feed shows through. */
+.hud.killcam-on > .tr > .killfeed { visibility: visible; }
 @keyframes kc-rec { to { opacity: 0.2; } }
