@@ -755,6 +755,7 @@ export class Nav {
     const me = this.view.self;
     if (this.view.groundAt(me.pos.x, me.pos.z) === null || !this.onDeck(me.pos)) return false;
     let x = me.pos.x, z = me.pos.z, y = me.pos.y, vx = me.vel.x, vz = me.vel.z, vy = PLAYER.jumpVelocity, gap = false;
+    let gapFrom: number | null = null, gapTo = 0;
     const speed = sprint ? PLAYER.sprint : PLAYER.walk, wx = dir.x * speed, wz = dir.z * speed;
     for (let t = 0; t < 2; t += JUMP_STEP) {
       const dx = wx - vx, dz = wz - vz, d = Math.hypot(dx, dz), step = MOVE.airAccel * JUMP_STEP;
@@ -762,10 +763,13 @@ export class Nav {
       vy -= PLAYER.gravity * JUMP_STEP;
       x += vx * JUMP_STEP; z += vz * JUMP_STEP; y += vy * JUMP_STEP;
       const g = this.view.groundAt(x, z);
-      if (g === null) gap = true;
+      if (g === null) { gap = true; gapFrom ??= Math.hypot(x - me.pos.x, z - me.pos.z); gapTo = Math.hypot(x - me.pos.x, z - me.pos.z); }
       if (vy > 0) continue;
       if (g !== null && y <= g + 0.05) {
-        if (!gap || this.deckUnder(v3(x, g, z)) || me.pos.y - g > MAX_DROP) return false;
+        // Only the short gap nav already counts as walked across (STEP_GAP): a wider one is a bridge's or a hook's
+        // job (botDrown 'grapple to a ledge': a part-built bridge's tip 4 m from the center's edge leapt, the fight
+        // goal steered it mid-air, it came down on its own decks and never hooked).
+        if (!gap || gapTo - gapFrom! > STEP_GAP || this.deckUnder(v3(x, g, z)) || me.pos.y - g > MAX_DROP) return false;
         return [[PLAYER.radius, 0], [-PLAYER.radius, 0], [0, PLAYER.radius], [0, -PLAYER.radius]]
           .filter(([ox, oz]) => this.view.groundAt(x + ox, z + oz) !== null).length >= 3;
       }
