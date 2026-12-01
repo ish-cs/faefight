@@ -228,11 +228,6 @@ export class InterestManager {
     return x;
   }
 
-  /** Read-only line-of-sight test (the reveal test without its bookkeeping): the client minimap's fog on the host. */
-  sees(me: PlayerState, t: PlayerState): boolean {
-    return this.perceives(me, v3(me.pos.x, me.pos.y + PLAYER.eyeHeight, me.pos.z), t);
-  }
-
   private perceives(me: PlayerState, eye: Vec3, t: PlayerState): boolean {
     const dx = t.pos.x - me.pos.x, dz = t.pos.z - me.pos.z;
     if (Math.hypot(dx, t.pos.y - me.pos.y, dz) <= INTEREST.nearRadius) return true;

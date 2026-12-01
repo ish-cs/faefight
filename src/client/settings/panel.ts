@@ -6,7 +6,7 @@ import {
   rebind, setKeymapSuspended, unbind,
 } from '../keymap';
 import {
-  CROSSHAIR_COLORS, CROSSHAIRS, type Crosshair, FRAME_CAPS, GEN_ALERT_PCTS, LIMITS, MINIMAP_SIZES, QUALITIES, type Settings, settings,
+  CROSSHAIR_COLORS, CROSSHAIRS, type Crosshair, FRAME_CAPS, GEN_ALERT_PCTS, LIMITS, QUALITIES, type Settings, settings,
 } from './store';
 import type { Quality } from '../world/sky';
 import { BLUR_LEVELS, blurAvailable, SPECTATE_BLUR_LEVELS } from '../world/motionBlur';
@@ -359,10 +359,6 @@ export function openSettings(opts: { onClose?: () => void; tab?: Tab } = {}): { 
     section('HUD');
     slider('HUD size', 'Scales the in-match HUD (it also shrinks by itself in small windows)', 'set-hud-scale', LIMITS.hudScale[0], LIMITS.hudScale[1], 0.05,
       () => g().hudScale, (x) => set((d) => { d.gameplay.hudScale = x; }), (x) => `${Math.round(x * 100)}%`);
-    toggle('Minimap', `Top-right map around you (whole map: ${keyLabel(settings.get().controls.keys.map[0] ?? '') || '—'})`, 'set-minimap', () => g().minimap, (x) => set((d) => { d.gameplay.minimap = x; }));
-    segmented('Minimap size', '', 'set-minimap-size', MINIMAP_SIZES, (x) => x[0].toUpperCase() + x.slice(1), () => g().minimapSize, (x) => set((d) => { d.gameplay.minimapSize = x; }));
-    segmented('Minimap turns', 'With your view (your heading is up), or north up', 'set-minimap-rotate', ['view', 'north'] as const,
-      (x) => (x === 'view' ? 'With view' : 'North up'), () => (g().minimapRotate ? 'view' : 'north'), (x) => set((d) => { d.gameplay.minimapRotate = x === 'view'; }));
     section('Alerts');
     segmented('Generator alert', 'Soft ping + toast when your home generator reaches this', 'set-gen-alert', GEN_ALERT_PCTS,
       (x) => (x === 100 ? 'Full' : x === 0 ? 'Off' : `${x}%`), () => g().genAlertPct, (x) => set((d) => { d.gameplay.genAlertPct = x; }));

@@ -81,8 +81,6 @@ import type { PracticeCmd } from '../sim/practice';
 import { PracticePanel } from './practicePanel';
 import { director } from './cinematic/director';
 import { CinematicOverlay } from './cinematic/overlay';
-import { Minimap } from './minimap/minimap';
-import { InterestManager } from '../net/interest';
 import { EmoteWheel } from './emoteWheel';
 import { isWheelId, quipLines, type WheelId } from '../sim/emotes';
 // UI theme last: its tokens and skin win over style.css / qol.css / settings.css (docs/ui-style.md).
@@ -1698,21 +1696,7 @@ const camFeel = new CamFeel();
   // Cinematic mode: the broadcast director picks the action and frames it (cinematic/*.ts). Watch bots starts
   // in it; while spectating in any match N toggles it; Esc leaves it.
   const cineCam = new mods.cinematic.CinematicCamera(renderer.camera, () => renderer.collidables);
-  const cineOverlay = new CinematicOverlay(app, hud.tr);
-  // Minimap (top-right column) + big map (G). Host / solo: its fog uses the same line-of-sight test the host's
-  // anti-ESP filter applies to remote players; a remote client trusts the host's `hidden` list instead.
-  const minimap = new Minimap(hud.tr, hud.root);
-  let minimapLos: InterestManager | null = null;
-  let minimapHome: number | null | undefined;
-  let minimapPiecesAt = -1;
-  const minimapFwd = new THREE.Vector3(), minimapAt = new THREE.Vector3();
-  window.addEventListener('keydown', (e) => {
-    const t = e.target as HTMLElement | null;
-    if (e.repeat || (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable))) return;
-    if (!isAction('map', e.code) || chat.open || hud.panelOpen || !mapDef) return;
-    e.preventDefault();
-    minimap.toggleBig();
-  });
+  const cineOverlay = new CinematicOverlay(app);
   let cineWant = !!end.cinematic;
   const setCine = (on: boolean) => {
     if (director.active === on) return;
@@ -2063,10 +2047,6 @@ const camFeel = new CamFeel();
   function mapReady(def: MapDef, id: number, island: number) {
     mapDef = def;
     map = def.islands;
-    minimap.setTitle(def.name);
-    minimap.setMap(def, null);
-    minimapHome = undefined;
-    minimapLos = backend.buffered ? null : new InterestManager(def.islands, def.statics);
     hookRange = grappleRange(map);
     if (practice) renderer.dayNight.setCycle(null); // the range has no sudden death: always day
     loading.progress('map', 1, `Building ${def.name}`);
@@ -2111,12 +2091,6 @@ const camFeel = new CamFeel();
     predictor?.onSnapshot(s);
     killcam.push(s);
     latest = s;
-    {
-      const mine0 = s.players.find((p) => p.id === humanId);
-      const home = mine0 ? mine0.island : null;
-      if (mapDef && home !== minimapHome) { minimapHome = home; minimap.setMap(mapDef, home); }
-      minimap.onEvents(s.events, s.time, mine0, s.players);
-    }
     if (buffer) qol.onNetSnapshot();
     shots.reconcile(s.events, humanId, performance.now());
     renderer.ingest(s);
@@ -2209,7 +2183,6 @@ const camFeel = new CamFeel();
         return g?.visible ? { x: g.position.x, y: g.position.y, z: g.position.z } : null;
       },
       /** E2E: open the shop panel wherever we stand (its buttons may still refuse away from the shop). */
-      minimap: () => ({ ...minimap.stats, big: minimap.bigOpen, markers: minimap.fog.count }),
       openShop: () => { hud.openShop(); if (document.pointerLockElement) document.exitPointerLock(); },
       spectator: () => ({
         ...spectator.info(),
@@ -2549,27 +2522,6 @@ const camFeel = new CamFeel();
     // Online: tell the host who we watch, so it can send that player's HUD state (only while we're dead).
     const following = spectator.following;
     if (following !== lastFollow) { lastFollow = following; backend.follow?.(following); }
-    if (snap && mapDef && minimap.due(now)) {
-      const g = settings.get().gameplay;
-      // Centre: the player you play or follow (smoothed render position), else the free camera.
-      const cid = spectating ? spectator.following : me?.alive ? humanId : null;
-      const at = cid !== null ? renderer.playerPos(cid, minimapAt) : null;
-      renderer.camera.getWorldDirection(minimapFwd);
-      const cx = at ? at.x : renderer.camera.position.x, cz = at ? at.z : renderer.camera.position.z;
-      // Host / solo line of sight: piece occluders refreshed at most twice a second.
-      if (minimapLos && snap.time - minimapPiecesAt > 0.5) { minimapLos.update(snap); minimapPiecesAt = snap.time; }
-      if (minimapPiecesAt > snap.time) minimapPiecesAt = -1;
-      const los = minimapLos;
-      minimap.frame(now, {
-        snap, cx, cz, meX: at ? at.x : null, meZ: at ? at.z : null, fwdX: minimapFwd.x, fwdZ: minimapFwd.z,
-        viewerId: me && !me.eliminated && !watching ? humanId : spectator.following,
-        // Everyone shows only once you are out (eliminated, watching, a replay, match over): dead-and-respawning keeps the fog.
-        spectator: !!replay || hud.ended || watching || !me || me.eliminated,
-        suddenDeath: snap.suddenDeath, remote: backend.buffered,
-        canSee: los ? (a, b) => los.sees(a, b) : undefined,
-        opts: { on: g.minimap, size: g.minimapSize, rotate: g.minimapRotate },
-      });
-    }
     const bd = brainX.overlayOn ? brainX.current : null;
     brainFx.update(bd, bd ? renderer.playerPos(bd.id, brainFeet) : null, (id) => renderer.playerPos(id, brainTmp), now / 1000);
     input.applyKick(dt);

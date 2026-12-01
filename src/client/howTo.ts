@@ -51,7 +51,6 @@ function controls(): { id: string; keys: string[]; label: string }[] {
     { id: 'rotate', keys: [k('rotateLeft'), k('rotateRight')], label: 'Rotate piece' },
     { id: 'freePlace', keys: [k('freePlace')], label: 'Free-place (hold)' },
     { id: 'scoreboard', keys: [k('scoreboard')], label: 'Scoreboard (hold)' },
-    { id: 'map', keys: [k('map')], label: 'Big map' },
     { id: 'chat', keys: [k('chat')], label: 'Chat' },
     { id: 'emote', keys: [k('emote')], label: 'Emotes (hold)' },
     { id: 'camera', keys: [k('camera')], label: 'First person' },

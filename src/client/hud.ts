@@ -292,11 +292,6 @@ export class Hud {
   private damage = el('div', 'damage-flash');
   private endScreen = el('div', 'end-screen');
   private fps = el('div', 'fps');
-  /**
-   * Top-right column (ui/hud.css .hud .tr): fps, spectator ALIVE count, net warning, minimap, kill feed stack in
-   * one flex column (CSS `order`), so none of them can overlap whatever is shown.
-   */
-  readonly tr = el('div', 'tr');
   /** Shift+F3 perf detail under the counter (frame/GPU ms, draw calls, triangles, governor rung). */
   private fpsDetail = el('div', 'fps-detail');
   private stamina = el('div', 'stamina');
@@ -370,9 +365,8 @@ export class Hud {
     this.stormVignette.dataset.testid = 'storm-vignette';
     this.elimBanner.dataset.testid = 'elim-banner';
     this.lowHp.dataset.testid = 'lowhp-vignette';
-    this.root.append(tl, bl, br, tc, this.hotbar, this.heal, this.drinkBox, this.prompt, this.tr, this.scope, this.crosshair, this.killConfirm, this.reloadRing, this.chargeRing, this.center,
-      this.sealedBanner, this.stormVignette, this.lowHp, this.stormWarn, this.elimBanner, this.damage, this.endScreen, this.panel);
-    this.tr.append(this.fps, this.brain, this.killfeed);
+    this.root.append(tl, bl, br, tc, this.hotbar, this.heal, this.drinkBox, this.prompt, this.killfeed, this.scope, this.crosshair, this.killConfirm, this.reloadRing, this.chargeRing, this.center,
+      this.sealedBanner, this.stormVignette, this.lowHp, this.stormWarn, this.elimBanner, this.damage, this.endScreen, this.fps, this.panel, this.brain);
     parent.append(this.root);
   }
 

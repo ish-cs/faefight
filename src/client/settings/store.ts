@@ -10,9 +10,6 @@ import { POWER_MODES, type PowerMode } from '../power';
  * No DOM / three.js here, so the menu can load it without the heavy game chunks.
  */
 
-/** Minimap sizes (minimap/minimap.ts MINIMAP_PX). */
-export type MinimapSize = 'small' | 'medium' | 'large';
-export const MINIMAP_SIZES = ['small', 'medium', 'large'] as const;
 export const SETTINGS_KEY = 'faefight.settings.v1';
 export const LEGACY_KEYS = {
   sensitivity: 'faefight.sensitivity',
@@ -67,9 +64,7 @@ export type Settings = {
     /** First-person camera bob while walking / sprinting. */ cameraBob: boolean;
     /** Light beams in each living player's colour over their bunker (world/beacons.ts). */ islandBeacons: boolean;
     /** Flashbangs dim the screen grey instead of pure white (screenFx.ts). Accessibility. */ reducedFlash: boolean;
-    /** In-match HUD size multiplier (ui/hud.css --hud-scale). */ hudScale: number;
-    /** Corner minimap (minimap/minimap.ts): shown, its size, and whether it turns with your view (else north-up). */
-    minimap: boolean; minimapSize: MinimapSize; minimapRotate: boolean };
+    /** In-match HUD size multiplier (ui/hud.css --hud-scale). */ hudScale: number };
   /** One-time things: the How to play card shows by itself until it has been seen once. */
   onboarding: { howToSeen: boolean };
 };
@@ -88,7 +83,7 @@ export function defaultSettings(): Settings {
     controls: { sensitivity: 1, invertY: false, keys: sanitizeKeymap(null), aimMode: 'hold', ctrlAim: ctrlAimDefault(platformNav()) },
     video: { quality: 'high', fovThird: 70, fovFirst: 75, showFps: true, perfDetail: false, resolutionScale: 1, frameCap: 0, dynamicResolution: true, competitive: false, motionBlur: 'off', motionBlurSpectate: 'auto', power: 'auto' },
     audio: { master: 0.8, effects: 1, ui: 0.8, ambience: 1, music: 0.4, musicOn: true, muted: false, commentaryOn: true, commentary: 0.9, captions: true, commentarySpectate: false, voicePbp: '', voiceColour: '', voiceEngine: 'browser', neuralPbp: '', neuralColour: '' },
-    gameplay: { crosshair: 'cross', crosshairColor: '#ffffff', damageNumbers: true, cameraMode: 'third', genAlertPct: 100, screenShake: 1, cameraBob: true, islandBeacons: true, reducedFlash: false, hudScale: 1, minimap: true, minimapSize: 'medium', minimapRotate: true },
+    gameplay: { crosshair: 'cross', crosshairColor: '#ffffff', damageNumbers: true, cameraMode: 'third', genAlertPct: 100, screenShake: 1, cameraBob: true, islandBeacons: true, reducedFlash: false, hudScale: 1 },
     onboarding: { howToSeen: false },
   };
 }
@@ -166,9 +161,6 @@ export function sanitizeSettings(raw: unknown): Settings {
       islandBeacons: bool(g.islandBeacons, d.gameplay.islandBeacons),
       reducedFlash: bool(g.reducedFlash, d.gameplay.reducedFlash),
       hudScale: num(g.hudScale, LIMITS.hudScale[0], LIMITS.hudScale[1], d.gameplay.hudScale),
-      minimap: bool(g.minimap, d.gameplay.minimap),
-      minimapSize: oneOf(g.minimapSize, MINIMAP_SIZES, d.gameplay.minimapSize),
-      minimapRotate: bool(g.minimapRotate, d.gameplay.minimapRotate),
     },
     onboarding: { howToSeen: bool(o.howToSeen, d.onboarding.howToSeen) },
   };

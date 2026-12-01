@@ -336,7 +336,8 @@
 .hud .br { bottom: var(--hud-bottom); right: var(--hud-right); transform: scale(var(--hud-k)); transform-origin: 100% 100%; }
 .hud .tc { top: calc(var(--hud-top) - 4px); transform: translateX(-50%) scale(var(--hud-k)); transform-origin: 50% 0; }
 .hud .hotbar { bottom: var(--hud-bottom); transform: translateX(-50%) scale(var(--hud-k)); transform-origin: 50% 100%; }
-.hud .tr { top: var(--hud-top); right: var(--hud-right); transform: scale(var(--hud-k)); transform-origin: 100% 0; }
+.hud .killfeed { top: calc(var(--hud-top) + 40px * var(--hud-k)); right: var(--hud-right); transform: scale(var(--hud-k)); transform-origin: 100% 0; }
+.hud .fps { top: var(--hud-top); right: var(--hud-right); transform: scale(var(--hud-k)); transform-origin: 100% 0; }
 .hud .prompt { transform: translateX(-50%) scale(var(--hud-k)); transform-origin: 50% 0; }
 
 /* ---- hierarchy: HP and ammo lead; cash is a secondary read ---- */
@@ -423,39 +424,3 @@
   .hud .panel.open, .hud .feed-item, .hud .sealed-banner, .hud .hp.low .hp-text::before { animation: none; }
   .hud .hotbar, .hud .stamina { transition: none; }
 }
-
-/* ---- top-right column (hud.ts .tr): fps · ALIVE · net · minimap · bot brain · kill feed flow in one column, so they
- * can never overlap; it stops above the bottom-right cluster (the kill feed, last, gives way first) ---- */
-.hud .tr {
-  position: absolute; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: none;
-  max-height: calc((100vh - var(--hud-top) - var(--hud-br-reserve)) / var(--hud-k)); overflow: hidden;
-  /* Never wider than the corner reserve (tokens.css --hud-side-reserve): the top-centre cluster and banners stop there. */
-  max-width: 280px;
-}
-.hud .tr > .killfeed, .hud .tr > .brain-panel { max-width: 100%; box-sizing: border-box; }
-.hud .tr > .killfeed > * { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
-.hud.hud .tr > * { position: static; inset: auto; transform: none; margin: 0; flex-shrink: 0; }
-.hud .tr > [hidden] { display: none !important; }
-.hud .tr > .fps { order: 0; }
-.hud .tr > .cine-alive { order: 1; }
-.hud .tr > .qol-net { order: 2; }
-.hud .tr > .minimap { order: 3; }
-.hud .tr > .brain-panel { order: 4; pointer-events: auto; }
-.hud .tr > .killfeed { order: 5; flex-shrink: 1; min-height: 0; overflow: hidden; }
-.hud .cine-alive { font-family: var(--ff-display); font-weight: 800; font-size: 14px; letter-spacing: 0.08em; padding: 5px 12px; background: var(--plate-strong); border-radius: var(--r-xs); }
-
-/* ---- minimap (minimap/minimap.ts): a round corner map, and the big whole-map view (G) ---- */
-.hud .minimap { border-radius: 50%; box-shadow: var(--sh-1); background: transparent; }
-.hud .minimap canvas { display: block; width: 100%; height: 100%; }
-.hud .minimap-big {
-  position: absolute; left: 50%; top: 50%; width: min(78vw, 82vh); height: min(78vw, 82vh); transform: translate(-50%, -50%);
-  display: flex; flex-direction: column; gap: 6px; padding: 12px; background: var(--plate-strong); border-radius: var(--r-sm, 6px); pointer-events: none; z-index: 4;
-}
-.hud .minimap-big[hidden] { display: none; }
-.hud .minimap-big-title { font-family: var(--ff-display); font-weight: 800; font-size: 14px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--c-text-dim); }
-.hud .minimap-big canvas { flex: 1; min-height: 0; width: 100%; display: block; }
-
-/* The top-centre cluster (compass, seal chips) stops short of the corner columns: the chips wrap instead of
- * running under the cash (top-left) or the fps / minimap column (top-right). */
-.hud .tc { max-width: calc((100vw - 2 * (var(--hud-right) + var(--hud-side-reserve))) / var(--hud-k)); }
-.hud .seals { flex-wrap: wrap; justify-content: center; }

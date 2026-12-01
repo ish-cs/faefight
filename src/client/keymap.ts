@@ -11,7 +11,7 @@ export type Action =
   | 'aim' | 'reload' | 'interact' | 'bank' | 'drop'
   | 'slot1' | 'slot2' | 'slot3' | 'slot4' | 'slot5' | 'slot6' | 'slot7' | 'slot8' | 'slot9'
   | 'rotateLeft' | 'rotateRight' | 'freePlace'
-  | 'inventory' | 'scoreboard' | 'chat' | 'emote' | 'camera' | 'mute' | 'quality' | 'fps' | 'brain' | 'cinematic' | 'map';
+  | 'inventory' | 'scoreboard' | 'chat' | 'emote' | 'camera' | 'mute' | 'quality' | 'fps' | 'brain' | 'cinematic';
 
 export type ActionGroup = 'Movement' | 'Actions' | 'Hotbar' | 'Building' | 'Interface';
 
@@ -45,7 +45,6 @@ export const ACTIONS: readonly ActionDef[] = [
   // B also re-buys in the shop (main.ts), but the shop never opens while spectating.
   { id: 'brain', label: 'Spectating a bot: brain inspector (+Shift: in-world overlay)', group: 'Interface', defaults: ['KeyB'] },
   { id: 'cinematic', label: 'Spectating: cinematic camera (auto director)', group: 'Interface', defaults: ['KeyN'] },
-  { id: 'map', label: 'Big map (whole map; the corner minimap is in Settings → Gameplay)', group: 'Interface', defaults: ['KeyG'] },
 ];
 
 export const ACTION_IDS: readonly Action[] = ACTIONS.map((a) => a.id);
