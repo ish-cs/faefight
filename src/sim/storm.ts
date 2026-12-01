@@ -31,6 +31,9 @@ export type StormState = {
   zr0?: number;
   zr1?: number;
   zoneSec?: number;
+  /** Many-cluster maps: when sudden death came (the storm started earlier, with respawns on). Ring damage ramps again
+   *  from dps0 here, as an ordinary sudden death's does, instead of hitting the finale already at dpsMax. */
+  sdAt?: number;
 };
 
 /** One circle of safe ground. */
@@ -175,7 +178,7 @@ export function tickStorm(ctx: CombatCtx, st: StormState, now: number): MatchEve
 
   if (now >= st.nextDamageAt) {
     st.nextDamageAt = now + 1;
-    const dmg = stormDps(now - st.startAt);
+    const dmg = stormDps(now - (st.sdAt ?? st.startAt));
     for (const p of ctx.players.values())
       if (p.alive && (cs ? outsideAll(cs, p.pos.x, p.pos.z) : Math.hypot(p.pos.x - st.cx, p.pos.z - st.cz) > r))
         out.push(...applyPlayerDamage(ctx, p, dmg, null, now, { bypassShield: true, weapon: 'storm' }));

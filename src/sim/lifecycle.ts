@@ -252,7 +252,8 @@ export function freeSpawnSpot(physics: Physics, isl: IslandLayout): Vec3 {
 export function enterSuddenDeath(s: MatchStateCore, map: IslandLayout[], now: number, startAt: number): MatchEvent {
   s.suddenDeath = true;
   s.forcedSeal = true;
-  s.storm ??= newStorm(map, s.stormCenter, startAt, s.seed);
+  if (s.storm) s.storm.sdAt = now;
+  else s.storm = newStorm(map, s.stormCenter, startAt, s.seed);
   return ev(now, 'suddenDeath', {});
 }
 
@@ -270,7 +271,8 @@ export function tickLifecycle(
 ): MatchEvent[] {
   const out: MatchEvent[] = [];
 
-  if (!s.practice && !s.storm && now >= stormAt) s.storm = newStorm(map, s.stormCenter, stormAt, s.seed);
+  // Cluster maps start the storm before sudden death; otherwise sudden death starts it (enterSuddenDeath), as on main.
+  if (!s.practice && !s.storm && stormAt < suddenDeathAt && now >= stormAt) s.storm = newStorm(map, s.stormCenter, stormAt, s.seed);
   if (!s.practice && !s.suddenDeath && now >= suddenDeathAt) out.push(enterSuddenDeath(s, map, now, suddenDeathAt));
 
   // Drowned: a grappling hook yank just before it makes it the yanker's kill ("X via grapple"); else a player
