@@ -25,7 +25,7 @@ function fakeBuilder(nodes: N[], built: N[][], mat?: object) {
 }
 
 /** fresh module per call: the known-uniform set is module state */
-async function fakeGpu() {
+async function fakeGpu(packing = true) {
   vi.resetModules();
   const { installRenderGroupPack } = await import('../../src/client/world/renderGroupPack');
   const built: N[][] = [];
@@ -37,6 +37,7 @@ async function fakeGpu() {
     contextNode: { needsUpdate: false },
   };
   installRenderGroupPack(gpu as unknown as THREE.WebGPURenderer);
+  (globalThis as unknown as { __rgPack(v: boolean): void }).__rgPack(packing); // off by default (killcam hitch)
   const build = (nodes: N[], mat?: object) => { queue.push([nodes, mat]); (gpu.backend.createNodeBuilder as (o: unknown, r: unknown) => { buildCode(): void })(null, null).buildCode(); return built.at(-1)!; };
   return { gpu, build, frame };
 }
@@ -76,6 +77,20 @@ describe('renderGroupPack', () => {
     expect(b).toEqual(a);
   });
 
+  it('packing off (the default): nothing injected, fields still in first-seen order → same WGSL whatever the ids', async () => {
+    const layout = async (ids: number[]) => {
+      const { build } = await fakeGpu(false);
+      const ns = ids.map((id) => node(id));
+      build([ns[1], ns[3]]); build([ns[0]]); build([ns[2]]);
+      const code = build([ns[3], ns[2], ns[1], ns[0]]).map((n) => ns.indexOf(n));
+      return { code, buffer: laidOut.at(-1)!.map((n) => ns.indexOf(n)) };
+    };
+    const a = await layout([5, 3, 9, 7]), b = await layout([2, 8, 4, 6]);
+    expect(a.code).toEqual([1, 3, 0, 2]);
+    expect(a.buffer).toEqual(a.code);
+    expect(b).toEqual(a);
+  });
+
   it('never injects object-group, object-update, texture or buffer uniforms', async () => {
     const { build } = await fakeGpu();
     const per = node(10, objectGroup), objUpd = node(11, renderGroup, 'float', 'object'), tex = node(12, renderGroup, 'texture'), buf = node(13, renderGroup, 'buffer');
@@ -92,8 +107,8 @@ describe('renderGroupPack', () => {
     expect(frame.updateNode.mock.calls.map((c) => (c[0] as N).id)).toEqual([1, 3]);
   });
 
-  it('builds the CSM cascade-selection nodes once per CSMShadowNode', async () => {
-    vi.resetModules();
+  it('builds the CSM cascade-selection nodes once per CSMShadowNode (packing on)', async () => {
+    await fakeGpu(true);
     const { shareCsmUniforms } = await import('../../src/client/world/renderGroupPack');
     let made = 0;
     const csm = { _setupFade() { return { n: ++made }; }, _setupStandard() { return { n: ++made }; } };
