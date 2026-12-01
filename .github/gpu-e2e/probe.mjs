@@ -35,6 +35,10 @@ for (let i = 1; i <= runs; i++) {
     await page.getByTestId('cash').waitFor({ state: 'visible', timeout: 90_000 });
     r.hud = true; r.loadSec = ((Date.now() - t0) / 1000).toFixed(1);
     await page.waitForTimeout(8_000);
+    // Achieved frame rate (rAF callbacks over 3 s): tells a slow (virtual) GPU apart from a broken one.
+    r.rafFps = await page.evaluate(() => new Promise((res) => { let n = 0; const t0 = performance.now();
+      const f = () => { n++; if (performance.now() - t0 < 3000) requestAnimationFrame(f); else res(Math.round(n * 1000 / (performance.now() - t0))); };
+      requestAnimationFrame(f); }));
     // renderInfo is a per-frame counter: sample 10× over 2 s and keep the max (one sample can land on a reset/empty frame).
     for (let k = 0; k < 10; k++) {
       const ri = await page.evaluate(() => window.__faefight?.renderInfo?.() ?? null);
