@@ -138,7 +138,7 @@ jobs:
           if node ../tools/.github/gpu-e2e/gpu-check.mjs; then echo "WebGPU: hardware adapter ✓" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "WebGPU: NO hardware adapter ✗" >> "$GITHUB_STEP_SUMMARY"
-            [ "$REQUIRE" = true ] && { echo "::error::no hardware WebGPU adapter on this runner (set require_webgpu=false to run anyway)"; exit 1; }
+            if [ "$REQUIRE" = true ]; then echo "::error::no hardware WebGPU adapter on this runner (set require_webgpu=false to run anyway)"; exit 1; fi
           fi
       - name: build
         if: ${{ inputs.build }}
