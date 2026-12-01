@@ -131,9 +131,11 @@ function pass(hud: HTMLElement) {
   const matched = new Set<HTMLElement>();
   for (const { sel, anchor } of PLACED) for (const e of document.querySelectorAll<HTMLElement>(sel)) {
     matched.add(e);
-    // Natural spot first: no inline offset or width, measured as the CSS lays it out.
+    // Natural spot first: no inline offset or width, measured as the CSS lays it out. A `top` left over from when the
+    // same element was a centre-screen message (BELOW_TOP) goes too: with the CSS `bottom` it would stretch the box.
     if (e.style.bottom) e.style.bottom = '';
     if (e.style.maxWidth) e.style.maxWidth = '';
+    if (e.style.top) e.style.top = '';
     if (!shown(e)) continue;
     let r = e.getBoundingClientRect();
     const base = Math.max(edge, H - r.bottom);
@@ -160,14 +162,22 @@ function pass(hud: HTMLElement) {
   let floor = ts && shown(ts) ? ts.getBoundingClientRect().bottom + GAP : 0;
   for (const sel of BELOW_TOP) for (const e of document.querySelectorAll<HTMLElement>(sel)) {
     matched.add(e);
+    // Same element, other role (the centre message is the bottom build hint while it has .small): a `bottom` or
+    // `max-width` left from that role would, with the CSS `top`, stretch it into a tall empty panel (r2 bug on :3008).
     if (e.style.top) e.style.top = '';
+    if (e.style.bottom) e.style.bottom = '';
+    if (e.style.maxWidth) e.style.maxWidth = '';
     if (!shown(e)) continue;
     const r = e.getBoundingClientRect();
-    if (r.top < floor) {
-      setStyle(e, 'top', `${Math.round(parseFloat(getComputedStyle(e).top) + floor - r.top)}px`);
+    // Pushed below the column, but never past the bottom stacks / the bottom edge: on a short window the message moves
+    // back up (over the column's lowest call-out is better than off screen).
+    const room = H - edge - r.height;
+    const want = Math.min(Math.max(r.top, floor), Math.max(edge, room));
+    if (Math.abs(want - r.top) >= 1) {
+      setStyle(e, 'top', `${Math.round(parseFloat(getComputedStyle(e).top) + want - r.top)}px`);
       styled.add(e);
-      floor += r.height + GAP;
-    } else floor = r.bottom + GAP;
+    }
+    floor = want + r.height + GAP;
   }
   for (const e of styled) if (!matched.has(e)) { e.style.bottom = ''; e.style.maxWidth = ''; e.style.top = ''; styled.delete(e); }
 }

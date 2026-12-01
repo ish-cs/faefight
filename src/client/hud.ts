@@ -828,6 +828,8 @@ export class Hud {
     if (!me.alive && !me.eliminated && me.respawnAt !== null) {
       setText(this.center, ownSealed ? `Bunker sealed — you'll respawn trapped in ${Math.max(0, me.respawnAt - snap.time).toFixed(1)}s with 10s to break out` : `Respawning in ${Math.max(0, me.respawnAt - snap.time).toFixed(1)}s`);
       this.center.style.display = 'block';
+      // The countdown is the big centre banner even while a build piece is still selected (no .small build-hint look).
+      this.center.classList.remove('small');
     } else if (buildKind) {
       const have = inv.pieces[buildKind] ?? 0;
       setText(this.center, `Build: ${LABEL[buildKind]} (${have})  ·  Z/X rotate  ·  ${ctx.free ? 'free place' : 'Alt free place'}${ctx.buildNote ? `  ·  ${ctx.buildNote}` : ''}`);
