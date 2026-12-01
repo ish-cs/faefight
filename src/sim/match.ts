@@ -232,6 +232,16 @@ export class Match implements MatchApi {
    * match was copied: fork() and checkpoint restore (net/matchCheckpoint.ts).
    */
   rebind(): void {
+    // A checkpoint saved before the big-map fields existed restores without them (no constructor runs; ≤10-player maps
+    // never need more than these defaults).
+    this.botHeld ??= new Map();
+    this.botNext ??= new Map();
+    this.moreCenters ??= [];
+    this.footCache ??= null;
+    this.navShare ??= { tick: -1, frontiers: new Map(), bridges: new Map() };
+    this.stormAt ??= null;
+    this.viewPiecesKey ??= '';
+    this.viewPiecesList ??= [];
     this.ctx = this.makeCtx();
     this.fireCtx = { ...this.ctx, cosmetics: this.cosmetics };
     this.hazardHost = { ctx: this.ctx, loot: this.s.loot, seed: this.hazardSeed };

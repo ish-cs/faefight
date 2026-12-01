@@ -386,6 +386,8 @@ export class Nav {
   /** The frontier cache in use: the shared one on big maps (view.navShare), else my own. A getter, so a checkpoint
    *  doesn't save the shared map once per bot. */
   private get cache() { return this.view?.navShare?.frontiers ?? this.ownCache; }
+  /** Checkpoints saved before the shared caches (main's `cache` / `bridges` fields) load into my own. */
+  private set cache(v: Map<string, { at: number; f: Frontier }>) { this.ownCache = v; }
   private view!: BotView;
   private nodeList: NavNode[] = [];
   private nodesFor: IslandLayout[] | null = null;
@@ -399,6 +401,7 @@ export class Nav {
     const sh = this.view?.navShare;
     return sh && this.privateBridgesAt !== sh.tick ? sh.bridges : this.ownBridges;
   }
+  private set bridges(v: Map<number, Lane | null>) { this.ownBridges = v; }
   /** Flat (from, to) node pairs nearestLane looks along (begin). */
   private lanePairs: number[] = [];
   /** Per node, the nodes a bridge from it can reach (same rule; ascending). */
@@ -411,8 +414,13 @@ export class Nav {
 
   begin(view: BotView) {
     this.view = view;
+    // A checkpoint saved before these fields existed restores without them (no constructor runs): fill them in.
+    this.ownBridges ??= new Map();
+    this.ownCache ??= new Map();
+    this.freshAfter ??= -1e9;
+    this.privateBridgesAt ??= -1;
     this.ownBridges.clear();
-    if (this.nodesFor !== view.map) {
+    if (this.nodesFor !== view.map || !this.adj) {
       this.nodesFor = view.map;
       this.nodeList = navNodes(view.map, view.centers ?? view.center?.island);
       this.grids.clear();
