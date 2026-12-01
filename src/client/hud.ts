@@ -1150,6 +1150,8 @@ export class Hud {
     price: (item) => priceOf(item, this.snap?.genLevels?.[(this.panelMe ?? this.me)?.island ?? 0] ?? 1, this.panelMe ?? this.me),
   });
 
+  private shopKeys = (e: KeyboardEvent) => { if (this.panelKind === 'shop' && !this.mirroring) this.shopV2.key(e); };
+
   private openShopV2() {
     const me = this.panelMe ?? this.me;
     this.panel.replaceChildren();
@@ -1170,7 +1172,8 @@ export class Hud {
     this.shopV2.open(this.panel, head);
     this.panel.tabIndex = -1;
     if (!this.mirroring) {
-      this.panel.onkeydown = (e) => { this.shopV2.key(e); };
+      // On the window, not the panel: the shop keys work wherever focus is (a tab switch replaces the focused tile).
+      window.addEventListener('keydown', this.shopKeys);
       this.panel.focus({ preventScroll: true });
     }
     if (me) this.renderShop();
@@ -1187,6 +1190,7 @@ export class Hud {
   closePanel() {
     this.vaultPanel.cancelDrag();
     if (this.panelKind === 'shop') this.shopV2.close();
+    window.removeEventListener('keydown', this.shopKeys);
     this.panelKind = null;
     this.hoverItem = null;
     delete this.panel.dataset.testid;
