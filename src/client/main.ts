@@ -1,4 +1,4 @@
-import { displayRefresh, FrameQueue, frameBudgetMs } from './refresh';
+import { displayRefresh, FrameQueue, frameBudgetMs, RafThrottle, THROTTLE } from './refresh';
 import './style.css';
 import type { Intersection, Object3D } from 'three/webgpu';
 import { bundleOptions, bundleStats } from './bundleSubmit';
@@ -86,7 +86,8 @@ import { isWheelId, quipLines, type WheelId } from '../sim/emotes';
 // UI theme last: its tokens and skin win over style.css / qol.css / settings.css (docs/ui-style.md).
 import { setLeaveGuard } from './leaveGuard';
 import { probe, S } from './perfHud';
-import { PowerState, watchBattery } from './power';
+import { fpsCapTag, PowerState, watchBattery, WindowFocus } from './power';
+import { showFpsThrottleHint } from './fpsHint';
 import './ui/theme.css';
 import './ui/skin.css';
 import './ui/hud.css';
@@ -1318,10 +1319,15 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
   };
   const offBattery = watchBattery((discharging) => { const was = power.saver; power.onBattery = discharging; if (power.saver !== was) applyPower(); });
   // menus / unfocused window: a low frame cap (hidden tabs get no rAF at all)
-  let focused = true;
-  const onBlur = () => { focused = false; }, onFocus = () => { focused = true; };
+  // (power.ts WindowFocus: input or pointer lock undo a blur whose focus event never came)
+  const winFocus = new WindowFocus();
+  const onBlur = () => winFocus.blur(), onFocus = () => winFocus.focus(), onInput = () => winFocus.input();
+  const onLock = () => { if (document.pointerLockElement) winFocus.input(); };
   window.addEventListener('blur', onBlur);
   window.addEventListener('focus', onFocus);
+  window.addEventListener('keydown', onInput, true);
+  window.addEventListener('pointerdown', onInput, true);
+  document.addEventListener('pointerlockchange', onLock);
   /** Shift + the FPS key (F3 / `): perf detail under the FPS counter (Settings → Video → Performance stats). */
   let perfDetail = settings.get().video.perfDetail || DEBUG, detailShown = false;
 
@@ -2232,6 +2238,8 @@ const camFeel = new CamFeel();
       bundleOrder: (o?: 'first' | 'late') => { if (o) bundleOptions.order = o; return bundleOptions.order; },
       /** Power mode state (power.ts): mode, battery, saver on/off and why. */
       power: () => power.info(),
+      /** Frame pacing inputs as the loop sees them now (fps30 diagnosis): the cap it applies and why. */
+      pace: () => ({ cap: power.cap(settings.get().video.frameCap, !!paused || !winFocus.focused), userCap: settings.get().video.frameCap, focused: winFocus.focused, hasFocus: document.hasFocus(), paused: !!paused, inFlight: gpuQueue.inFlight, displayHz: displayRefresh.hz, throttled: rafThrottle.throttled, rafWindow: rafThrottle.last, tag: fpsTag }),
       resetFrames: () => { frameMs.length = 0; frameT.length = 0; workMs.length = 0; renderer.gpuMs.length = 0; gpuDoneT.length = 0; },
       /** frames the GPU actually finished per second (true throughput; rAF fps overstates it when frames queue) */
       gpuFps: () => (gpuDoneT.length > 1 ? ((gpuDoneT.length - 1) * 1000) / (gpuDoneT[gpuDoneT.length - 1] - gpuDoneT[0]) : 0),
@@ -2353,6 +2361,9 @@ const camFeel = new CamFeel();
   };
   let fpsFrames = 0, fpsSince = last;
   let lastDrawn = 0;
+  /** browser rAF throttle (refresh.ts RafThrottle) and the FPS counter's cap tag (power.ts fpsCapTag) */
+  const rafThrottle = new RafThrottle();
+  let lastRaf = 0, fpsTag: string | null = null;
   // ?gpuqueue=ms: GPU queue latency cap (0 = unbounded, A/B only)
   const PACE_TIMER = !new URLSearchParams(location.search).has('pacerafonly');
   const gpuQueue = new FrameQueue(Number(new URLSearchParams(location.search).get('gpuqueue') ?? 40) || Infinity, Infinity);
@@ -2360,10 +2371,21 @@ const camFeel = new CamFeel();
   // ?pacelog: census ring (rAF entries, submits, GPU-done callbacks)
   type PaceLog = { raf: number[]; sub: number[]; done: number[] };
   const paceLog: PaceLog | null = new URLSearchParams(location.search).has('pacelog') ? ((window as unknown as { __pace: PaceLog }).__pace = { raf: [], sub: [], done: [] }) : null;
-  const frame = () => {
+  const frame = (rafT?: number) => {
     const now = performance.now();
     // Settings → Video frame cap (rAF itself is vsync-locked; this only skips frames below it).
-    const cap = power.cap(settings.get().video.frameCap, !!paused || !focused);
+    const idle = !!paused || !winFocus.focused;
+    const cap = power.cap(settings.get().video.frameCap, idle);
+    // browser throttle (Chrome Energy Saver: rAF at 30 Hz): raw rAF callbacks only (a pacing timer passes no time)
+    if (typeof rafT === 'number') {
+      const want = power.cap(settings.get().video.frameCap, false);
+      if (lastRaf && rafThrottle.frame(rafT - lastRaf, workMs[workMs.length - 1] ?? 0, !idle && revealed && document.visibilityState === 'visible' && (!want || want > THROTTLE.hz + 6))) {
+        console.info(`[fps] browser rAF throttle ${rafThrottle.throttled ? `detected: steady ${THROTTLE.hz} Hz with a light main thread (Chrome Energy Saver / OS low power)` : 'lifted'}`);
+        power.browserCapped = rafThrottle.throttled;
+        if (rafThrottle.throttled) showFpsThrottleHint();
+      }
+      lastRaf = rafT;
+    }
     if (cap && now - lastDrawn < 1000 / cap - 2) { requestAnimationFrame(frame); return; }
     // GPU queue too deep: wait (look→GPU-done latency stays ≈ 40 ms however GPU-bound; refresh.ts FrameQueue)
     const held = gpuQueue.busy(now);
@@ -2376,7 +2398,8 @@ const camFeel = new CamFeel();
     if (revealed) {
       // main-thread work of the previous frame tells the governor whether frames are GPU- or CPU-bound
       // budget: the frame cap, else the display's refresh (120 Hz ProMotion → 8.3 ms, not 60 fps)
-      if (governor.frame(now - last, frameBudgetMs(cap, displayRefresh.hz), workMs[workMs.length - 1] ?? now - last)) applyGovernor();
+      // a browser throttle sets the rate: budget for it, or the governor sheds quality for frames it can't get back
+      if (governor.frame(now - last, frameBudgetMs(cap, rafThrottle.throttled ? THROTTLE.hz : displayRefresh.hz), workMs[workMs.length - 1] ?? now - last)) applyGovernor();
       if (power.frame(now - last, workMs[workMs.length - 1] ?? now - last)) applyPower();
     }
     frameMs.push(now - last);
@@ -2389,6 +2412,8 @@ const camFeel = new CamFeel();
     fpsFrames++;
     if (now - fpsSince >= 500) {
       hud.setFps((fpsFrames * 1000) / (now - fpsSince));
+      const tag = fpsCapTag({ menu: !!paused, focused: winFocus.focused, throttled: rafThrottle.throttled });
+      if (tag !== fpsTag) { fpsTag = tag; hud.setFpsTag(tag); }
       if (!perfDetail && detailShown) { hud.setFpsDetail(null); detailShown = false; }
       if (perfDetail) {
         detailShown = true;
@@ -2729,7 +2754,7 @@ const camFeel = new CamFeel();
     destroy() {
       if (!running) return;
       running = false;
-      offSettings(); offBattery(); window.removeEventListener('blur', onBlur); window.removeEventListener('focus', onFocus);
+      offSettings(); offBattery(); window.removeEventListener('blur', onBlur); window.removeEventListener('keydown', onInput, true); window.removeEventListener('pointerdown', onInput, true); document.removeEventListener('pointerlockchange', onLock); window.removeEventListener('focus', onFocus);
       clearTimeout(revealTimer);
       if (!revealed) { revealed = true; void loading.hide(); }
       input.enabled = false;
