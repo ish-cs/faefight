@@ -362,6 +362,12 @@ export class Avatar {
     model.rotation.y = Math.PI; // Quaternius rigs face +Z; yaw 0 faces -Z
     this.group.add(model);
     this.model = model;
+    // A hidden avatar (far stand-in, not perceivable, first-person self) skips its ~90-bone rig in the scene-wide
+    // matrix pass: at 100 players those rigs were ~97% of the per-frame updateMatrixWorld work. The hitbox is a
+    // direct child of the group, so it still follows; on-demand reads (gunPoint, getWorldPosition) use
+    // updateWorldMatrix, which isn't gated; every node here re-derives its matrix on the first pass after a re-show.
+    const group = this.group;
+    model.updateMatrixWorld = function (force?: boolean) { if (group.visible) THREE.Object3D.prototype.updateMatrixWorld.call(this, force); };
     this.body = body;
     this.group.updateMatrixWorld(true);
     const inv = new THREE.Matrix4();

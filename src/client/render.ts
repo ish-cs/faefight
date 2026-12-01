@@ -13,6 +13,7 @@ import { buildMuzzleFlash, buildWeapon } from './characters/weapons';
 import { CharacterSystem, type Motion } from './characters/avatar';
 import { revealIds } from './characters/revealOutline';
 import { NpcSystem } from './characters/npcs';
+import { CLUSTER_LOD_HIDE } from './world/clusterLod';
 import { GunFx } from './gunFx';
 import { PlayerTrack, RenderClock } from './interp';
 import { pieceGeometry, World } from './world';
@@ -266,6 +267,7 @@ export class Renderer {
     this.bodyFx.setMap(def.islands);
     // Past 10 players (cluster maps): enemies beyond FAR_PLAYER_M are stand-in figures (characters/avatar.ts farM).
     this.characters.farM = def.islands.length > 10 ? FAR_PLAYER_M : Infinity;
+    this.npcs.farM = def.islands.length > 10 ? CLUSTER_LOD_HIDE : Infinity; // shop keepers on far clusters: hidden
     this.humanId = humanId;
     setIslandPalette(def.colors);
     this.world.detailFocus = Math.max(0, Math.min(def.islands.length - 1, humanId - 1));

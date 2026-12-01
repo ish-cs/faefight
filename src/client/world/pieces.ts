@@ -572,9 +572,9 @@ function slotMaterial(kind: PieceKind, slot: Slot): THREE.MeshStandardNodeMateri
 type KindLayer = {
   meshes: THREE.InstancedMesh[];
   proxy: THREE.InstancedMesh;
-  dmg: THREE.InstancedBufferAttribute;
+  dmg: THREE.InterleavedBufferAttribute;
   /** Per instance: (run x, y, run z, edge mask) — position along the piece's own axes for world-aligned uv + neighbour mask. */
-  conn: THREE.InstancedBufferAttribute;
+  conn: THREE.InterleavedBufferAttribute;
   cap: number;
 };
 
@@ -646,10 +646,12 @@ export class PieceLayer {
       this.root.remove(old.proxy); old.proxy.dispose();
       this.proxies.splice(this.proxies.indexOf(old.proxy), 1);
     }
-    const dmg = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4);
-    dmg.setUsage(THREE.DynamicDrawUsage);
-    const conn = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4);
-    conn.setUsage(THREE.DynamicDrawUsage);
+    // dmg + conn share ONE interleaved vertex buffer: past 1024 instances three moves instanceMatrix out of the uniform
+    // buffer into vertex buffers, and separate dmg/conn buffers then exceed WebGPU's 8-vertex-buffer limit (pipeline fails).
+    const per = new THREE.InstancedInterleavedBuffer(new Float32Array(cap * 8), 8);
+    per.setUsage(THREE.DynamicDrawUsage);
+    const dmg = new THREE.InterleavedBufferAttribute(per, 4, 0);
+    const conn = new THREE.InterleavedBufferAttribute(per, 4, 4);
     const meshes: THREE.InstancedMesh[] = [];
     for (const [slot, g] of Object.entries(this.visuals.get(kind)!) as [Slot, THREE.BufferGeometry][]) {
       const geo = g.clone();
