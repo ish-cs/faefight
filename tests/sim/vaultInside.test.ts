@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { CHARGE, ECONOMY, LIFECYCLE, MAP, MEDKIT, PIECES, PLAYER } from '../../src/sim/constants';
+import { CHARGE, ECONOMY, LIFECYCLE, MAP, MEDKIT, PIECES, PLAYER, WEAPONS } from '../../src/sim/constants';
 import { nextPurchase, PLAIN_STYLE } from '../../src/sim/bots/plans';
 import { newPlayer } from '../../src/sim/player';
 import { buildMapDef, VAULT_HALF, withinWalls, type IslandLayout, type MapTemplate } from '../../src/sim/map';
@@ -215,17 +215,29 @@ describe('bots and the vault inside the bunker', () => {
     p.equipped = 'smg';
     p.inv.pieces.metal = 3;
     const turtle = { ...PLAIN_STYLE, buildFirst: true };
-    const needs = { scaffolds: 0, kit: 3, charge: false, stashCharge: true, stashFirst: true, build: { metal: 6 } };
-    // Kit in hand, no crossing: exactly the charge's price spare is enough (no fixed sum on top), and it beats the
-    // turtle's building pieces.
+    const needs = { scaffolds: 0, kit: 3, charge: false, stashCharge: true, stashFirst: true };
+    // Kit in hand, no crossing: exactly the charge's price spare is enough (no fixed sum on top).
     p.inv.cash = CHARGE.price;
-    expect(nextPurchase(p, needs, 'hard', turtle)).toBe('charge');
+    expect(nextPurchase(p, needs, 'hard', PLAIN_STYLE)).toBe('charge');
     expect(nextPurchase(p, needs, 'pro', PLAIN_STYLE)).toBe('charge');
-    expect(nextPurchase(p, { ...needs, stashCharge: false }, 'hard', turtle)).toBe('metal');
-    // A weaker judge buys its wants (the turtle's pieces) first, the charge from what's left after them.
-    expect(nextPurchase(p, { ...needs, stashFirst: false }, 'hard', turtle)).toBe('metal');
+    // A builder's pieces are a need too, what a strong player funds first (botBuildTiers: Hard built 147 < 1.8x Easy
+    // with the charge ahead of them): the pieces first, the charge from what's left after them.
+    const builder = { ...needs, build: { metal: 6 } };
+    expect(nextPurchase(p, builder, 'hard', turtle)).toBe('metal');
+    expect(nextPurchase(p, { ...builder, stashFirst: false }, 'hard', turtle)).toBe('metal');
     p.inv.pieces.metal = 9;
-    expect(nextPurchase(p, { ...needs, stashFirst: false }, 'hard', turtle)).toBe('charge');
+    expect(nextPurchase(p, builder, 'hard', turtle)).toBe('charge');
+    expect(nextPurchase(p, { ...builder, stashFirst: false }, 'hard', turtle)).toBe('charge');
+    // So is the first gun upgrade (the SMG here): its price stays spare before the charge.
+    p.inv.weapons = { pistol: { mag: 12, spare: 36 } } as typeof p.inv.weapons;
+    p.equipped = 'pistol';
+    p.hotbar = ['pistol', null, null, null, null, null, null, null, null];
+    expect(nextPurchase(p, needs, 'pro', PLAIN_STYLE)).not.toBe('charge');
+    p.inv.cash = CHARGE.price + WEAPONS.smg.price;
+    expect(nextPurchase(p, needs, 'pro', PLAIN_STYLE)).toBe('charge');
+    p.inv.weapons = { smg: { mag: 30, spare: 90 } } as typeof p.inv.weapons;
+    p.equipped = 'smg';
+    p.inv.cash = CHARGE.price;
     p.inv.pieces.metal = 3;
     // The crossing's decks are a need: they come first, the charge once they're bought and cash is left over.
     const cross = { ...needs, scaffolds: 10 };

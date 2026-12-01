@@ -1724,7 +1724,7 @@ export class Bot {
       flashes: total >= this.P.util.buyAt[this.difficulty] ? this.P.util.carryFlash[this.difficulty] : 0,
       // Heals to carry; with the storm coming in, no new ones (the decks and getting inside the ring come first).
       medkits: (this.healWant = this.stormPrep(c.view) ? Math.min(hpHealsHeld(c.me), healStock(total, this.difficulty, this.P.heal))
-        : healStock(total, this.difficulty, this.P.heal)) + (!this.stormPrep(c.view) && this.stashBuy(c.me, 'medkit') ? 1 : 0),
+        : healStock(total, this.difficulty, this.P.heal)),
       // One more charge to keep in the vault for a trapped respawn (VaultParams.stashCharge): never saved up for.
       stashCharge: !c.view.suddenDeath && this.stashBuy(c.me, 'charge'),
       // ...and the medkit to keep beside it (VaultParams.stashMed), bought with it: the hotbar keeps its own heal.

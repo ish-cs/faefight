@@ -186,7 +186,12 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
     const kitPiece: PieceKind = style.steel || needs.steel ? 'steel'
       : difficulty !== 'easy' || style.metal ? 'metal' : 'wood';
     const ammoShort = (eq && eq.mag + eq.spare < WEAPONS[p.equipped].mag ? ammoPrice(p.equipped) : 0) + (dryGun(p, needs) ? ammoPrice('sniper') : 0);
-    const spare = cash - ammoShort - (healFirst ? MEDKIT.price : 0) - (smokeWant ? SMOKE.price : 0) - kitShort * PIECES[kitPiece].price - deckCost;
+    // What a strong player funds first in the early game counts as a need too: the first gun upgrade it is going for
+    // (the SMG, or a long-gun player's rifle) and a builder's pieces (botBuildTiers: with only the trip's needs ahead of
+    // it, the charge took the building money and Hard built 147 < 1.8x Easy; botStrength control: a PRO stashed early).
+    const gunUp = upgrade && room(upgrade) ? WEAPONS[upgrade as 'smg' | 'rifle'].price : 0;
+    const spare = cash - ammoShort - (healFirst ? MEDKIT.price : 0) - (smokeWant ? SMOKE.price : 0) - kitShort * PIECES[kitPiece].price - deckCost
+      - gunUp - buildCost(inv, needs);
     // The charge first, the medkit beside it once the charge is in hand (or not wanted); the first heal and smoke are
     // bought on the same visit, just before it.
     const item: ShopItem | null = stashCharge ? (spare >= CHARGE.price ? 'charge' : null) : spare >= MEDKIT.price ? 'medkit' : null;
@@ -224,8 +229,9 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   // The rest of the heal stock right after the seal kit.
   if (heals < (needs.medkits ?? 0) && room('medkit') && cash >= MEDKIT.price) return 'medkit';
   { const b = buildPurchase(inv, needs, room); if (b) return cash >= PIECES[b].price ? b : null; }
-  // A weaker judge of its needs stashes what's left once its wants are bought too (the stash medkit came with the heal stock).
+  // A weaker judge of its needs stashes what's left once its wants are bought too: the charge, then the medkit beside it.
   if (!needs.stashFirst && stashCharge && cash >= CHARGE.price) return 'charge';
+  if (!needs.stashFirst && !stashCharge && stashMed && cash >= MEDKIT.price) return 'medkit';
   const genPrice = genUpgradePrice(needs.genLevel ?? GENERATOR_MAX_LEVEL);
   if (style.invest && genPrice !== null && cash >= genPrice + WEAPONS.smg.price) return 'genUpgrade';
   if (!inv.weapons.smg && !inv.weapons.rifle && !style.longGun && !style.noSmg && room('smg') && cash >= WEAPONS.smg.price) return 'smg';
@@ -251,6 +257,16 @@ function reservedBagPlugs(inv: Inventory, needs: Needs): number {
   const bags = inv.pieces.sandbags ?? 0;
   const reserved = Math.min(bags, (needs.build?.sandbags ?? 0));
   return Math.floor(bags / 2) - Math.floor((bags - reserved) / 2);
+}
+
+/** Price of the building pieces the build list still lacks (the stash comes out of the cash left after them). */
+function buildCost(inv: Inventory, needs: Needs): number {
+  const b = needs.build;
+  if (!b) return 0;
+  const short = (k: PieceKind, n: number) => Math.max(0, n - (inv.pieces[k] ?? 0)) * PIECES[k].price;
+  const tallSpare = Math.max(0, TALL.reduce((n, k) => n + (inv.pieces[k] ?? 0), 0) - needs.kit);
+  const tallShort = Math.max(0, (b.metal ?? 0) + (b.wood ?? 0) - tallSpare);
+  return short('sandbags', b.sandbags ?? 0) + short('ramp', b.ramp ?? 0) + tallShort * PIECES[b.metal ? 'metal' : 'wood'].price;
 }
 
 /** Next building piece to buy (batch: everything the build list still lacks), or null when it's all carried. */
