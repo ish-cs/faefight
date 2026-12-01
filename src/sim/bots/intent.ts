@@ -82,6 +82,8 @@ export type RivalBrief = {
   sealed: boolean; trapped: boolean;
   /** A finished route there from where I am. */
   reach: boolean;
+  /** Seconds until I'd have their open doors plugged (walk + plugs: bot.ts sealEta), when I can walk there. */
+  sealEta?: number;
   /** Doorways of their bunker still open. */
   openDoors: number;
   /** Seen fighting someone else lately. */
@@ -140,6 +142,8 @@ export function decide(f: CommandFacts, commitSec: number): StrategicIntent {
     let best: RivalBrief | null = null;
     for (const r of live) {
       if (r.alive || r.respawnIn === null || r.sealed || !r.reach || r.openDoors === 0 || f.kit < r.openDoors) continue;
+      // Judgement (replay da08b5): not a race I can't win (Easy doesn't read the clock).
+      if (f.diff !== 'easy' && r.sealEta !== undefined && r.sealEta > r.respawnIn + 1) continue;
       const cur = f.window?.id === r.id;
       if (!best || cur || (f.window?.id !== best.id && r.respawnIn > best.respawnIn!)) best = r;
     }
