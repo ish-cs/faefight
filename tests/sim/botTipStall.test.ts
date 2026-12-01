@@ -16,10 +16,10 @@ describe('a deckless bridge tip with a far foe in sight', () => {
     m.tick(new Map());
     const nodes = navNodes(m.def.islands, m.def.center);
     const C = m.def.islands.length;
-    // Seed 283's bridge: off island 6 toward island 1, ~22 m of decks, no way on from its tip.
+    // Seed 283's bridge: off island 6 toward island 1, ~68 m of decks (its tip 35 m from the centre), no way on.
     const l = lane(nodes, 6, 1), rotY = yawOf(l.dir), s0 = landEdge(nodes[6]) - 0.5 + 2;
     let last = s0;
-    for (let s = s0; s < s0 + 24; s += 4) { const q = laneAt(l, s); m.debugPlacePiece('scaffold', v3(q.x, 2, q.z), rotY, 1); last = s; }
+    for (let s = s0; s < s0 + 68; s += 4) { const q = laneAt(l, s); m.debugPlacePiece('scaffold', v3(q.x, 2, q.z), rotY, 1); last = s; }
     const tip = laneAt(l, last + 1);
     // My bunker sealed by someone else's plates.
     for (let d = 0; d < 3; d++) m.debugPlugDoor(0, d, 2);
