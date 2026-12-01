@@ -5,6 +5,8 @@
 // Toggles: bundle = render bundles (BundleGroup) off = drawn as plain groups (projected + culled per object).
 //          order = bundle placement: on = 'late' (after the opaque list), off = 'first' (before it).
 // --query=bundle=1: extra URL params (bundle=1 keeps the bundle on for ultra on mains).
+// rgpack = renderGroupPack.ts (one shared render-group uniform buffer; every shader rebuilds on a flip: --settle=6000);
+// its last column is render-group buffer uploads per second (on / off) instead of bundle records.
 import { chromium } from '@playwright/test';
 
 const arg = (k, d) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -14,6 +16,7 @@ const throttle = Number(arg('throttle', '1'));
 const rounds = Number(arg('rounds', '4'));
 const dpr = Number(arg('dpr', '1'));
 const sampleMs = Number(arg('sample', '2000'));
+const settleMs = Number(arg('settle', toggle === 'rgpack' ? '6000' : '400'));
 const url = process.env.GAME_URL ?? 'http://localhost:5299';
 const SPOTS = [
   { name: 'harbor', at: [6, 13], look: [14, 60], pitch: 0.02 },
@@ -36,6 +39,9 @@ await page.evaluate(() => {
   const b = window.__faefight.renderer.gpu.backend, f = b.beginBundle?.bind(b);
   window.__bundles = 0;
   if (f) b.beginBundle = (...a) => { window.__bundles++; return f(...a); };
+  window.__rgUploads = 0;
+  const ub = b.updateBinding.bind(b);
+  b.updateBinding = (x) => { if (x.groupNode?.name === 'render' && x.uniforms) window.__rgUploads++; return ub(x); };
 });
 const dbg = (f, ...a) => page.evaluate(([f, a]) => window.__faefight[f](...a), [f, a]);
 const humanId = await dbg('humanId');
@@ -49,6 +55,7 @@ const yawToward = (from, to) => { const a = toWorld(...from), b = toWorld(...to)
 const set = (on) => page.evaluate(([t, on]) => {
   const sc = window.__faefight.renderer.scene;
   if (t === 'order') window.__faefight.bundleOrder(on ? 'late' : 'first');
+  if (t === 'rgpack') { window.__rgPack(on); return; }
   if (t === 'bundle') sc.traverse((o) => { if (o.type === 'BundleGroup') { o.isBundleGroup = on; if (on) o.needsUpdate = true; } });
 }, [toggle, on]);
 
@@ -64,11 +71,11 @@ for (const s of SPOTS) {
   for (let r = 0; r < rounds * 2; r++) {
     const on = (r % 4 === 0 || r % 4 === 3); // on off off on: ABBA
     await set(on);
-    await page.waitForTimeout(400);
+    await page.waitForTimeout(settleMs);
     await dbg('resetFrames');
-    await page.evaluate(() => { window.__bundles = 0; });
+    await page.evaluate(() => { window.__bundles = 0; window.__rgUploads = 0; window.__rgT = performance.now(); });
     await page.waitForTimeout(sampleMs);
-    const rec = await page.evaluate(() => window.__bundles);
+    const rec = await page.evaluate((t) => t === 'rgpack' ? window.__rgUploads / ((performance.now() - window.__rgT) / 1000) : window.__bundles, toggle);
     const f = await dbg('frames');
     const gfps = await page.evaluate(() => window.__faefight.gpuFps?.() ?? 0);
     const submit = (await dbg('perfProbe'))?.submit ?? 0;
@@ -81,6 +88,6 @@ for (const s of SPOTS) {
 }
 await browser.close();
 console.log(`== toggle ${toggle} ${preset} ${throttle}x dpr${dpr} (medians of ${rounds} ABBA rounds)`);
-console.log('| spot | cpu on/off ms | submit on/off | frame on/off ms | p99 on/off | GPU-done fps on/off | bundle records/sample on |');
+console.log(`| spot | cpu on/off ms | submit on/off | frame on/off ms | p99 on/off | GPU-done fps on/off | ${toggle === 'rgpack' ? 'render-group uploads/s on/off' : 'bundle records/sample on'} |`);
 console.log('|---|---|---|---|---|---|---|');
-for (const r of res) console.log(`| ${r.spot} | ${r['on.cpu']} / ${r['off.cpu']} | ${r['on.submit']} / ${r['off.submit']} | ${r['on.ms']} / ${r['off.ms']} | ${r['on.p99']} / ${r['off.p99']} | ${r['on.gfps']} / ${r['off.gfps']} | ${r['on.rec']} |`);
+for (const r of res) console.log(`| ${r.spot} | ${r['on.cpu']} / ${r['off.cpu']} | ${r['on.submit']} / ${r['off.submit']} | ${r['on.ms']} / ${r['off.ms']} | ${r['on.p99']} / ${r['off.p99']} | ${r['on.gfps']} / ${r['off.gfps']} | ${r['on.rec']}${toggle === 'rgpack' ? ` / ${r['off.rec']}` : ''} |`);
