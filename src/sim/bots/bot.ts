@@ -2137,7 +2137,9 @@ export class Bot {
         if (!sameIsland && c.enemyDist > ENGAGE_RANGE) return view.suddenDeath && !gun ? SD_FISTS_ATTACK + 0.05 : 0.2;
         // Sudden death with no ammo left anywhere to buy it: fists are all there is.
         const sealedFoe = !view.suddenDeath && view.sealed[c.enemy.island] ? this.P.drive.sealedHunt : 0;
-        return (gun || c.enemyDist < 8 || view.suddenDeath ? 0.85 : 0.35) + 0.25 * t.aggression + (gun ? sealedFoe : 0);
+        // Bare fists reach only someone I can walk up to: across a gap (two bridges that never met) a punch-up never
+        // lands (ffa8-mixed seed 207: two Easy bots out of ammo stood 5 m apart over the water for 737 s).
+        return (gun || (c.enemyDist < 8 && sameIsland) || view.suddenDeath ? 0.85 : 0.35) + 0.25 * t.aggression + (gun ? sealedFoe : 0);
       }
       case 'disengage': {
         if (!c.enemy && view.now - this.mem.lastHurtAt > 1.5) return 0;
