@@ -30,6 +30,8 @@ const MAX_DROP = 3;
  * than a deck, with a barrier or a crate on the shore right where it would rest): the bridge counts as finished.
  */
 export const STEP_GAP = 1.5;
+/** One key for the node pair {a, b}, either way round. */
+const pairKey = (a: number, b: number) => Math.min(a, b) * 64 + Math.max(a, b);
 /**
  * Re-measured 2026-11-29 (deck to deck, flush, end-on or across at 68 deg): a walk (5 m/s) crosses 1.35 m but drops
  * into 1.5 m as often as not (snapped down off the near edge, the far deck's face catches the capsule under its lip);
@@ -396,6 +398,18 @@ export class Nav {
   }
   invalidate() { this.cache.clear(); }
 
+  /**
+   * The bridge between nodes a and b reads finished, yet I can't walk off its end (the last gap is wider at my body's
+   * edges than a stride: mixed ×120 seed 140, a PRO 327 s at a 1.56 m gap onto @6's island with 4 decks in hand): read it
+   * unfinished until `until`, so it gets the deck it lacks (or I walk off the other end).
+   */
+  distrust(a: number, b: number, until: number) {
+    this.distrusted.set(pairKey(a, b), until);
+    this.cache.clear();
+    this.bridges.clear();
+  }
+  private distrusted = new Map<number, number>();
+
   /** Player islands, then the center island (if any). */
   get nodes(): NavNode[] { return this.nodeList; }
   /** Node index of the center island, or -1. */
@@ -409,11 +423,13 @@ export class Nav {
     const hit = this.cache.get(key);
     if (hit && this.view.now - hit.at < this.ttl) return hit.f;
     const nodes = this.nodeList;
+    const strict = (this.distrusted.get(pairKey(l.from, l.to)) ?? -Infinity) > this.view.now;
     let f: Frontier | null = null;
     for (let s = landEdge(nodes[l.from]) - 2; s <= l.length; s += SCAN_STEP) {
       const p = laneAt(l, s);
-      // A sliver between two decks (a few cm) is walkable: only a real gap ends the bridge.
-      if (this.view.groundAt(p.x, p.z) === null && !this.solidAhead(l, s)) { f = { s: s - SCAN_STEP, complete: false }; break; }
+      // A sliver between two decks (a few cm) is walkable: only a real gap ends the bridge. A bridge I found I can't
+      // walk off (distrust) gets no stride across its last gap: only what a walk steps over.
+      if (this.view.groundAt(p.x, p.z) === null && !this.solidAhead(l, s, strict ? WALK_GAP : STEP_GAP)) { f = { s: s - SCAN_STEP, complete: false }; break; }
       if (nodeAt(nodes, p) === l.to) { f = { s, complete: true }; break; }
     }
     if (!f) throw new Error(`Nav.frontier: lane ${key} never reached node ${l.to}; map geometry is inconsistent`);
@@ -421,9 +437,9 @@ export class Nav {
     return f;
   }
 
-  private solidAhead(l: Lane, s: number): boolean {
-    // Decks laid end to end can leave a few-cm seam; a gap up to STEP_GAP is walked across; anything wider is a real gap.
-    for (let d = 0.06; d <= STEP_GAP; d += 0.12) {
+  private solidAhead(l: Lane, s: number, gap: number): boolean {
+    // Decks laid end to end can leave a few-cm seam; a gap up to `gap` is walked across; anything wider is a real gap.
+    for (let d = 0.06; d <= gap; d += 0.12) {
       const p = laneAt(l, s + d);
       if (this.view.groundAt(p.x, p.z) !== null) return true;
     }

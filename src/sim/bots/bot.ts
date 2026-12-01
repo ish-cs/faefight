@@ -133,6 +133,8 @@ const PREFERRED_RANGE: Record<WeaponKind, number> = { fists: 1.2, shotgun: 6, sm
 const INTRUDER_SEC = 8, WHEREABOUTS_SEC = 20;
 /** Judgement (drive.judgement): rough seconds per deck laid out over the water (walk out on it + place). */
 const BRIDGE_DECK_SEC = 1.0;
+/** How long a bridge end tipAct couldn't walk off stays read as unfinished (nav.distrust) and avoided (s). */
+const TIP_DISTRUST_SEC = 60;
 /**
  * Judgement constants (drive.judgement). threatBase/threatDanger: the threat in pDie, idle and under fire; elimCost:
  * what a death costs when it's an elimination, respawnCost when it isn't (plus carried cash); plugSec, clearSec: s per
@@ -470,6 +472,10 @@ export class Bot {
   /** Out on a bridge (off every island) with no decks since (tipAct); the swim home when no walk back is left. */
   private tipSince: number | null = null;
   private tipSwim: Vec3 | null = null;
+  /** The end tipAct last sent me walking to, from where and since when (a walk that never leaves `pos` is held). */
+  private tipTry: { node: number; pos: Vec3; at: number } | null = null;
+  /** An end tipAct's walk couldn't get me onto: the other one first until `until`. */
+  private tipAvoid: { node: number; until: number } | null = null;
   /** A loot bag I've been walking to without getting closer (doLoot), and bags given up on that way until `until`. */
   private lootTry: { pos: Vec3; best: number; at: number; seen: number } | null = null;
   private lootBans: { pos: Vec3; until: number }[] = [];
@@ -2988,6 +2994,12 @@ export class Bot {
     const walk = this.goTo(shop, 2.0);
     if (dist2D(me.pos, shop) > USE_RANGE || now < this.nextBuyAt) return walk;
     let item = nextPurchase({ ...me, inv: { ...me.inv, cash: this.spendCash(me) } }, this.needs(c), this.difficulty, this.style);
+    // No walk home and no decks, a slot for them (often the one deckDrop just gave up), the cash for the whole way: the
+    // first deck before anything else takes that slot (mixed ×120 seed 295: a sniper, then a pistol, filled the slot
+    // given up for decks home, again and again). Once one is carried the usual order resumes, the rest of them in it.
+    const node = this.nav.nodeAt(me.pos);
+    if (item !== 'scaffold' && !c.homeReach && node >= 0 && node !== c.home.index && !(me.inv.pieces.scaffold ?? 0) && canAdd(me.hotbar, 'scaffold') &&
+        this.spendCash(me) >= this.scaffoldsTo(node, c.home.index) * PIECES.scaffold.price && !this.buyBlocked('scaffold')) item = 'scaffold';
     // Upgrades and gun locks sell only at my own shop.
     if (item && shop !== c.home.shop && isHomeOnly(item)) { this.buyBlockedUntil.set(item, now + BUY_BACKOFF_SEC); item = null; }
     if (!item || this.buyBlocked(item)) { this.nextScoreAt = now; return walk; }
@@ -4053,7 +4065,11 @@ export class Bot {
     if (node < 0 || node === c.home.index) return null;
     const need = this.scaffoldsTo(node, c.home.index);
     if (need <= 0 || funds(me) < need * PIECES.scaffold.price || !this.shopSpot(c)) return null;
-    return dropForHeal(me, this.P.heal, this.keptKinds(this.needs(c)));
+    const kept = this.keptKinds(this.needs(c));
+    // Nothing a heal would give up: the way home is still worth more than a smoke or a flash (mixed ×120 seed 295: a PRO
+    // with $2900 on a dead rival's island, 9/9 slots of guns, seal kit, hook, heal, smoke and flash, stood 394 s).
+    const util = me.hotbar.findIndex((k) => (k === 'smoke' || k === 'flash') && !kept.has(k));
+    return dropForHeal(me, this.P.heal, kept) ?? (util >= 0 ? util : null);
   }
 
   /**
@@ -4420,17 +4436,33 @@ export class Bot {
     const decks = me.inv.pieces.scaffold ?? 0;
     // (Decks in hand only count while bridging: r7 seed 78, a PRO 553 s at its half lane's end with 14, the goal gone to
     // a raid that walked at the water.)
-    if (!(S > 0) || !off || (decks > 0 && this.goal === 'bridge') || c.danger || me.hook || me.mv?.pull || !me.alive) { this.tipSince = null; return null; }
+    // A foe in sight, not close and not hitting me, while neither of us fires is no fight to wait out (judgement; a fight
+    // from the tip keeps it via shootAt below, and a foe in sight still gets four times the patience): mixed ×120 seed
+    // 283, a PRO 409 s on its deckless tip, sealed, a rival 35 m off on the centre in sight, no shot either way.
+    const danger = c.danger && !(this.judge >= 0.5 && c.enemyDist >= JUDGE.farFoeM && now - this.mem.lastHurtAt >= 3);
+    if (!(S > 0) || !off || (decks > 0 && this.goal === 'bridge') || danger || me.hook || me.mv?.pull || !me.alive) { this.tipSince = null; return null; }
     this.tipSince ??= now;
     // (A rival in sight out of danger: four times as long; a fight from the tip isn't idle, 498 s of one is.)
     // Idle by what I actually did: a goal walk that safeDir held at the tip's edge last tick is no walk (mixed ×120 r7
     // seed 7: a PRO 498 s on a deckless tip, 'collect' pushing at the water, rivals 30-60 m off in sight the whole time).
     if ((act.dir && this.moveDir && now - this.tipWalkAt > 0.5) || act.build || act.shootAt || act.shop || now - this.tipSince < (c.enemy ? 4 * S : S)) return null;
-    let best: Vec3 | null = null, bestD = Infinity;
-    for (const n of this.nav.standNodes(me.pos)) {
-      const isl = this.nav.nodes[n], d = dist2D(isl.center, me.pos);
-      if (d < bestD) { bestD = d; best = v3(isl.center.x, isl.groundY, isl.center.z); }
+    const stands = this.nav.standNodes(me.pos);
+    // The end I walk back to isn't getting me off (held at a gap nav reads as crossed: mixed ×120 seed 140, a PRO 327 s
+    // a stride short of @6's island with 4 decks): once that has had my patience (shorter the better my judgement), the
+    // bridge isn't finished (nav reads it short: the deck it lacks gets laid), and I head for the other end meanwhile.
+    const t = this.tipTry;
+    if (t && stands.includes(t.node) && dist2D(me.pos, t.pos) < 1 && now - t.at >= S / Math.max(0.25, this.judge)) {
+      if (stands.length === 2) this.nav.distrust(stands[0], stands[1], now + TIP_DISTRUST_SEC);
+      this.tipAvoid = { node: t.node, until: now + TIP_DISTRUST_SEC };
+      this.tipTry = null;
     }
+    const avoid = this.tipAvoid && this.tipAvoid.until > now ? this.tipAvoid.node : -1;
+    let best: Vec3 | null = null, bestD = Infinity, bestN = -1;
+    for (const n of this.nav.standNodes(me.pos)) {
+      const isl = this.nav.nodes[n], d = dist2D(isl.center, me.pos) + (n === avoid ? 1e4 : 0);
+      if (d < bestD) { bestD = d; bestN = n; best = v3(isl.center.x, isl.groundY, isl.center.z); }
+    }
+    if (bestN >= 0 && (!this.tipTry || this.tipTry.node !== bestN || dist2D(me.pos, this.tipTry.pos) >= 1)) this.tipTry = { node: bestN, pos: clone(me.pos), at: now };
     const walk = best ? this.goTo(best, isl0R(this.nav, best)) : null;
     this.tipWalkAt = now;
     if (walk?.dir) return { ...walk, sprint: true };
