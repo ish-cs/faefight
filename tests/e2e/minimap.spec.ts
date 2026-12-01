@@ -6,7 +6,8 @@ test.skip(ON_CI, NEEDS_GPU);
 // The minimap (src/client/minimap): renders in the top-right column, G opens the whole map, the settings turn it
 // off, and it costs ≤ 0.1 ms of CPU per frame on average (it redraws at 12 Hz, not every frame).
 const SHOTS = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.E2E_SHOTS;
-type Stats = { draws: number; ms: number; frames: number; big: boolean; markers: number };
+type Stats = { draws: number; ms: number; frames: number; big: boolean; markers: number; baked: boolean; bake: { ms: number; cpuMs: number; taskMs: number } };
+type BakeInfo = { w: number; h: number; opaque: number; sea: number; colours: number };
 
 const dbg = <T>(page: Page, fn: string, ...args: unknown[]) =>
   page.evaluate(([f, a]) => (window as unknown as { __faefight: Record<string, (...x: unknown[]) => unknown> }).__faefight[f as string](...(a as unknown[])) as T, [fn, args] as const);
@@ -30,6 +31,25 @@ test('minimap: renders, big map on G, off in settings, under 0.1 ms per frame', 
   const mm = page.getByTestId('minimap');
   await expect(mm).toBeVisible();
   await expect.poll(() => inked(page, '[data-testid="minimap"] canvas'), { timeout: 10_000 }).toBeGreaterThan(200);
+  // v2: the ground is a top-down bake of the real world (minimap/bake.ts), done right after the warm-up.
+  await expect.poll(async () => (await dbg<Stats>(page, 'minimap')).baked, { timeout: 20_000 }).toBe(true);
+  const st = await dbg<Stats>(page, 'minimap');
+  console.info(`[minimap] bake: main thread ${st.bake.cpuMs.toFixed(0)} ms (longest task ${st.bake.taskMs.toFixed(0)} ms), ${st.bake.ms.toFixed(0)} ms wall`);
+  expect(st.bake.cpuMs).toBeLessThanOrEqual(150);
+  expect(st.bake.taskMs).toBeLessThanOrEqual(50); // in small tasks: no long freeze
+  // A real picture, not a blank or flat target: an 8-player Harbor is mostly sea with islands and docks, many colours.
+  const info = (await dbg<BakeInfo>(page, 'minimapBake'))!;
+  console.info(`[minimap] bake ${info.w}×${info.h}: ${(info.sea * 100).toFixed(0)} % sea, ${info.colours} colours`);
+  expect(info.w).toBeGreaterThanOrEqual(2048);
+  expect(info.opaque).toBe(1);
+  expect(info.sea).toBeGreaterThan(0.35);
+  expect(info.sea).toBeLessThan(0.9);
+  expect(info.colours).toBeGreaterThan(150);
+  if (SHOTS) {
+    const png = await dbg<string>(page, 'minimapBake', true);
+    const { writeFileSync } = await import('node:fs');
+    writeFileSync(`${SHOTS}/minimap-bake.png`, Buffer.from(png.split(',')[1], 'base64'));
+  }
   // In the top-right column, under the fps counter.
   const [fps, box] = [await page.getByTestId('fps').boundingBox(), await mm.boundingBox()];
   expect(box!.y).toBeGreaterThanOrEqual(fps!.y + fps!.height);

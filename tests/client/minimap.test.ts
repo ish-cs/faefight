@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { FOG, MinimapFog, mapBounds, mapCenters, type FogInput } from '../../src/client/minimap/model';
+import {
+  FOG, MinimapFog, mapBounds, mapCenters, pieceColor, pieceFootprint, pieceHurt, PIECE_COLORS, trapShown, type FogInput,
+} from '../../src/client/minimap/model';
+import { PIECES } from '../../src/sim/constants';
+import type { PieceState } from '../../src/sim/types';
 import { buildMapDef } from '../../src/sim/map';
 import type { MatchEvent, PlayerState } from '../../src/sim/types';
 import { defaultKeymap, findConflicts } from '../../src/client/keymap';
@@ -112,5 +116,34 @@ describe('minimap map data', () => {
     expect([s.minimap, s.minimapSize, s.minimapRotate]).toEqual([false, 'medium', true]);
     expect(defaultKeymap().map).toEqual(['KeyG']);
     expect(findConflicts(defaultKeymap())).toEqual([]);
+  });
+
+  it('built pieces: real footprint turned like the 3D piece, material colours, faded when hurt', () => {
+    const wall = { id: 3, kind: 'wood', pos: { x: 10, y: 0, z: 20 }, rotY: 0, hp: PIECES.wood.hp } as PieceState;
+    const q = pieceFootprint(wall, 0, []);
+    // unturned: 2 m along x, 0.2 m along z
+    expect(Math.max(q[0], q[2], q[4], q[6]) - Math.min(q[0], q[2], q[4], q[6])).toBeCloseTo(2);
+    expect(Math.max(q[1], q[3], q[5], q[7]) - Math.min(q[1], q[3], q[5], q[7])).toBeCloseTo(0.2);
+    // a quarter turn (three's yaw): the 2 m side now runs along z
+    const t = pieceFootprint({ ...wall, rotY: Math.PI / 2 }, 0, []);
+    expect(Math.max(t[1], t[3], t[5], t[7]) - Math.min(t[1], t[3], t[5], t[7])).toBeCloseTo(2);
+    // a thin sheet still gets a visible width
+    const m = pieceFootprint({ ...wall, kind: 'metal' }, 0.5, []);
+    expect(Math.max(m[1], m[3], m[5], m[7]) - Math.min(m[1], m[3], m[5], m[7])).toBeCloseTo(1);
+    expect(pieceColor(wall)).toBe(PIECE_COLORS.wood);
+    expect(pieceColor({ id: 5, kind: 'container' })).toMatch(/^#[0-9a-f]{6}$/);
+    expect(pieceColor({ id: 5, kind: 'container' })).toBe(pieceColor({ id: -5, kind: 'container' })); // predicted ids are negative
+    expect(pieceHurt(wall)).toBe(false);
+    expect(pieceHurt({ ...wall, hp: PIECES.wood.hp * 0.4 })).toBe(true);
+  });
+
+  it('traps: only your own and your team\'s, unless you only watch', () => {
+    const me = pl(1, 0, 0, { team: 1 }), mate = pl(2, 0, 0, { team: 1 }), foe = pl(3, 0, 0, { team: 2 });
+    expect(trapShown({ owner: 1 }, me, me, false)).toBe(true);
+    expect(trapShown({ owner: 2 }, me, mate, false)).toBe(true);
+    expect(trapShown({ owner: 3 }, me, foe, false)).toBe(false);
+    expect(trapShown({ owner: 3 }, pl(1, 0, 0), pl(3, 0, 0), false)).toBe(false); // free-for-all: no team
+    expect(trapShown({ owner: 3 }, undefined, foe, true)).toBe(true);
+    expect(trapShown({ owner: 3 }, undefined, foe, false)).toBe(false);
   });
 });

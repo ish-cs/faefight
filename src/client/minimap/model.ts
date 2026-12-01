@@ -1,5 +1,6 @@
+import { PIECES } from '../../sim/constants';
 import type { CenterIsland, MapDef } from '../../sim/map';
-import type { MatchEvent, PlayerState } from '../../sim/types';
+import type { MatchEvent, PieceKind, PieceState, PlayerState, TrapNet } from '../../sim/types';
 
 /**
  * Minimap model: PURE (no DOM). What the map shows (data-driven from the MapDef, so the 100-player ring and
@@ -149,4 +150,46 @@ export function mapBounds(def: MapDef): { minX: number; maxX: number; minZ: numb
 /** Storm circles to draw: the multi-cluster zones when the snapshot has them, else the one ring. */
 export function stormCircles(storm: { x: number; z: number; r: number; zones?: { x: number; z: number; r: number }[] }) {
   return storm.zones && storm.zones.length ? storm.zones : [storm];
+}
+
+/**
+ * Built pieces seen from above, in their materials' colours (world/pieces.ts): burlap sandbags, timber, galvanised sheet,
+ * dark steel plate, scaffold planks, ramp decking; containers in the palette of world/materials.ts CONTAINER_COLORS.
+ */
+export const PIECE_COLORS: Record<Exclude<PieceKind, 'container'>, string> = {
+  sandbags: '#b49c6c', wood: '#9a6e44', metal: '#a3adb3', steel: '#66727b', scaffold: '#c9a466', ramp: '#b08454',
+};
+const CONTAINER_COLORS = ['#9a3b2a', '#1f4e79', '#2f6b3a', '#c8641e', '#d6d4cc', '#2a7f86', '#7d2430', '#46505a', '#8a8f2e'];
+
+export function pieceColor(p: Pick<PieceState, 'id' | 'kind'>): string {
+  return p.kind === 'container' ? CONTAINER_COLORS[Math.abs(p.id) % CONTAINER_COLORS.length] : PIECE_COLORS[p.kind];
+}
+
+/** Below this share of its full hp a piece draws as damaged (faded). */
+export const PIECE_HURT = 0.5;
+export const pieceHurt = (p: Pick<PieceState, 'kind' | 'hp'>) => p.hp < PIECES[p.kind].hp * PIECE_HURT;
+
+/**
+ * A piece's footprint from above: its 4 corners (x, z) in `out` (8 numbers), at least `minHalf` m from the centre on
+ * each axis so a 10 cm wall still shows. Local x = width, local z = depth, turned by rotY like the 3D piece.
+ */
+export function pieceFootprint(p: Pick<PieceState, 'kind' | 'pos' | 'rotY'>, minHalf: number, out: number[]): number[] {
+  const s = PIECES[p.kind], hw = Math.max(minHalf, s.w / 2), hd = Math.max(minHalf, s.d / 2);
+  const c = Math.cos(p.rotY), n = Math.sin(p.rotY);
+  // three's yaw: local (x, z) → world (x·cos + z·sin, −x·sin + z·cos)
+  const corners = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]];
+  for (let i = 0; i < 4; i++) {
+    const [lx, lz] = corners[i];
+    out[i * 2] = p.pos.x + lx * c + lz * n;
+    out[i * 2 + 1] = p.pos.z - lx * n + lz * c;
+  }
+  return out;
+}
+
+/** Spike traps you may know about: your own and your teammates' (everyone's once you only watch). */
+export function trapShown(t: Pick<TrapNet, 'owner'>, viewer: Pick<PlayerState, 'id' | 'team'> | undefined,
+  owner: Pick<PlayerState, 'id' | 'team'> | undefined, spectator: boolean): boolean {
+  if (spectator) return true;
+  if (!viewer) return false;
+  return t.owner === viewer.id || (!!owner && isAlly(viewer, owner));
 }

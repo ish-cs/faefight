@@ -82,6 +82,9 @@ import { PracticePanel } from './practicePanel';
 import { director } from './cinematic/director';
 import { CinematicOverlay } from './cinematic/overlay';
 import { Minimap } from './minimap/minimap';
+import { bakeTopDown, softwareRenderer } from './minimap/bake';
+import { perfOff } from './world/perfFlags';
+import { mapBounds } from './minimap/model';
 import { InterestManager } from '../net/interest';
 import { EmoteWheel } from './emoteWheel';
 import { isWheelId, quipLines, type WheelId } from '../sim/emotes';
@@ -1360,7 +1363,7 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
       };
       mods.warmup.warmUp(renderer, loop, fpv, (f, label) => loading.progress('shaders', f, label))
         .catch((err) => console.warn('[loading] shader warm-up failed; continuing', err))
-        .finally(() => { warmed = true; warmLoop.paused = false; });
+        .finally(() => { warmed = true; warmLoop.paused = false; bakeMinimap(); });
     });
   }
   function reveal() {
@@ -1706,6 +1709,22 @@ const camFeel = new CamFeel();
   let minimapHome: number | null | undefined;
   let minimapPiecesAt = -1;
   const minimapFwd = new THREE.Vector3(), minimapAt = new THREE.Vector3();
+  // The ground under the minimap: a top-down bake of the real world, once per map, right after the shader warm-up (its
+  // pipelines are the scene pass's own, so this costs tens of ms, in small tasks). The schematic shows until it lands.
+  let minimapBakedFor: MapDef | null = null;
+  const bakeMinimap = () => {
+    const def = mapDef;
+    if (!def || minimapBakedFor === def || perfOff('nominibake')) return; // ?nominibake: schematic only (A/B)
+    minimapBakedFor = def;
+    if (softwareRenderer(renderer.gpu)) { console.info('[minimap] software renderer: keeping the schematic map (no bake)'); return; }
+    // the map plus a margin of sea (the corner map centred on you at the edge looks past the islands)
+    const m = mapBounds(def), pad = 32;
+    const b = { minX: m.minX - pad, maxX: m.maxX + pad, minZ: m.minZ - pad, maxZ: m.maxZ + pad };
+    // ~8 px/m (an 8-player map: 2560² in 25 tiles); a 100-player ring (≈1 km) gets 4096² (~4 px/m)
+    bakeTopDown(renderer, b, 8, Math.max(b.maxX - b.minX, b.maxZ - b.minZ) > 400 ? 4096 : 2560)
+      .then((baked) => { if (mapDef === def) minimap.setBake(baked); })
+      .catch((err) => console.warn('[minimap] top-down bake failed; the schematic map stays', err));
+  };
   window.addEventListener('keydown', (e) => {
     const t = e.target as HTMLElement | null;
     if (e.repeat || (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable))) return;
@@ -2209,7 +2228,23 @@ const camFeel = new CamFeel();
         return g?.visible ? { x: g.position.x, y: g.position.y, z: g.position.z } : null;
       },
       /** E2E: open the shop panel wherever we stand (its buttons may still refuse away from the shop). */
-      minimap: () => ({ ...minimap.stats, big: minimap.bigOpen, markers: minimap.fog.count }),
+      minimap: () => ({ ...minimap.stats, big: minimap.bigOpen, markers: minimap.fog.count, baked: minimap.baked, bake: minimap.bakeStats }),
+      /** The minimap's top-down bake: size, share of sea-blue / land pixels and colour variety (tests), or a PNG. */
+      minimapBake: (png = false) => {
+        const c = minimap.bakeCanvas;
+        if (!c) return null;
+        if (png) return c.toDataURL('image/png');
+        const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+        let n = 0, sea = 0, opaque = 0;
+        const hues = new Set<number>();
+        for (let i = 0; i < d.length; i += 4 * 37) {
+          n++;
+          if (d[i + 3] === 255) opaque++;
+          if (d[i + 2] > d[i] + 20 && d[i + 2] >= d[i + 1]) sea++;
+          hues.add((d[i] >> 4) << 8 | (d[i + 1] >> 4) << 4 | d[i + 2] >> 4);
+        }
+        return { w: c.width, h: c.height, opaque: opaque / n, sea: sea / n, colours: hues.size };
+      },
       openShop: () => { hud.openShop(); if (document.pointerLockElement) document.exitPointerLock(); },
       spectator: () => ({
         ...spectator.info(),
