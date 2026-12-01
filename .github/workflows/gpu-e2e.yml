@@ -51,7 +51,7 @@ on:
         required: false
         default: macos-15
         type: choice
-        options: [macos-15, macos-14]
+        options: [macos-15, macos-26]
       build:
         description: Run vite build first (sanity check; the specs themselves use the vite dev server)
         required: false
