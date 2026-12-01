@@ -1,8 +1,9 @@
 /**
- * Shop v2 panel (the home shop): four tabs (WEAPONS · BUILDING · GEAR · SUPPORT) in the game's panel style, a big
+ * Shop v2 panel, for every counter (a ShopCatalog): the home shop has four tabs (WEAPONS · BUILDING · GEAR · SUPPORT) in the game's panel style, a big
  * featured card + tiles with real item renders (shopArt atlas), a detail panel with the item's real stats, and the
  * fast paths: opens on the last tab, Tab / ←→ switch tab, 1–9 buy that slot, Enter buys the selection, R re-buys the
- * last loadout, and a quick strip (ammo · wood · medkit) one click from any tab. Model: shopModel.ts. Styles: ui/shop.css.
+ * last loadout, and a quick strip (ammo · wood · medkit) one click from any tab. The potion seller is the same panel on one
+ * page (no tabs, no quick strip, its own R loadout). Model: shopModel.ts. Styles: ui/shop.css.
  */
 import { LOCK_ICON } from '../icons';
 import { loadPrefs, savePrefs } from '../qol/prefs';
@@ -13,8 +14,8 @@ import { utilCount, utilMax } from '../../sim/utility';
 import type { PlayerState, ShopItem } from '../../sim/types';
 import { funds } from '../../sim/vault';
 import {
-  QUICK_ITEMS, RARITY_LABEL, SHOP_TABS, SUPPORT_NOTE, TAB_LABEL, addToLoadout, blurbOf, loadoutPrice, rarityOf, roleOf, statsOf, tabItems, tabOf, tileView,
-  type Loadout, type ShopTab, type TileCtx, type TileView,
+  HOME_CATALOG, RARITY_LABEL, SUPPORT_NOTE, TAB_LABEL, addToLoadout, blurbOf, loadoutPrice, rarityOf, roleOf, statsOf, tabItems, tabOf, tileView,
+  type Loadout, type ShopCatalog, type ShopTab, type TileCtx, type TileView,
 } from './shopModel';
 
 /** Pieces bought by BUY ×N / Shift+click (main.ts BULK_PIECES). */
@@ -44,14 +45,15 @@ const setText = (e: Element | null, t: string) => { if (e && e.textContent !== t
 const toggle = (e: Element, cls: string, on: boolean) => { if (e.classList.contains(cls) !== on) e.classList.toggle(cls, on); };
 const setAttr = (e: Element, k: string, v: string) => { if (e.getAttribute(k) !== v) e.setAttribute(k, v); };
 
-/** Remembered across opens and matches (prefs): the last tab and the last loadout. */
+/** Remembered across opens and matches (prefs): the home shop's last tab and each counter's last loadout. */
 let lastTab: ShopTab | null = null;
-let lastLoadout: Loadout | null = null;
+const loadouts: Record<ShopCatalog['loadout'], Loadout> = { lastLoadout: [], potionLoadout: [] };
 const remembered = () => {
   if (lastTab === null) {
     const p = loadPrefs();
     lastTab = p.shopTab ?? 'weapons';
-    lastLoadout = p.lastLoadout ?? [];
+    loadouts.lastLoadout = p.lastLoadout ?? [];
+    loadouts.potionLoadout = p.potionLoadout ?? [];
   }
 };
 
@@ -66,23 +68,26 @@ export class ShopView {
   private me: PlayerState | null = null;
   private ctx: ShopCtx | null = null;
 
-  constructor(private deps: ShopViewDeps) {}
+  constructor(private deps: ShopViewDeps, readonly catalog: ShopCatalog = HOME_CATALOG) {}
+
+  private get tabbed() { return this.catalog.tabs.length > 1; }
 
   get currentTab() { return this.tab; }
 
   /** Build the panel's content into `panel` (opening the shop). */
   open(panel: HTMLElement, head: HTMLElement) {
     remembered();
-    this.tab = lastTab!;
+    this.tab = this.tabbed ? lastTab! : this.catalog.tabs[0];
     this.session = [];
     this.selected = null;
     this.hovered = null;
     const root = el('div', 'shop2');
+    root.dataset.catalog = this.catalog.kind;
     const top = el('div', 'sh-head');
     top.append(head);
     const tabs = el('div', 'sh-tabs');
     tabs.setAttribute('role', 'tablist');
-    for (const t of SHOP_TABS) {
+    for (const t of this.catalog.tabs) {
       const b = el('button', 'sh-tab', TAB_LABEL[t]);
       b.type = 'button';
       b.dataset.tab = t;
@@ -116,10 +121,12 @@ export class ShopView {
     body.append(grid, detail);
     const foot = el('div', 'sh-foot');
     const hint = el('div', 'sh-hint');
-    hint.innerHTML = '<b>1</b>–<b>9</b> buy · click buy · <b>Tab</b> / <b>←</b><b>→</b> category · <b>B</b> last item · opens on last tab';
+    const n = Math.min(9, this.items().length);
+    hint.innerHTML = this.tabbed ? '<b>1</b>–<b>9</b> buy · click buy · <b>Tab</b> / <b>←</b><b>→</b> category · <b>B</b> last item · opens on last tab'
+      : `<b>1</b>–<b>${n}</b> buy · click buy · <b>Enter</b> buy selected · <b>B</b> last item`;
     const quick = el('div', 'sh-quick');
-    quick.append(el('span', 'sh-quick-label', 'Quick'));
-    for (const item of QUICK_ITEMS) {
+    if (this.catalog.quick.length) quick.append(el('span', 'sh-quick-label', 'Quick'));
+    for (const item of this.catalog.quick) {
       const q = el('button', 'sh-qbtn');
       q.type = 'button';
       q.dataset.item = item;
@@ -135,7 +142,7 @@ export class ShopView {
     rebuy.dataset.testid = 'shop-rebuy';
     rebuy.onclick = () => this.rebuy();
     foot.append(hint, quick, rebuy);
-    root.append(el('div', 'sh-brackets'), top, tabs, body, foot);
+    root.append(el('div', 'sh-brackets'), top, ...(this.tabbed ? [tabs] : []), body, foot);
     panel.append(root);
     this.root = root;
     this.renderTab();
@@ -144,8 +151,8 @@ export class ShopView {
   /** The panel closed: this visit's buys become the last loadout (R). */
   close() {
     if (this.session.length) {
-      lastLoadout = this.session;
-      try { savePrefs({ lastLoadout: this.session }); } catch (err) { console.warn('[shop] could not save the loadout', err); }
+      loadouts[this.catalog.loadout] = this.session;
+      try { savePrefs({ [this.catalog.loadout]: this.session }); } catch (err) { console.warn('[shop] could not save the loadout', err); }
     }
     this.session = [];
     this.root = null;
@@ -154,8 +161,10 @@ export class ShopView {
   setTab(t: ShopTab) {
     if (this.tab === t && this.root?.querySelector('.sh-grid .shop-item')) return;
     this.tab = t;
-    lastTab = t;
-    if (!this.ctx?.mirror) savePrefs({ shopTab: t });
+    if (this.tabbed) {
+      lastTab = t;
+      if (!this.ctx?.mirror) savePrefs({ shopTab: t });
+    }
     this.selected = null;
     this.hovered = null;
     const hadFocus = !!this.root && this.root.contains(document.activeElement);
@@ -170,7 +179,7 @@ export class ShopView {
   mirrorHover(item: ShopItem | null) {
     if (item) {
       const tile = lockedGunOf(item) ?? item;
-      if (tabOf(tile) !== this.tab) this.setTab(tabOf(tile));
+      if (tabOf(tile, this.catalog) !== this.tab) this.setTab(tabOf(tile, this.catalog));
       this.hovered = tile;
     } else this.hovered = null;
     for (const b of this.tiles()) toggle(b, 'hover', b.dataset.item === this.hovered);
@@ -275,7 +284,7 @@ export class ShopView {
       toggle(q, 'blocked', !!v.status);
     }
     const rb = root.querySelector('.sh-rebuy') as HTMLButtonElement;
-    const l = lastLoadout ?? [];
+    const l = loadouts[this.catalog.loadout];
     const total = loadoutPrice(l, this.deps.price);
     setText(rb, l.length ? `R · Re-buy last ($${total})` : 'R · Re-buy last (none yet)');
     setAttr(rb, 'aria-disabled', String(!l.length));
@@ -366,7 +375,7 @@ export class ShopView {
   rebuy(): number {
     const me = this.me, ctx = this.ctx;
     if (!me || !ctx || ctx.mirror) return 0;
-    const l = lastLoadout ?? [];
+    const l = loadouts[this.catalog.loadout];
     const rb = this.root?.querySelector('.sh-rebuy') as HTMLElement | null;
     if (!l.length) { if (rb) this.deps.deny(rb, false); return 0; }
     let left = ctx.practice ? Infinity : funds(me), bought = 0;
@@ -388,11 +397,12 @@ export class ShopView {
   /** Keys while the shop has focus. Returns true when handled. */
   key(e: KeyboardEvent): boolean {
     if (!this.root || e.target instanceof HTMLInputElement) return false;
-    const at = SHOP_TABS.indexOf(this.tab);
-    const step = (d: number) => this.setTab(SHOP_TABS[(at + d + SHOP_TABS.length) % SHOP_TABS.length]);
-    if (e.key === 'Tab') { e.preventDefault(); step(e.shiftKey ? -1 : 1); return true; }
-    if (e.key === 'ArrowRight') { e.preventDefault(); step(1); return true; }
-    if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1); return true; }
+    const tabs = this.catalog.tabs;
+    const at = tabs.indexOf(this.tab);
+    const step = (d: number) => this.setTab(tabs[(at + d + tabs.length) % tabs.length]);
+    if (this.tabbed && e.key === 'Tab') { e.preventDefault(); step(e.shiftKey ? -1 : 1); return true; }
+    if (this.tabbed && e.key === 'ArrowRight') { e.preventDefault(); step(1); return true; }
+    if (this.tabbed && e.key === 'ArrowLeft') { e.preventDefault(); step(-1); return true; }
     if (e.repeat) return false;
     const digit = /^Digit([1-9])$/.exec(e.code) ?? /^Numpad([1-9])$/.exec(e.code);
     if (digit) {

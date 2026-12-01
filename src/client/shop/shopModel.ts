@@ -1,20 +1,21 @@
 /**
- * Shop v2 model (pure, no DOM): the four tabs, the order of their tiles (slot 1 = the featured big card, number key
+ * Shop v2 model (pure, no DOM): the home shop's four tabs and the potion seller's counter (a catalog each), the order of their tiles (slot 1 = the featured big card, number key
  * N buys slot N), what each tile does right now (buy / lock / locked / blocked), its cosmetic rarity and the detail
  * panel's stat bars, all read from the item params in sim/constants. shopView.ts draws it; tests/client/shopModel.test.ts.
  *
  * Bots never go through here (sim/bots shop by item name), so nothing in this file changes what a bot buys.
  */
-import { CHARGE, FLASH, GENERATOR_MAX_LEVEL, GRAPPLE, GRENADE, MEDKIT, PIECES, SMOKE, TRAP, WEAPONS } from '../../sim/constants';
+import { CHARGE, FLASH, GENERATOR_MAX_LEVEL, GRAPPLE, GRENADE, HEAL_POTION, MEDKIT, PIECES, POTIONS, SHIELD_MAX, SHIELD_POTIONS, SMOKE, SPEED_POTION, TRAP, WEAPONS } from '../../sim/constants';
 import { ammoPerBox, ammoTarget, generatorSpec, genUpgradePrice, isHomeOnly, lockItem, lockPrice } from '../../sim/economy';
-import { canAdd, countOf, isGunItem, isHotbarItem } from '../../sim/hotbar';
+import { canAdd, countOf, isGunItem, isHotbarItem, isPotionItem } from '../../sim/hotbar';
 import type { GunKind, PieceKind, PlayerState, ShopItem } from '../../sim/types';
 import { utilCount, utilMax } from '../../sim/utility';
 import { funds } from '../../sim/vault';
 
-export type ShopTab = 'weapons' | 'building' | 'gear' | 'support';
+/** `potions`: the potion seller's single page (no tab bar). */
+export type ShopTab = 'weapons' | 'building' | 'gear' | 'support' | 'potions';
 export const SHOP_TABS: readonly ShopTab[] = ['weapons', 'building', 'gear', 'support'];
-export const TAB_LABEL: Record<ShopTab, string> = { weapons: 'Weapons', building: 'Building', gear: 'Gear', support: 'Support' };
+export const TAB_LABEL: Record<ShopTab, string> = { weapons: 'Weapons', building: 'Building', gear: 'Gear', support: 'Support', potions: 'Potions' };
 
 export const GUN_ITEMS: readonly GunKind[] = ['pistol', 'smg', 'shotgun', 'rifle', 'sniper', 'rocket'];
 const PIECE_ITEMS: readonly PieceKind[] = ['sandbags', 'wood', 'metal', 'steel', 'scaffold', 'ramp', 'container'];
@@ -22,8 +23,24 @@ const GEAR_ITEMS: readonly ShopItem[] = ['grenade', 'smoke', 'flash', 'charge', 
 /** SUPPORT also takes a vault upgrade when the vault branch adds one to ShopItem (any item named `vaultUpgrade`). */
 const SUPPORT_ITEMS: readonly ShopItem[] = ['medkit', 'genUpgrade'];
 
+/** The potion seller's counter: the potions plus the grappling hook (sim/potions soldAt). */
+export const POTION_ITEMS: readonly ShopItem[] = ['shieldBig', 'shieldSmall', 'healPotion', 'speedPotion', 'grapple'];
+
+/**
+ * A counter the shop panel can show: the home shop (four tabs, quick strip) or the potion seller (one page).
+ * `rows`: tile rows of the grid (the featured card spans two). `loadout`: the prefs key its R re-buy is kept under.
+ */
+export type ShopCatalog = {
+  kind: 'shop' | 'potions'; title: string; tabs: readonly ShopTab[]; quick: readonly ShopItem[]; rows: number;
+  loadout: 'lastLoadout' | 'potionLoadout';
+};
+export const HOME_CATALOG: ShopCatalog = { kind: 'shop', title: 'Shop', tabs: SHOP_TABS, quick: ['ammo', 'wood', 'medkit'], rows: 3, loadout: 'lastLoadout' };
+export const POTION_CATALOG: ShopCatalog = {
+  kind: 'potions', title: 'Potion seller', tabs: ['potions'], quick: [], rows: 2, loadout: 'potionLoadout',
+};
+
 /** Cheapest buys, one click from any tab (the footer quick strip): never more inputs than the one-page shop. */
-export const QUICK_ITEMS: readonly ShopItem[] = ['ammo', 'wood', 'medkit'];
+export const QUICK_ITEMS: readonly ShopItem[] = HOME_CATALOG.quick;
 
 /** Note under the SUPPORT tiles: these are sold elsewhere. */
 export const SUPPORT_NOTE = 'Potions and shields are sold at the centre shop.';
@@ -34,6 +51,7 @@ export const RARITY_LABEL: Record<Rarity, string> = { common: 'Common', rare: 'R
 /** Base price used for ordering and rarity (ammo and the generator upgrade vary; their typical price is used). */
 export function basePrice(item: ShopItem, genLevel = 1): number {
   if (isGunItem(item as never) && item in WEAPONS) return WEAPONS[item as GunKind].price;
+  if (isPotionItem(item)) return POTIONS[item].price;
   if (item in PIECES) return PIECES[item as PieceKind].price;
   switch (item) {
     case 'ammo': return 20;
@@ -51,9 +69,10 @@ export function basePrice(item: ShopItem, genLevel = 1): number {
 
 /** Cosmetic only: colour tier by price (role follows price in this game: the dear items are the big plays). */
 export function rarityOf(item: ShopItem, genLevel = 1): Rarity {
-  const p = basePrice(item, genLevel);
-  return p >= 600 ? 'legendary' : p >= 250 ? 'epic' : p >= 100 ? 'rare' : 'common';
+  return rarityOfPrice(basePrice(item, genLevel));
 }
+/** The same tiers for anything with a price (the vault upgrade card). */
+export const rarityOfPrice = (p: number): Rarity => (p >= 600 ? 'legendary' : p >= 250 ? 'epic' : p >= 100 ? 'rare' : 'common');
 
 /** What the tile is, beside its name: shown in the detail panel's kicker ("EPIC · WEAPON · …"). */
 export function roleOf(item: ShopItem): string {
@@ -62,7 +81,9 @@ export function roleOf(item: ShopItem): string {
   if (item in PIECES) return 'Building';
   if (item === 'grenade' || item === 'smoke' || item === 'flash') return 'Throwable';
   if (item === 'charge' || item === 'trap' || item === 'grapple') return 'Tool';
-  if (item === 'medkit') return 'Healing';
+  if (item === 'medkit' || item === 'healPotion') return 'Healing';
+  if (item === 'shieldSmall' || item === 'shieldBig') return 'Shield';
+  if (item === 'speedPotion') return 'Boost';
   return 'Upgrade';
 }
 
@@ -71,7 +92,9 @@ export function roleOf(item: ShopItem): string {
  * order. `extra` lets a branch add items (the vault upgrade under SUPPORT, a turret under GEAR).
  */
 export function tabItems(tab: ShopTab, extra: readonly ShopItem[] = [], genLevel = 1): ShopItem[] {
-  const base = tab === 'weapons' ? [...GUN_ITEMS, 'ammo' as const] : tab === 'building' ? [...PIECE_ITEMS] : tab === 'gear' ? [...GEAR_ITEMS] : [...SUPPORT_ITEMS];
+  const base = tab === 'weapons' ? [...GUN_ITEMS, 'ammo' as const] : tab === 'building' ? [...PIECE_ITEMS] : tab === 'gear' ? [...GEAR_ITEMS]
+    : tab === 'potions' ? [...POTION_ITEMS] : [...SUPPORT_ITEMS];
+  if (tab === 'potions') return base; // the big shield is the featured card (key 1): the fight-winning buy here
   const items = [...base, ...extra.filter((x) => tabOf(x) === tab && !base.includes(x as never))] as ShopItem[];
   if (tab === 'support') return items; // medkit first: the common buy keeps key 1
   let top = 0;
@@ -79,8 +102,9 @@ export function tabItems(tab: ShopTab, extra: readonly ShopItem[] = [], genLevel
   return [items[top], ...items.filter((_, i) => i !== top)];
 }
 
-/** Which tab sells an item (locks live on their gun's tile, under WEAPONS). */
-export function tabOf(item: ShopItem): ShopTab {
+/** Which tab sells an item (locks live on their gun's tile, under WEAPONS); a one-page counter has just its own. */
+export function tabOf(item: ShopItem, catalog: ShopCatalog = HOME_CATALOG): ShopTab {
+  if (catalog.tabs.length === 1) return catalog.tabs[0];
   if ((GUN_ITEMS as readonly string[]).includes(item) || item === 'ammo' || item.startsWith('lock')) return 'weapons';
   if (item in PIECES) return 'building';
   if (item === 'medkit' || item === 'genUpgrade' || item.startsWith('vault')) return 'support';
@@ -181,6 +205,24 @@ export function statsOf(item: ShopItem, me: PlayerState, genLevel: number, hookR
     case 'trap': return [{ label: 'Damage', k: k(TRAP.dmg, 100), text: `${TRAP.dmg}` }, { label: 'Health', k: k(TRAP.hp, 200), text: `${TRAP.hp}` }, { label: 'Max out', k: k(TRAP.maxPerPlayer, 3), text: `${TRAP.maxPerPlayer}` }];
     case 'grapple': return [{ label: 'Uses', k: k(GRAPPLE.uses, 3), text: `${GRAPPLE.uses}` }, { label: 'Reach', k: k(hookRange, GRAPPLE.range), text: `${Math.round(hookRange)} m` }];
     case 'medkit': return [{ label: 'Heal', k: k(MEDKIT.heal, 100), text: `${MEDKIT.heal} HP` }, { label: 'Use time', k: k(MEDKIT.useSec, 3), text: `${MEDKIT.useSec}s` }];
+    case 'shieldSmall': case 'shieldBig': {
+      const s = SHIELD_POTIONS[item];
+      return [
+        { label: 'Shield', k: k(s.amount, 50), text: `+${s.amount}` },
+        { label: 'Fills to', k: k(s.cap, SHIELD_MAX), text: `${s.cap}` },
+        { label: 'Drink', k: k(POTIONS[item].useSec, 3), text: `${POTIONS[item].useSec}s` },
+      ];
+    }
+    case 'healPotion': return [
+      { label: 'Heal', k: k(HEAL_POTION.amount, 100), text: `${HEAL_POTION.amount} HP` },
+      { label: 'Over', k: k(HEAL_POTION.overSec, 6), text: `${HEAL_POTION.overSec}s` },
+      { label: 'Drink', k: k(POTIONS.healPotion.useSec, 3), text: `${POTIONS.healPotion.useSec}s` },
+    ];
+    case 'speedPotion': return [
+      { label: 'Speed', k: k(SPEED_POTION.mult - 1, 0.5), text: `+${Math.round((SPEED_POTION.mult - 1) * 100)}%` },
+      { label: 'Lasts', k: k(SPEED_POTION.sec, 20), text: `${SPEED_POTION.sec}s` },
+      { label: 'Drink', k: k(POTIONS.speedPotion.useSec, 3), text: `${POTIONS.speedPotion.useSec}s` },
+    ];
     case 'genUpgrade': {
       const now = generatorSpec(genLevel), next = generatorSpec(Math.min(GENERATOR_MAX_LEVEL, genLevel + 1)), top = generatorSpec(GENERATOR_MAX_LEVEL);
       return [
@@ -219,6 +261,10 @@ export function blurbOf(item: ShopItem, mode: TileView['mode']): string {
     case 'grapple': return 'Hook a wall to swing to it, a player to yank them to you. Space lets go.';
     case 'medkit': return 'Heals over a couple of seconds; you can\'t shoot while using it.';
     case 'genUpgrade': return 'Your island generator makes more cash per second and holds more. Home shop only.';
+    case 'shieldSmall': return `A quick sip of shield on top of your health; small ones only fill you to ${SHIELD_POTIONS.shieldSmall.cap}.`;
+    case 'shieldBig': return 'A full jug of shield: tops you up to the max. Drink it behind cover.';
+    case 'healPotion': return 'Heals over a few seconds and you can keep moving (unlike a medkit).';
+    case 'speedPotion': return 'Run faster for a while: cross open ground, chase, or get out.';
     default: return '';
   }
 }

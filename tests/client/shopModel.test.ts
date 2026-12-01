@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { priceOf } from '../../src/client/hud';
-import { QUICK_ITEMS, SHOP_TABS, addToLoadout, loadoutPrice, rarityOf, statsOf, tabItems, tabOf, tileView, type TileCtx } from '../../src/client/shop/shopModel';
+import { HOME_CATALOG, POTION_CATALOG, POTION_ITEMS, QUICK_ITEMS, SHOP_TABS, rarityOfPrice, roleOf, addToLoadout, loadoutPrice, rarityOf, statsOf, tabItems, tabOf, tileView, type TileCtx } from '../../src/client/shop/shopModel';
 import { SHOP_ART_KEYS } from '../../src/client/shopArt';
 import { WEAPONS } from '../../src/sim/constants';
 import type { PlayerState, ShopItem } from '../../src/sim/types';
@@ -96,5 +96,43 @@ describe('shop v2 model', () => {
     l = addToLoadout(l, 'wood', 2);
     expect(l).toEqual([{ item: 'wood', n: 7 }, { item: 'medkit', n: 1 }]);
     expect(loadoutPrice(l, (i) => (i === 'wood' ? 25 : 75))).toBe(7 * 25 + 75);
+  });
+
+  it('potion seller: one page (no tabs), the big shield featured, every potion with art, real stats and a role', () => {
+    expect(POTION_CATALOG.tabs).toEqual(['potions']);
+    expect(POTION_CATALOG.quick).toEqual([]);
+    expect(POTION_CATALOG.loadout).not.toBe(HOME_CATALOG.loadout);
+    const items = tabItems('potions');
+    expect(items).toEqual([...POTION_ITEMS]);
+    expect(items[0]).toBe('shieldBig');
+    expect(items.length).toBeLessThanOrEqual(9);
+    // the home tabs never sell potions; the hook is on both counters
+    for (const t of SHOP_TABS) for (const it of tabItems(t)) expect(it).not.toMatch(/^(shield|heal|speed)/);
+    for (const it of items) {
+      expect(tabOf(it, POTION_CATALOG)).toBe('potions');
+      expect(SHOP_ART_KEYS as readonly string[]).toContain(it);
+      expect(statsOf(it, player(), 1).length).toBeGreaterThanOrEqual(2);
+      expect(roleOf(it)).not.toBe('Upgrade');
+    }
+    expect(tabOf('grapple')).toBe('gear'); // the home shop still files it under GEAR
+    expect(statsOf('shieldSmall', player(), 1).map((s) => s.text)).toEqual(['+25', '50', '1s']);
+    expect(statsOf('shieldBig', player(), 1).map((s) => s.text)).toEqual(['+50', '100', '2s']);
+    expect(rarityOf('shieldSmall')).toBe('common');
+    expect(rarityOf('shieldBig')).toBe('rare');
+  });
+
+  it('potion tiles: can\'t afford, hotbar full, owned count', () => {
+    const poor = player({ cash: 20 });
+    const v = tileView('shieldBig', poor, ctx(poor));
+    expect(v).toMatchObject({ poor: true, disabled: true, status: '', priceText: '$100' });
+    const full = player({ hotbar: ['pistol', 'wood', 'metal', 'steel', 'ramp', 'grenade', 'medkit', 'trap', 'charge'] });
+    expect(tileView('healPotion', full, ctx(full)).status).toBe('Hotbar full');
+    const has = player({ hotbar: ['pistol', 'shieldSmall', null, null, null, null, null, null, null] });
+    (has.inv.potions as Record<string, number>).shieldSmall = 2;
+    expect(tileView('shieldSmall', has, ctx(has))).toMatchObject({ badge: '×2', disabled: false });
+  });
+
+  it('rarity by price for the vault upgrade card', () => {
+    expect([0, 99, 100, 250, 600].map(rarityOfPrice)).toEqual(['common', 'common', 'rare', 'epic', 'legendary']);
   });
 });

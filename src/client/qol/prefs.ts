@@ -19,11 +19,13 @@ export type Prefs = {
   settings: GameSettings; color: number | null;
   /** Shop v2: the tab it opens on, and the last visit's buys (R re-buys them). */
   shopTab: ShopTab | null; lastLoadout: Loadout | null;
+  /** The potion seller's last visit (its own R re-buy). */
+  potionLoadout: Loadout | null;
 };
 const SHOP_TABS: ShopTab[] = ['weapons', 'building', 'gear', 'support'];
 
 const DIFFS: Difficulty[] = ['easy', 'medium', 'hard', 'pro'];
-const defaults = (): Prefs => ({ difficulty: 'medium', bots: 1, map: null, seats: null, lastBuy: null, settings: clampSettings(null), color: null, shopTab: null, lastLoadout: null });
+const defaults = (): Prefs => ({ difficulty: 'medium', bots: 1, map: null, seats: null, lastBuy: null, settings: clampSettings(null), color: null, shopTab: null, lastLoadout: null, potionLoadout: null });
 
 type KV = Pick<Storage, 'getItem' | 'setItem'>;
 const store = (): KV | null => {
@@ -50,13 +52,18 @@ export function sanitizePrefs(raw: unknown): Prefs {
     settings: clampSettings(r.settings),
     color: isColor(r.color) ? r.color : null,
     shopTab: SHOP_TABS.includes(r.shopTab as ShopTab) ? (r.shopTab as ShopTab) : null,
-    lastLoadout: Array.isArray(r.lastLoadout) && r.lastLoadout.length <= 40
-      ? r.lastLoadout.flatMap((x): Loadout => {
-        const o = x && typeof x === 'object' ? (x as Record<string, unknown>) : {};
-        return typeof o.item === 'string' && o.item.length <= 32 && Number.isInteger(o.n) && (o.n as number) >= 1 && (o.n as number) <= 99 ? [{ item: o.item as ShopItem, n: o.n as number }] : [];
-      })
-      : null,
+    lastLoadout: loadoutOf(r.lastLoadout),
+    potionLoadout: loadoutOf(r.potionLoadout),
   };
+}
+
+function loadoutOf(raw: unknown): Loadout | null {
+  return Array.isArray(raw) && raw.length <= 40
+    ? raw.flatMap((x): Loadout => {
+      const o = x && typeof x === 'object' ? (x as Record<string, unknown>) : {};
+      return typeof o.item === 'string' && o.item.length <= 32 && Number.isInteger(o.n) && (o.n as number) >= 1 && (o.n as number) <= 99 ? [{ item: o.item as ShopItem, n: o.n as number }] : [];
+    })
+    : null;
 }
 
 export function loadPrefs(kv = store()): Prefs {

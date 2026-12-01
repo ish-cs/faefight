@@ -2107,6 +2107,8 @@ const camFeel = new CamFeel();
       /** E2E: open the shop panel wherever we stand (its buttons may still refuse away from the shop). */
       minimap: () => ({ ...minimap.stats, big: minimap.bigOpen, markers: minimap.fog.count }),
       openShop: () => { hud.openShop(); if (document.pointerLockElement) document.exitPointerLock(); },
+      /** E2E: open any panel (shop / potion seller / vault) wherever we stand, as pressing E at it would. */
+      openPanel: (kind: 'shop' | 'potions' | 'vault') => openPanel(kind),
       spectator: () => ({
         ...spectator.info(),
         camera: { x: renderer.camera.position.x, y: renderer.camera.position.y, z: renderer.camera.position.z },

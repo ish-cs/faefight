@@ -58,11 +58,13 @@ describe('rejoin record', () => {
 describe('prefs', () => {
   test('round trip and sanitize', () => {
     const kv = memStore();
-    expect(loadPrefs(kv)).toEqual({ difficulty: 'medium', bots: 1, map: null, seats: null, lastBuy: null, settings: { startCash: 50, suddenDeathSec: 900, genMult: 1, teamMode: 0 }, color: null, shopTab: null, lastLoadout: null });
+    expect(loadPrefs(kv)).toEqual({ difficulty: 'medium', bots: 1, map: null, seats: null, lastBuy: null, settings: { startCash: 50, suddenDeathSec: 900, genMult: 1, teamMode: 0 }, color: null, shopTab: null, lastLoadout: null, potionLoadout: null });
     savePrefs({ difficulty: 'pro', bots: 4 }, kv);
     // Shop v2: the last tab and loadout round-trip; junk is dropped.
     savePrefs({ shopTab: 'gear', lastLoadout: [{ item: 'wood', n: 5 }, { item: 'medkit', n: 1 }] }, kv);
     expect(loadPrefs(kv)).toMatchObject({ shopTab: 'gear', lastLoadout: [{ item: 'wood', n: 5 }, { item: 'medkit', n: 1 }] });
+    savePrefs({ potionLoadout: [{ item: 'shieldBig', n: 2 }] }, kv);
+    expect(loadPrefs(kv)).toMatchObject({ lastLoadout: [{ item: 'wood', n: 5 }, { item: 'medkit', n: 1 }], potionLoadout: [{ item: 'shieldBig', n: 2 }] });
     expect(sanitizePrefs({ shopTab: 'potions', lastLoadout: [{ item: 'wood', n: 0 }, { item: 3, n: 1 }, { item: 'ammo', n: 2 }] })).toMatchObject({ shopTab: null, lastLoadout: [{ item: 'ammo', n: 2 }] });
     savePrefs({ seats: [{ kind: 'bot', difficulty: 'hard' }, { kind: 'open' }], lastBuy: 'steel' }, kv);
     expect(loadPrefs(kv)).toMatchObject({ difficulty: 'pro', bots: 4, seats: [{ kind: 'bot', difficulty: 'hard' }, { kind: 'open' }], lastBuy: 'steel' });

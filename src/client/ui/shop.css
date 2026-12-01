@@ -1,16 +1,17 @@
 /* =============================================================================================
- * Shop v2 (shop/shopView.ts): the game's modal language (hazard top edge, orange corner brackets, condensed display
+ * Shop v2 (shop/shopView.ts), also the potion seller (same view, one page) and the vault (vaultPanel.ts, same frame,
+ * tiles and detail card): the game's modal language (hazard top edge, orange corner brackets, condensed display
  * type) around four tabs, flat dark tiles with a thin rarity top edge + soft glow, a featured big card, a detail panel
  * and a footer with the hotkey hint, the quick strip and R re-buy. Sized from the window so it always fits
  * (tiles shrink with both width and height; tests/e2e/hudOverlap + shopV2 check 1024×768 up to 1920×1080).
  * =========================================================================================== */
-.hud .panel[data-kind="shop"] {
+.hud .panel:is([data-kind="shop"], [data-kind="potions"], [data-kind="vault"]) {
   --tile: clamp(78px, min(calc((min(96vw, 1260px) - 470px) / 4.2), calc((100vh - 300px) / 3.15)), 188px);
   --rc: #8a96a3; --rg: rgba(138, 150, 163, 0.15);
   width: auto; max-width: calc(100vw - 24px); max-height: calc(100vh - 24px) !important; top: 50% !important; padding: 0; overflow: visible;
   background: linear-gradient(180deg, rgba(31, 42, 54, 0.97), rgba(24, 34, 45, 0.98)); border: 1px solid #2e3b49; border-radius: 0;
 }
-.hud .panel[data-kind="shop"]::before { height: 9px; background: repeating-linear-gradient(45deg, var(--c-yellow) 0 15px, #141c25 15px 30px); }
+.hud .panel:is([data-kind="shop"], [data-kind="potions"], [data-kind="vault"])::before { height: 9px; background: repeating-linear-gradient(45deg, var(--c-yellow) 0 15px, #141c25 15px 30px); }
 .shop2 { position: relative; display: flex; flex-direction: column; }
 .shop2 .sh-brackets { position: absolute; inset: -7px; pointer-events: none; --b: 3px; --l: 22px; --bc: var(--c-orange);
   background:
@@ -43,7 +44,7 @@
 .shop2 .sh-body { display: flex; gap: 18px; padding: 18px 28px 12px; align-items: stretch; }
 .shop2 .sh-grid { display: grid; grid-template-columns: repeat(4, var(--tile)); grid-template-rows: repeat(3, var(--tile)); grid-auto-rows: var(--tile); gap: 10px; align-content: start; flex: none; }
 
-.hud .panel[data-kind="shop"] .shop-item.sh-tile {
+.hud .panel:is([data-kind="shop"], [data-kind="potions"], [data-kind="vault"]) .shop-item.sh-tile {
   position: relative; width: auto; height: auto; padding: 0; margin: 0; display: block; overflow: hidden; cursor: pointer; text-align: left;
   background: #0e151d; border: 1px solid #2a3643; border-radius: 0; box-shadow: none; color: var(--c-text); transform: none;
   transition: border-color var(--dur-2), box-shadow var(--dur-2), filter var(--dur-2);
@@ -61,29 +62,29 @@
 .shop2 .sh-rar { position: absolute; top: 9px; left: 9px; z-index: 2; padding: 1px 6px; border: 1px solid var(--rc); background: rgba(11, 16, 22, 0.8); color: var(--rc); font-family: var(--ff-display); font-weight: 700; font-size: 10.5px; letter-spacing: 0.16em; text-transform: uppercase; line-height: 1.35; }
 .shop2 .sh-key { position: absolute; top: 9px; right: 9px; z-index: 2; min-width: 18px; text-align: center; padding: 0 5px; border: 1px solid #3c4b5c; background: #0b1016; color: #c9d3dd; font: 700 11.5px/1.5 var(--ff-display); }
 .shop2 .sh-key:empty { display: none; }
-.hud .panel[data-kind="shop"] .sh-tile .ibadge { position: absolute; top: 33px; right: 9px; left: auto; z-index: 2; padding: 1px 6px; font: 800 11px/1.4 var(--ff-display); letter-spacing: 0.12em; text-transform: uppercase; color: #7fe0c8; background: #16302c; opacity: 1; }
-.hud .panel[data-kind="shop"] .sh-tile .ibadge:empty { display: none; }
+.hud .panel:is([data-kind="shop"], [data-kind="potions"], [data-kind="vault"]) .sh-tile .ibadge { position: absolute; top: 33px; right: 9px; left: auto; z-index: 2; padding: 1px 6px; font: 800 11px/1.4 var(--ff-display); letter-spacing: 0.12em; text-transform: uppercase; color: #7fe0c8; background: #16302c; opacity: 1; }
+.hud .panel:is([data-kind="shop"], [data-kind="potions"], [data-kind="vault"]) .sh-tile .ibadge:empty { display: none; }
 .shop2 .sh-tile[data-mode="lock"] .ibadge { color: #d9c8ff; background: #3a2a66; }
-.hud .panel[data-kind="shop"] .sh-tile .ibadge svg { width: 11px; height: 11px; vertical-align: -1px; margin-right: 4px; }
+.hud .panel:is([data-kind="shop"], [data-kind="potions"], [data-kind="vault"]) .sh-tile .ibadge svg { width: 11px; height: 11px; vertical-align: -1px; margin-right: 4px; }
 .shop2 .sh-foot2 { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; display: flex; flex-direction: column; gap: 1px; padding: 18px 11px 8px; background: linear-gradient(transparent, #0b1016 48%); }
-.hud .panel[data-kind="shop"] .sh-tile .iname { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 700 clamp(13px, calc(var(--tile) / 9), 19px)/1.05 var(--ff-display); letter-spacing: 0.08em; text-transform: uppercase; color: var(--c-text); opacity: 1; }
-.hud .panel[data-kind="shop"] .sh-tile .iprice, .hud .panel[data-kind="shop"] .sh-tile.blocked .iprice { display: block;
+.hud .panel:is([data-kind="shop"], [data-kind="potions"], [data-kind="vault"]) .sh-tile .iname { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 700 clamp(13px, calc(var(--tile) / 9), 19px)/1.05 var(--ff-display); letter-spacing: 0.08em; text-transform: uppercase; color: var(--c-text); opacity: 1; }
+.hud .panel:is([data-kind="shop"], [data-kind="potions"], [data-kind="vault"]) .sh-tile .iprice, .hud .panel:is([data-kind="shop"], [data-kind="potions"], [data-kind="vault"]) .sh-tile.blocked .iprice { display: block;
   font: 900 clamp(14px, calc(var(--tile) / 8.5), 20px)/1.05 var(--ff-display); color: var(--c-yellow); text-transform: uppercase; opacity: 1; }
 .shop2 .sh-tile.big .iname { font-size: clamp(18px, calc(var(--tile) / 6.5), 28px); }
 .shop2 .sh-tile.big .iprice { font-size: clamp(16px, calc(var(--tile) / 7.5), 24px); }
-.hud .panel[data-kind="shop"] .sh-tile[data-mode="locked"] .iprice { color: #7fe0c8; }
-.hud .panel[data-kind="shop"] .sh-tile .istatus { display: block; position: absolute; top: 33px; left: 9px; right: auto; bottom: auto; z-index: 2; padding: 1px 6px; font: 800 10.5px/1.4 var(--ff-display); letter-spacing: 0.1em; text-transform: uppercase; color: #ffb4a8; background: rgba(90, 20, 14, 0.85); }
-.hud .panel[data-kind="shop"] .sh-tile .istatus:empty { display: none; }
+.hud .panel:is([data-kind="shop"], [data-kind="potions"], [data-kind="vault"]) .sh-tile[data-mode="locked"] .iprice { color: #7fe0c8; }
+.hud .panel:is([data-kind="shop"], [data-kind="potions"], [data-kind="vault"]) .sh-tile .istatus { display: block; position: absolute; top: 33px; left: 9px; right: auto; bottom: auto; z-index: 2; padding: 1px 6px; font: 800 10.5px/1.4 var(--ff-display); letter-spacing: 0.1em; text-transform: uppercase; color: #ffb4a8; background: rgba(90, 20, 14, 0.85); }
+.hud .panel:is([data-kind="shop"], [data-kind="potions"], [data-kind="vault"]) .sh-tile .istatus:empty { display: none; }
 /* LOCKED: a padlock over the art (the lock badge itself is the chip). */
-.hud .panel[data-kind="shop"] .sh-tile .ilock { display: none; position: absolute; z-index: 2; top: auto; left: auto; right: 10px; bottom: calc(30% + 2px); width: clamp(18px, calc(var(--tile) / 6), 34px); height: clamp(18px, calc(var(--tile) / 6), 34px); padding: 4px; border-radius: 50%; color: #0c2420; background: #7fe0c8; box-shadow: 0 0 0 2px #0e151d; filter: none; }
+.hud .panel:is([data-kind="shop"], [data-kind="potions"], [data-kind="vault"]) .sh-tile .ilock { display: none; position: absolute; z-index: 2; top: auto; left: auto; right: 10px; bottom: calc(30% + 2px); width: clamp(18px, calc(var(--tile) / 6), 34px); height: clamp(18px, calc(var(--tile) / 6), 34px); padding: 4px; border-radius: 50%; color: #0c2420; background: #7fe0c8; box-shadow: 0 0 0 2px #0e151d; filter: none; }
 .shop2 .sh-tile[data-mode="locked"] .ilock { display: block; }
 .shop2 .sh-tile[data-mode="locked"] .sh-art { filter: grayscale(0.35) brightness(0.8) drop-shadow(0 6px 8px rgba(0, 0, 0, 0.6)); }
 /* Hover / selected: orange edge + glow (no lift: the grid never moves under the pointer). */
-.hud .panel[data-kind="shop"] .sh-tile:hover:not([aria-disabled="true"]), .hud .panel[data-kind="shop"] .sh-tile:focus-visible { background: #121b25; border-color: #3c4b5c; transform: none; outline: none; }
+.hud .panel:is([data-kind="shop"], [data-kind="potions"], [data-kind="vault"]) .sh-tile:hover:not([aria-disabled="true"]), .hud .panel:is([data-kind="shop"], [data-kind="potions"], [data-kind="vault"]) .sh-tile:focus-visible { background: #121b25; border-color: #3c4b5c; transform: none; outline: none; }
 .shop2 .sh-tile.sel { border: 2px solid var(--c-orange); box-shadow: 0 0 0 1px rgba(255, 106, 31, 0.33), 0 0 24px rgba(255, 106, 31, 0.2); }
 .shop2 .sh-tile[aria-disabled="true"] { cursor: not-allowed; }
 .shop2 .sh-tile.poor .sh-art { opacity: 0.45; filter: grayscale(0.6); }
-.hud .panel[data-kind="shop"] .sh-tile.poor .iprice { color: var(--c-red); opacity: 1; }
+.hud .panel:is([data-kind="shop"], [data-kind="potions"], [data-kind="vault"]) .sh-tile.poor .iprice { color: var(--c-red); opacity: 1; }
 .shop2 .sh-tile.blocked:not([data-mode="locked"]) .sh-art { opacity: 0.5; }
 .panel.mirror .shop2 .sh-tile.hover { outline: 2px solid var(--c-yellow); outline-offset: -2px; }
 .shop2 .sh-note { grid-column: span 2; align-self: center; padding: 12px 14px; border: 1px dashed #3c4b5c; color: #9fb0c2; font: 600 14px/1.4 var(--ff-body); }
@@ -104,7 +105,7 @@
 .shop2 .sh-bar i { display: block; height: 100%; background: var(--c-yellow); transform-origin: 0 50%; }
 .shop2 .sh-stat em { width: 78px; flex: none; text-align: right; font-style: normal; color: var(--c-text); letter-spacing: 0.06em; white-space: nowrap; }
 .shop2 .sh-desc { flex: none; color: #c3ccd6; font: 500 clamp(13px, 1.8vh, 15px)/1.35 var(--ff-body); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.hud .panel[data-kind="shop"] .shop2 .shop-info { position: static; transform: none; margin: 0; padding: 0; background: none; border: 0; box-shadow: none; opacity: 1; color: #8996a4; font: 500 12.5px/1.35 var(--ff-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; text-align: left; }
+.hud .panel:is([data-kind="shop"], [data-kind="potions"], [data-kind="vault"]) .shop2 .shop-info { position: static; transform: none; margin: 0; padding: 0; background: none; border: 0; box-shadow: none; opacity: 1; color: #8996a4; font: 500 12.5px/1.35 var(--ff-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; text-align: left; }
 .shop2 .sh-buyrow { margin-top: auto; display: flex; gap: 8px; flex: none; }
 .shop2 .sh-buy { flex: 1; padding: clamp(8px, 1.5vh, 12px); background: var(--c-orange); color: #160a02; border: 0; cursor: pointer; font: 900 clamp(18px, 3vh, 26px)/1 var(--ff-display); letter-spacing: 0.16em; text-transform: uppercase; }
 .shop2 .sh-buy[aria-disabled="true"] { background: #2a3643; color: #8996a4; cursor: not-allowed; }
@@ -135,3 +136,66 @@
   .shop2 .sh-hint { display: none; }
 }
 @media (max-width: 1100px) { .shop2 .sh-tabhint { display: none; } }
+
+/* =============================================================================================
+ * Potion seller: the same panel on one page (no tabs, no quick strip): the big-shield featured card + 4 tiles in 2 rows.
+ * =========================================================================================== */
+/* Width share: the shop's rule, or (narrow windows) what is left beside the detail panel, whichever is bigger. */
+.hud .panel[data-kind="potions"] { --tile: clamp(96px, min(max(calc((min(96vw, 1260px) - 470px) / 4.2), calc((min(96vw, 1260px) - min(28vw, 430px) - 104px) / 4.15)), calc((100vh - 290px) / 2.15)), 188px); }
+/* The rows stretch to the detail panel's height (it is taller than two tiles on small windows): no empty band under the tiles. */
+.shop2[data-catalog="potions"] .sh-grid { grid-template-rows: repeat(2, minmax(var(--tile), 1fr)); align-content: stretch; }
+/* Two tile rows are shorter than the detail content at small sizes: the card grows instead of clipping BUY. */
+.shop2[data-catalog="potions"] .sh-detail { height: auto; min-height: calc(2 * var(--tile) + 10px); }
+.shop2[data-catalog="potions"] .sh-hero { min-height: clamp(84px, 14vh, 140px); }
+.shop2[data-catalog="potions"] .sh-head { padding-bottom: 6px; border-bottom: 1px solid #2e3b49; }
+.shop2[data-catalog="potions"] .sh-tile[data-item="speedPotion"] { --rg: rgba(222, 240, 120, 0.16); }
+
+/* =============================================================================================
+ * Vault (vaultPanel.ts) in the shop frame: cash control + the two item grids + refill on the left, the upgrade card
+ * (a detail panel with real stats) on the right. Cells are flat dark tiles with the baked item render and a rarity edge.
+ * =========================================================================================== */
+.vault2 .sh-body { align-items: stretch; }
+.vault2 .vault-main { display: flex; flex-direction: column; gap: 10px; width: clamp(440px, 46vw, 620px); min-width: 0; max-height: calc(100vh - 230px); overflow-y: auto; overflow-x: hidden; }
+.vault2 .vault-card { height: auto; width: clamp(240px, 24vw, 340px); min-width: 240px; flex: none; }
+.vault2 .vault-card .sh-name { font-size: clamp(24px, 4vh, 38px); }
+.vault2 .vault-card .sh-hero { min-height: 90px; max-height: 190px; }
+.vault2 .vault-card .sh-sl { width: 72px; }
+.vault2 .vault-card .sh-stat em { width: auto; min-width: 70px; }
+.vault2 .vault-card .sh-desc { -webkit-line-clamp: 3; }
+.vault2 .vault-level-text { cursor: help; }
+.vault2 .sh-buy.vault-upgrade { font-size: clamp(14px, min(2.4vh, 1.45vw), 21px); letter-spacing: 0.08em; white-space: nowrap; }
+.vault2 .sh-buy.vault-upgrade[aria-disabled="true"]:not(.poor) { background: #2a3643; color: #8996a4; }
+/* cash: one big BANK (orange, like BUY) and TAKE, the death rule beside them */
+.vault2 .vault-money { margin: 0; }
+.vault2 .vault-money .btn { min-height: 46px; border-radius: 0; font: 900 19px/1 var(--ff-display); letter-spacing: 0.12em; text-transform: uppercase; box-shadow: none; }
+.vault2 .vault-money .vault-bank { background: var(--c-orange); color: #160a02; border: 0; }
+.vault2 .vault-money .vault-bank:disabled { background: #2a3643; color: #8996a4; }
+.vault2 .vault-money .vault-take { background: #0b1016; color: #c9d3dd; border: 1px solid #3c4b5c; }
+.vault2 .vault-safe { border-radius: 0; }
+/* grids */
+.vault2 .vault-col, .vault2 .vault-loadout, .vault2 .vault-more { background: #0e151d; border: 1px solid #2a3643; border-radius: 0; }
+.vault2 .vault-col-title { font: 700 14px var(--ff-display); letter-spacing: 0.16em; text-transform: uppercase; color: #9fb0c2; }
+.vault2 .vault-grid { grid-template-columns: repeat(auto-fill, 60px); gap: 6px; border-radius: 0; }
+.vault2 .vcell, .vghost { --rc: #8a96a3; --rg: rgba(138, 150, 163, 0.16); width: 60px; height: 60px; overflow: hidden; border-radius: 0; background: radial-gradient(ellipse at 50% 42%, var(--rg), #0b1016 72%);
+  box-shadow: inset 0 0 0 1px #2a3643; transform: none; }
+.vault2 .vcell[data-rarity="rare"], .vghost[data-rarity="rare"] { --rc: #4aa3e6; --rg: rgba(74, 163, 230, 0.2); }
+.vault2 .vcell[data-rarity="epic"], .vghost[data-rarity="epic"] { --rc: #b07ef0; --rg: rgba(176, 126, 240, 0.22); }
+.vault2 .vcell[data-rarity="legendary"], .vghost[data-rarity="legendary"] { --rc: #f0a530; --rg: rgba(240, 165, 48, 0.22); }
+.vault2 .vcell:not(.empty)::before, .vghost::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 3px; background: var(--rc); }
+.vault2 .vcell.empty { background: #0b1016; opacity: 0.5; }
+.vault2 .vcell:not(.empty):hover { box-shadow: inset 0 0 0 2px var(--c-orange), 0 0 14px rgba(255, 106, 31, 0.25); transform: none; }
+.vault2 .vcell .sicon, .vghost .sicon { width: 46px; height: 46px; filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.6)); }
+.vault2 .vcell .vcount, .vghost .vcount { right: 3px; bottom: 1px; font: 900 13px var(--ff-display); color: var(--c-yellow); text-shadow: 0 1px 2px #000; }
+.vault2 .vcell .sh-key { position: absolute; top: 5px; left: 3px; right: auto; min-width: 13px; padding: 0 3px; text-align: center; border: 1px solid #3c4b5c; background: #0b1016; color: #c9d3dd; font: 700 10px/1.3 var(--ff-display); pointer-events: none; }
+.vghost { position: fixed; }
+/* refill rows */
+.vault2 .vl-item { border-radius: 0; background: #0b1016; box-shadow: inset 0 0 0 1px #2a3643; }
+.vault2 .vl-item.on { box-shadow: inset 0 0 0 1px var(--c-teal), inset 3px 0 0 var(--c-teal); }
+.vault2 .vl-item .sicon { width: 28px; height: 28px; }
+.vault2 .vault-link { border-radius: 0; }
+/* footer: key hint · tips line · More */
+/* contain: the long tips line never widens the panel (its intrinsic width is the body's). */
+.vault2 .vault-foot { margin: 0; contain: inline-size; }
+.vault2 .vault-foot .sh-hint { flex: 0 1 auto; }
+.hud .panel[data-kind="vault"] .vault2 .vault-foot .shop-info { flex: 1 1 0; min-width: 0; min-height: 30px; margin: 0; justify-content: flex-start; padding: 0 10px; border-radius: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+@media (max-width: 1100px) { .vault2 .vault-foot .sh-hint { display: none; } }

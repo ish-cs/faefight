@@ -61,7 +61,7 @@ const overlaps = (page: Page) => page.evaluate(([sels, overlay, banners, maxH]) 
   return out;
 }, [WIDGETS, OVERLAY, BANNERS, BANNER_MAX_H] as const);
 
-test('HUD widgets never overlap and stay on screen, banners capped: playing, shop, build, dead, sudden death, spectating, cinematic; 5 sizes × HUD scale min/max', async ({ page }) => {
+test('HUD widgets never overlap and stay on screen, banners capped: playing, shop, potions, vault, build, dead, sudden death, spectating, cinematic; 5 sizes × HUD scale min/max', async ({ page }) => {
   test.setTimeout(300_000);
   await page.setViewportSize(VIEWPORTS[0]);
   await page.goto('/?debug=1&bots=7');
@@ -97,6 +97,16 @@ test('HUD widgets never overlap and stay on screen, banners capped: playing, sho
   await check('shop');
   await page.keyboard.press('Escape');
   await page.locator('canvas.game').focus();
+  // Every other counter in the same frame: the potion seller and the vault (with a few items in it).
+  await dbg(page, 'give', { cash: 300, medkits: 2, pieces: { metal: 4 } });
+  for (const kind of ['potions', 'vault'] as const) {
+    await dbg(page, 'openPanel', kind);
+    await expect(page.locator(`.hud .panel.open[data-kind="${kind}"]`)).toBeVisible();
+    await check(kind);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.hud .panel.open')).toHaveCount(0);
+    await page.locator('canvas.game').focus();
+  }
 
   // Dead while a build piece is selected (the respawn countdown must not keep the build hint's look or offsets), then
   // the build hint again after the respawn (it must not keep the countdown's offset: both used to stretch the box).
