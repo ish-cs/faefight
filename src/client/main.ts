@@ -80,7 +80,6 @@ import { PracticePanel } from './practicePanel';
 import { director } from './cinematic/director';
 import { CinematicOverlay } from './cinematic/overlay';
 import { Minimap } from './minimap/minimap';
-import { bakeTopDown, softwareRenderer } from './minimap/bake';
 import { perfOff } from './world/perfFlags';
 import { mapBounds } from './minimap/model';
 import { InterestManager } from '../net/interest';
@@ -1173,6 +1172,8 @@ async function runGame(backend: Backend, menu: HTMLElement, onChat: ((c: ChatUi)
   // lods/pbrStats come through the lazy render module: a static import would pull three.js onto the phone card.
   const { Renderer, lods, pbrStats, blurInfo } = mods.render, { ThirdPersonCamera } = mods.camera, { FirstPersonView } = mods.viewmodel;
   const { DamageFx } = mods.damageFx, { Hud } = mods.hud, { Spectator } = mods.spectator;
+  // the minimap bake uses three.js too: lazy, like render (a static import would pull three.js onto the phone card)
+  const { bakeTopDown, softwareRenderer } = mods.minimapBake;
   const offCharProgress = mods.characters.onCharacterProgress((f) => loading.progress('characters', f, 'Downloading characters'));
 
   const scope = new GameScope([app, document.body]);

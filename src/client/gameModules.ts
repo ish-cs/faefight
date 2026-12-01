@@ -14,6 +14,7 @@ const IMPORTS = {
   spectator: () => import('./spectator'),
   cinematic: () => import('./cinematic/camera'),
   characters: () => import('./characters/loader'),
+  minimapBake: () => import('./minimap/bake'),
 };
 type Mods = { [K in keyof typeof IMPORTS]: Awaited<ReturnType<(typeof IMPORTS)[K]>> };
 
