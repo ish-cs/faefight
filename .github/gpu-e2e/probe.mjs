@@ -22,6 +22,8 @@ let clean = 0;
 for (let i = 1; i <= runs; i++) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
   await ctx.addInitScript(([o, s]) => { if (location.origin === o) localStorage.setItem('faefight.settings.v1', s); }, [origin, JSON.stringify(settings)]);
+  // FORCE_WEBGL=1: hide navigator.gpu so three's WebGPURenderer falls back to WebGL2 (diagnostic for GPUs whose WebGPU fails).
+  if (process.env.FORCE_WEBGL === '1') await ctx.addInitScript(() => { Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined }); });
   const page = await ctx.newPage();
   const pageErrors = [], gpuErrors = [];
   page.on('pageerror', (e) => pageErrors.push(String(e).slice(0, 200)));

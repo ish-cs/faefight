@@ -57,6 +57,11 @@ on:
         required: false
         default: true
         type: boolean
+      force_webgl:
+        description: "Probes only: hide WebGPU so the game falls back to WebGL2 (diagnostic)"
+        required: false
+        default: false
+        type: boolean
       require_webgpu:
         description: Fail fast if the runner has no hardware WebGPU adapter
         required: false
@@ -189,6 +194,7 @@ jobs:
           RUNS: ${{ inputs.probe_runs }}
           SHARE: ${{ inputs.share_url }}
           QUALITY: ${{ inputs.quality }}
+          FORCE_WEBGL: ${{ inputs.force_webgl && '1' || '' }}
           PW_FROM: ${{ github.workspace }}/target
         run: |
           set -uo pipefail
