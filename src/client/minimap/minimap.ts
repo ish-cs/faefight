@@ -110,7 +110,7 @@ export class Minimap {
     const s = f.snap;
     this.fog.update({ ...f, now: s.time, players: s.players, hidden: s.hidden });
     const cornerOn = f.opts.on;
-    this.root.hidden = !cornerOn;
+    if (this.root.hidden === cornerOn) this.root.hidden = !cornerOn; // only on a change: no style invalidation per redraw
     if (cornerOn && nowMs - this.last >= 1000 / MINI_HZ) {
       this.last = nowMs;
       this.sizeCorner(MINIMAP_PX[f.opts.size]);

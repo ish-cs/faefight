@@ -2549,7 +2549,9 @@ const camFeel = new CamFeel();
     // Online: tell the host who we watch, so it can send that player's HUD state (only while we're dead).
     const following = spectator.following;
     if (following !== lastFollow) { lastFollow = following; backend.follow?.(following); }
-    if (snap && mapDef && minimap.due(now)) {
+    // Not during the killcam: its column is hidden then (.killcam-on), so no canvas raster or fog work competes with
+    // the replay's frames (killcam.spec's start-hitch check); the next redraw after it catches up.
+    if (snap && mapDef && !kc && minimap.due(now)) {
       const g = settings.get().gameplay;
       // Centre: the player you play or follow (smoothed render position), else the free camera.
       const cid = spectating ? spectator.following : me?.alive ? humanId : null;
