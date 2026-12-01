@@ -2863,11 +2863,14 @@ export class Bot {
     const p = kind === 'charge' ? v.stashCharge[d] : v.stashMed[d];
     if (p <= 0) return false;
     if (p >= 1) return true;
+    // (A bot restored from a checkpoint written before the stash existed has neither: start them here, seeded by seat.)
+    this.stashRoll ??= {};
+    this.stashRng ??= mulberry32((Math.imul(me.id, 0x27d4eb2f) ^ 0x9b05688c) >>> 0);
     const r = this.stashRoll[kind];
     if (r?.life !== me.deaths) this.stashRoll[kind] = { life: me.deaths, on: this.stashRng() < p };
     return this.stashRoll[kind]!.on;
   }
-  private readonly stashRng: () => number;
+  private stashRng: () => number;
   private stashRoll: { charge?: { life: number; on: boolean }; medkit?: { life: number; on: boolean } } = {};
 
   /**
