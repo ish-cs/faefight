@@ -1,8 +1,8 @@
-import { VAULT_INTEREST_SEC, VAULT_LEVELS, VAULT_MAX_LEVEL } from './constants';
+import { ECONOMY, VAULT_INTEREST_SEC, VAULT_LEVELS, VAULT_MAX_LEVEL } from './constants';
 import { buy, funds, pay, vaultTransfer, type Result } from './economy';
 export { funds, pay } from './economy';
 import { countOf, HOTBAR_ITEMS, isGunItem, isHotbarItem } from './hotbar';
-import type { IslandLayout } from './map';
+import { withinWalls, type IslandLayout } from './map';
 import type { HotbarItem, Inventory, Loadout, PlayerState, VaultAction } from './types';
 import { dist2D } from './vec';
 
@@ -15,8 +15,11 @@ import { dist2D } from './vec';
  * - quick-bank (`bankAboveLoadout`): everything carried above the loadout goes in (hold E at the vault);
  * - spoils (`takeVaultCash`): the elimination-rewards code takes a victim's vault cash through this;
  * - levels (VAULT_LEVELS, bought at the vault): interest on banked cash, more storage and loadout kinds, and
- *   deposits from anywhere on your own island.
- * Carried cash and items drop as a loot bag on death (lifecycle.killPlayer); the vault is never touched by a death.
+ *   cash deposits from anywhere on your own island (items only ever go in or out at the vault itself).
+ * The vault sits on your bunker's floor (map.ts): you use it standing next to it inside (`atOwnVault`), so a charge
+ * stored there can blow the seal of a bunker you respawn trapped in. Owner-only; never raided.
+ * Carried cash and items drop as a loot bag on death (lifecycle.killPlayer); the vault is never touched by a death
+ * (an eliminated player's vault cash goes to the eliminator as spoils; stored items go out with the player).
  */
 
 /** Most item kinds a loadout may list at vault level 1 (higher levels allow more: VAULT_LEVELS.kinds). */
@@ -124,13 +127,15 @@ export function restockFromVault(p: PlayerState): RestockResult | null {
  * stackables above their loadout count (as far as the vault has room). Guns and the hook stay on you. Null when
  * there is nothing to bank.
  */
-export function bankAboveLoadout(p: PlayerState): Partial<Inventory> | null {
+export function bankAboveLoadout(p: PlayerState, cashOnly = false): Partial<Inventory> | null {
   const l = p.loadout ?? emptyLoadout();
   const dep: Partial<Inventory> = {};
   let any = false;
   let room = vaultSpec(p).storage - itemUnits(p.vault);
   const cash = Math.floor(p.inv.cash) - l.keep;
   if (cash > 0) { dep.cash = cash; any = true; }
+  // Away from the vault (remote level): only cash goes in.
+  if (cashOnly) return any ? dep : null;
   for (const kind of HOTBAR_ITEMS) {
     if (isUnit(kind)) continue;
     const extra = Math.min(countOf(p.inv, kind) - (l.items[kind] ?? 0), room);
@@ -191,18 +196,32 @@ function requestUnits(req: Partial<Inventory>): number {
     (req.grapples ? 1 : 0) + Object.keys(req.weapons ?? {}).length;
 }
 
-/** Whether `p` may deposit here: at their own vault, or (remote levels) anywhere on their own island. */
+/**
+ * At your own vault: within ECONOMY.interactRadius of it, within 2 m of its height, and inside your bunker's walls
+ * (the vault is on the bunker floor; it can't be reached through the back wall from outside).
+ */
+export function atOwnVault(p: Pick<PlayerState, 'pos'>, isl: IslandLayout): boolean {
+  const v = isl.vault;
+  return dist2D(v, p.pos) <= ECONOMY.interactRadius && Math.abs(v.y - p.pos.y) < 2 && withinWalls(isl, p.pos);
+}
+
+/** Whether `p` may deposit cash here: at their own vault, or (remote levels) anywhere on their own island. */
 export function canDepositAt(p: PlayerState, isl: IslandLayout, atVault: boolean): boolean {
   return atVault || (vaultSpec(p).remote && dist2D(p.pos, isl.center) <= isl.radius + 1);
 }
 
+/** Whether a deposit request is cash and nothing else (what a remote deposit may carry). */
+const cashOnly = (req: Partial<Inventory>): boolean => requestUnits(req) === 0;
+
 /**
  * A vault move with the level's rules: deposits need room (storage counts item units; cash is unlimited);
- * withdrawals need you at the vault; deposits also work anywhere on your island from a remote level.
+ * withdrawals need you at the vault; cash deposits also work anywhere on your island from a remote level (items
+ * only at the vault).
  */
 export function vaultMove(p: PlayerState, isl: IslandLayout, atVault: boolean, a: VaultAction): Result {
   if (a.withdraw && !atVault) return { ok: false, reason: 'withdraw at your vault' };
   if (a.deposit && !canDepositAt(p, isl, atVault)) return { ok: false, reason: 'deposit at your vault' };
+  if (a.deposit && !atVault && !cashOnly(a.deposit)) return { ok: false, reason: 'items go in at your vault (remote deposits are cash only)' };
   if (!a.deposit && !a.withdraw) return { ok: false, reason: 'nothing to move' };
   if (a.deposit) {
     const room = vaultSpec(p).storage - itemUnits(p.vault) + (a.withdraw ? requestUnits(a.withdraw) : 0);

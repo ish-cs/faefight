@@ -5,7 +5,7 @@ import { lookAt } from '../../src/sim/bots/aim';
 import { islandAt, lane, laneAt, laneS, type Lane } from '../../src/sim/bots/nav';
 import { preset, type Archetype } from '../../src/sim/bots/personality';
 import { eyePos } from '../../src/sim/combat';
-import { PIECES, PLAYER, WEAPONS } from '../../src/sim/constants';
+import { CHARGE, MEDKIT, PIECES, PLAYER, WEAPONS } from '../../src/sim/constants';
 import { buildMap } from '../../src/sim/map';
 import { Match } from '../../src/sim/match';
 import { isSealed } from '../../src/sim/seal';
@@ -197,7 +197,8 @@ describe('fortifying home (real physics)', () => {
 
   test('a shot-out fortification piece is rebuilt when things are calm', async () => {
     const { m } = await duel('pro', 'Turtle', 3);
-    m.debugGive(1, { cash: 600 });
+    // (+ a breakout charge and the first heal: a PRO buys them before a turtle's pieces once rich enough, replay 7430d6.)
+    m.debugGive(1, { cash: 600 + CHARGE.price + MEDKIT.price });
     let snap = m.tick(new Map());
     const home = m.map[0];
     const mine = (s: Snapshot) => s.pieces.filter((p) => p.owner === 1 && p.kind === 'sandbags' && islandAt(m.map, p.pos) === 0);

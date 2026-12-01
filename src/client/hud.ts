@@ -14,11 +14,20 @@ import { ICONS, LOCK_ICON, iconGroup, type IconKind } from './icons';
 import { chipState } from './chipState';
 import { dragOutcome } from './hotbarDrag';
 import { ITEM_NAMES as SHORT, VaultPanel } from './vaultPanel';
-import { bankAboveLoadout, funds, vaultSpec } from '../sim/vault';
+import { atOwnVault, bankAboveLoadout, funds, vaultSpec } from '../sim/vault';
 import { SEALED_OUTSIDE_TEXT } from './qol/alerts';
 import { FEED_FADE_MS, FEED_LIFE_MS, FeedList, feedEntries, feedText, type FeedEntry, type FeedMarker } from './qol/killFeed';
 
 /** Why someone is out (the sim's `eliminated` event reason), for the kill feed. */
+/**
+ * Trapped (or about to respawn trapped) with a charge stored in the vault on the bunker floor and none carried: say so.
+ * Only your own player's vault is on the wire (spectated players' read empty: no hint).
+ */
+export function vaultChargeHint(me: Pick<PlayerState, 'vault' | 'inv'>): string {
+  const n = me.vault?.charges ?? 0;
+  if (n <= 0 || me.inv.charges > 0) return '';
+  return ` · Vault: ${n} charge${n === 1 ? '' : 's'} — grab it and blow the seal`;
+}
 const ELIM_WHY: Record<string, string> = { sealed: ': bunker sealed', trapped: ': trapped in sealed bunker', suddenDeath: ': sudden death' };
 
 const MARK_GLYPH: Record<FeedMarker, string> = { headshot: '◎', explosion: '✸', fall: '↓', water: '≈', storm: '≋', lightning: 'ϟ' };
@@ -638,7 +647,7 @@ export class Hud {
     const own = this.map[me.island];
     const r = ECONOMY.interactRadius;
     if (this.map.some((m) => dist2D(m.shop, me.pos) <= r)) return 'shop'; // any island's shop NPC
-    if (own && dist2D(own.vault, me.pos) <= r) return 'vault';
+    if (own && atOwnVault(me, own)) return 'vault'; // on your bunker floor, from inside
     if (this.snap?.potionShops?.some((sh) => dist2D(sh.pos, me.pos) <= r && Math.abs(sh.pos.y - me.pos.y) < 2)) return 'potions';
     if (this.map.some((m) => dist2D(m.generator, me.pos) <= r)) return 'generator';
     const c = this.centerIsland;
@@ -799,7 +808,7 @@ export class Hud {
     const trapped = me.alive && me.breakoutUntil != null;
     const left = trapped ? Math.max(0, me.breakoutUntil! - snap.time).toFixed(1) : '';
     setText(this.sealedBanner, trapped
-      ? !snap.suddenDeath ? `BREAK OUT! ${left}s` : this.map[me.island] && insideBunker(this.map[me.island].bunker, me.pos) ? `SEALED IN! ${left}s` : `GET CLEAR! ${left}s`
+      ? !snap.suddenDeath ? `BREAK OUT! ${left}s${vaultChargeHint(me)}` : this.map[me.island] && insideBunker(this.map[me.island].bunker, me.pos) ? `SEALED IN! ${left}s` : `GET CLEAR! ${left}s`
       : me.alive ? SEALED_OUTSIDE_TEXT : 'YOUR BUNKER IS SEALED');
     this.sealedBanner.classList.toggle('outside', me.alive && !trapped);
     this.sealedBanner.style.display = (sealed || trapped) && !me.eliminated && snap.winner === null ? 'block' : 'none';
@@ -811,7 +820,7 @@ export class Hud {
     const ownSealed = !!snap.sealed[me.island];
 
     if (!me.alive && !me.eliminated && me.respawnAt !== null) {
-      setText(this.center, ownSealed ? `Bunker sealed — you'll respawn trapped in ${Math.max(0, me.respawnAt - snap.time).toFixed(1)}s with 10s to break out` : `Respawning in ${Math.max(0, me.respawnAt - snap.time).toFixed(1)}s`);
+      setText(this.center, ownSealed ? `Bunker sealed — you'll respawn trapped in ${Math.max(0, me.respawnAt - snap.time).toFixed(1)}s with 10s to break out${vaultChargeHint(me)}` : `Respawning in ${Math.max(0, me.respawnAt - snap.time).toFixed(1)}s`);
       this.center.style.display = 'block';
     } else if (buildKind) {
       const have = inv.pieces[buildKind] ?? 0;
@@ -1295,9 +1304,9 @@ export class Hud {
   canBankHere(): boolean {
     const me = this.me, isl = me ? this.map[me.island] : undefined;
     if (!me || !isl || !me.alive) return false;
-    if (dist2D(isl.vault, me.pos) <= ECONOMY.interactRadius) return true;
+    if (atOwnVault(me, isl)) return true;
     if (vaultSpec(me).remote && dist2D(isl.center, me.pos) <= isl.radius + 1) return true;
-    this.addFeed('Quick-bank works at your vault (from vault Lv2: anywhere on your island)');
+    this.addFeed('Quick-bank works at your vault, inside your bunker (from vault Lv2: cash from anywhere on your island)');
     return false;
   }
 
@@ -1305,8 +1314,11 @@ export class Hud {
   quickBank(): boolean {
     const me = this.me;
     if (!me) return false;
-    const dep = bankAboveLoadout(me);
-    if (!dep) { this.addFeed('Nothing to bank above your restock loadout'); return false; }
+    // Away from the vault (remote level) only cash goes in; items need the vault itself.
+    const isl = this.map[me.island];
+    const remote = !isl || !atOwnVault(me, isl);
+    const dep = bankAboveLoadout(me, remote);
+    if (!dep) { this.addFeed(remote ? 'No cash to bank (items go in at your vault, inside your bunker)' : 'Nothing to bank above your restock loadout'); return false; }
     this.act.vault({ deposit: dep });
     const items = Object.values(dep.pieces ?? {}).reduce((a, n) => a + (n ?? 0), 0) + Object.values(dep.potions ?? {}).reduce((a, n) => a + (n ?? 0), 0) +
       (dep.grenades ?? 0) + (dep.charges ?? 0) + (dep.medkits ?? 0) + (dep.traps ?? 0);

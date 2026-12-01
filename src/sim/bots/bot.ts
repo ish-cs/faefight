@@ -4,7 +4,7 @@ import { THROW, AMMO_BOX, CHARGE, DT, ECONOMY, GRAPPLE, GRENADE, HEAD, LIFECYCLE
 import { eyePos, glintsAt, nearestOnPiece, throwSpeed } from '../combat';
 import { isFlammable, steerFromFire } from '../fire';
 import { friendly, trapCenter } from '../traps';
-import type { Box, DockDef, Doorway, IslandLayout } from '../map';
+import { yardSpot, type Box, type DockDef, type Doorway, type IslandLayout } from '../map';
 import { overDock } from '../docks';
 import { isHomeOnly } from '../economy';
 import { NO_INPUT } from '../types';
@@ -15,7 +15,7 @@ import type {
 } from '../types';
 import { funds } from '../economy';
 import { canAdd } from '../hotbar';
-import { vaultLevel, vaultSpec, vaultUpgradePrice } from '../vault';
+import { atOwnVault, itemUnits, vaultLevel, vaultSpec, vaultUpgradePrice } from '../vault';
 import { add, clone, dist2D, forward, norm, right, rotateY, scale, sub, v3, yawOf } from '../vec';
 import { isRng, mulberry32 } from '../rng';
 import { AIM, Aim, angleBetween, lookAt, wrapAngle, type Angles } from './aim';
@@ -72,6 +72,12 @@ const BUY_RETRIES = 2;
 const BUY_BACKOFF_SEC = 20;
 const ARRIVE = 0.6;
 const USE_RANGE = ECONOMY.interactRadius - 0.2;
+/** Where to stand to use my vault: on the bunker floor 0.9 m in front of it (toward the bunker centre). */
+const vaultSpot = (isl: IslandLayout): Vec3 => {
+  const v = isl.vault, b = isl.bunker.center;
+  const d = Math.hypot(b.x - v.x, b.z - v.z);
+  return d < 1e-6 ? v : v3(v.x + ((b.x - v.x) / d) * 0.9, v.y, v.z + ((b.z - v.z) / d) * 0.9);
+};
 /** Walking at a loot bag this long without getting 0.5 m closer: banned from nearestLoot for LOOT_BAN_SEC (a freeze counts from 45 s). */
 const LOOT_STALL_SEC = 15, LOOT_BAN_SEC = 60;
 /** Arrive radius walking back off a bridge onto its island: well onto the land. */
@@ -510,6 +516,8 @@ export class Bot {
     this.healRng = mulberry32((base ^ Math.imul(id, 0x85ebca6b) ^ 0x3c6ef372) >>> 0);
     // The calm view's glances and drift: its own stream as well (looking around never shifts other rolls).
     this.gaze = new Gaze(P.gaze.skill[difficulty], P.gaze, mulberry32((base ^ Math.imul(id, 0xc2b2ae35) ^ 0x510e527f) >>> 0));
+    // The vault stash rolls (VaultParams.stashCharge / stashMed, once per life): their own stream too.
+    this.stashRng = mulberry32((base ^ Math.imul(id, 0x27d4eb2f) ^ 0x9b05688c) >>> 0);
     this.wallsOnBridge = rng() < Math.min(1, 0.3 + t.builder);
     this.centerMinded = 0.6 * t.greed + 0.4 * t.opportunism > 0.55;
   }
@@ -1716,7 +1724,11 @@ export class Bot {
       flashes: total >= this.P.util.buyAt[this.difficulty] ? this.P.util.carryFlash[this.difficulty] : 0,
       // Heals to carry; with the storm coming in, no new ones (the decks and getting inside the ring come first).
       medkits: (this.healWant = this.stormPrep(c.view) ? Math.min(hpHealsHeld(c.me), healStock(total, this.difficulty, this.P.heal))
-        : healStock(total, this.difficulty, this.P.heal)),
+        : healStock(total, this.difficulty, this.P.heal)) + (!this.stormPrep(c.view) && this.stashBuy(c.me, 'medkit') ? 1 : 0),
+      // One more charge to keep in the vault for a trapped respawn (VaultParams.stashCharge): never saved up for.
+      stashCharge: !c.view.suddenDeath && this.stashBuy(c.me, 'charge'),
+      // ...and the medkit to keep beside it (VaultParams.stashMed), bought with it: the hotbar keeps its own heal.
+      stashMed: !c.view.suddenDeath && !this.stormPrep(c.view) && this.stashBuy(c.me, 'medkit'),
       traps: total >= this.P.trap.rich && !c.danger ? Math.max(0, this.P.trap.carry[this.difficulty] - this.myTraps(c.view).length) : 0,
       steel: skilled && total >= this.P.drive.steelRich,
       hardKit: this.P.drive.hardKit[this.difficulty],
@@ -2190,30 +2202,37 @@ export class Bot {
       case 'bank': {
         // Storm coming: getting to the center beats a trip to the vault (the shop takes vault cash anyway).
         // Away from home with a lot on me (it drops if I die): the walk home to bank it.
+        // The vault is on my bunker floor: sealed out of it, only a remote level's cash deposit is left.
+        if (!this.vaultOpen(c) && !vaultSpec(me).remote) return 0;
         if (c.on !== home.index) return Math.max(this.bankAway(c), this.bankRisk(c));
         if (view.suddenDeath || this.stormPrep(view)) return 0;
-        // Rich (discipline.bankTripAt): bank before anything risky.
+        // A charge / medkit to keep in the vault for a trapped respawn (VaultParams.stashCharge): a trip into the bunker.
+        // (Heading out: put it in first, it is no use in my pocket over there.) Bought off my island, it goes in on the
+        // next visit home.
+        const leavingNow = c.reach || (me.inv.pieces.scaffold ?? 0) >= this.scaffoldsNeeded(c);
+        const stash = this.vaultOpen(c) && this.stashDeposit(c) ? this.P.vault.stashScore + (leavingNow ? 0.3 : 0) - dist2D(me.pos, home.vault) / 200 : 0;
+        // Rich (discipline.bankTripAt): bank before anything risky (the same trip puts the stash in).
         const risk = this.bankRisk(c);
-        if (risk > 0) return risk;
+        if (risk > 0) return Math.max(risk, stash);
         // Death insurance: before heading out, leave enough in the vault to rebuy a gun after a death.
         const leavingSoon = c.reach || ((me.inv.pieces.scaffold ?? 0) > 0 && (me.inv.pieces.scaffold ?? 0) >= this.scaffoldsNeeded(c));
-        if (leavingSoon && this.insuranceDue(me) > 0 && !(c.enemy && c.enemyDist < 8)) return 0.8;
+        if (leavingSoon && this.insuranceDue(me) > 0 && !(c.enemy && c.enemyDist < 8)) return Math.max(0.8, stash);
         // Shops pay from the vault anywhere and carried cash drops on death: bank all but pocket money.
         const keep = this.bankKeep(c);
         const excess = me.inv.cash - keep;
         const close = c.enemy && c.enemyDist < 8;
         if (close) return 0;
         // Rich enough for the next vault level (more interest, remote deposits): a trip to the vault to buy it.
-        if (this.wantsVaultUpgrade(me)) {
+        if (this.wantsVaultUpgrade(me) && this.vaultOpen(c)) {
           const d = dist2D(me.pos, home.vault);
-          return this.P.vault.upgradeScore + (d < UPGRADE_NEAR_M ? this.P.vault.upgradeNear : 0) - d / 80;
+          return Math.max(stash, this.P.vault.upgradeScore + (d < UPGRADE_NEAR_M ? this.P.vault.upgradeNear : 0) - d / 80);
         }
-        if (excess < this.P.vault.bankMin) return 0;
+        if (excess < this.P.vault.bankMin) return stash;
         const leaving = c.reach || (me.inv.pieces.scaffold ?? 0) >= this.scaffoldsNeeded(c);
         const want = 0.2 + Math.min(excess, 600) / 600 * (0.3 + 0.3 * t.caution + 0.2 * t.greed);
         // From vault level 2 a deposit works anywhere on my island: no walk.
         const walk = vaultSpec(me).remote ? 0 : dist2D(me.pos, home.vault) / 80;
-        return want + (c.danger || this.intruder(c) ? 0.55 : 0) + (leaving ? 0.25 : 0) - walk;
+        return Math.max(stash, want + (c.danger || this.intruder(c) ? 0.55 : 0) + (leaving ? 0.25 : 0) - walk);
       }
       case 'collect': {
         // Sudden death: the generators have stopped, and home is where the storm is.
@@ -2704,8 +2723,9 @@ export class Bot {
       case 'trap': return s * 0.6;
       case 'cut': return this.crossing(c) ? s : s * 0.4;
       // Banking with danger near is protecting the money (a death drops it all); idle banking waits.
-      // Buying the vault level isn't idle banking (halved, it never beat the shop next door before a seal run).
-      case 'bank': return this.insuranceDue(me) > 0 || c.danger || this.wantsVaultUpgrade(me) || this.bankRisk(c) > 0 ? s : s * 0.5;
+      // Buying the vault level isn't idle banking (halved, it never beat the shop next door before a seal run), nor is
+      // storing the breakout charge / medkit (halved, the medkit stash lost to the bridge every time).
+      case 'bank': return this.insuranceDue(me) > 0 || c.danger || this.wantsVaultUpgrade(me) || this.bankRisk(c) > 0 || (this.vaultOpen(c) && this.stashDeposit(c) !== null) ? s : s * 0.5;
       case 'loot': return s * 0.6;
     }
     return s;
@@ -2724,7 +2744,7 @@ export class Bot {
       case 'cut': return this.doCut(c);
       case 'loot': return this.doLoot(c);
       case 'raid': return this.doRaid(c);
-      case 'heal': return this.goTo(c.home.vault, 2.0);
+      case 'heal': return this.goTo(yardSpot(c.home), 2.0);
       case 'fight': return this.doFight(c);
       case 'disengage': return this.doDisengage(c);
       case 'cover': return this.doCover(c);
@@ -2780,18 +2800,92 @@ export class Bot {
 
   private doBank(c: Ctx): Act {
     const me = c.me;
-    const upgrade = this.wantsVaultUpgrade(me);
-    // Remote vault level: deposit from right here (on my island); an upgrade still needs the vault itself.
-    const remote = vaultSpec(me).remote && !upgrade && c.on === c.home.index;
-    const walk = remote ? IDLE : this.goTo(c.home.vault, 1.8);
-    if ((!remote && dist2D(me.pos, c.home.vault) > USE_RANGE) || me.busyUntil > c.view.now) return walk;
+    const open = this.vaultOpen(c);
+    const upgrade = open && this.wantsVaultUpgrade(me);
+    const stash = open ? this.stashDeposit(c) : null;
+    // Remote vault level: deposit cash from right here (on my island); an upgrade or items still need the vault itself
+    // (on my bunker floor: walk in to it).
+    const remote = vaultSpec(me).remote && !upgrade && !stash && c.on === c.home.index;
+    if (!remote && !open) { this.nextScoreAt = c.view.now; return IDLE; }
+    const walk = remote ? IDLE : this.goTo(vaultSpot(c.home), 0.5);
+    if ((!remote && !atOwnVault(me, c.home)) || me.busyUntil > c.view.now) return walk;
     // Up on something (my own stacked sandbags) the vault is out of reach (the sim wants me within 2 m of its height),
     // though it's right below: step off first (mixed seed 14: a PRO stood 116 s up there, depositing nothing).
     if (!remote && me.pos.y - c.home.vault.y >= VAULT_REACH_Y) return { dir: norm(flat(sub(me.pos, c.home.vault))) };
     const cash = Math.max(Math.floor(me.inv.cash - this.bankKeep(c)), this.insuranceDue(me));
-    if (cash <= 0 && !upgrade) { this.nextScoreAt = c.view.now; return walk; }
+    if (cash <= 0 && !upgrade && !stash) { this.nextScoreAt = c.view.now; return walk; }
     this.nextScoreAt = c.view.now + 1.2;
-    return { ...walk, vault: { ...(cash > 0 ? { deposit: { cash } } : {}), ...(upgrade ? { upgrade: true as const } : {}) } };
+    const deposit = { ...(cash > 0 ? { cash } : {}), ...(stash ?? {}) };
+    return { ...walk, vault: { ...(cash > 0 || stash ? { deposit } : {}), ...(upgrade ? { upgrade: true as const } : {}) } };
+  }
+
+  /** Can I get to my vault (on my bunker floor)? Not while my bunker is sealed with me outside it. */
+  private vaultOpen(c: Ctx): boolean {
+    return !c.view.sealed[c.home.index] || insideBunker(c.home.bunker, c.me.pos);
+  }
+
+  /**
+   * What to put in the vault for a trapped respawn (VaultParams.stashCharge / stashMed, Hard/PRO): a carried charge
+   * when none is stored and none of my doorways needs it now; a medkit when none is stored and I carry two. Null for none.
+   */
+  private stashDeposit(c: Ctx): { charges?: number; medkits?: number } | null {
+    const me = c.me;
+    if (c.view.suddenDeath || me.breakoutUntil !== null) return null;
+    let room = vaultSpec(me).storage - itemUnits(me.vault);
+    const out: { charges?: number; medkits?: number } = {};
+    if (this.stashOn(me, 'charge') && me.vault.charges === 0 && me.inv.charges > 0 && room > 0 && this.blockers(c).length === 0) { out.charges = 1; room--; }
+    if (this.stashOn(me, 'medkit') && this.stashMedUseful(me) && me.vault.medkits === 0 && me.inv.medkits >= 2 && room > 0) out.medkits = 1;
+    return out.charges || out.medkits ? out : null;
+  }
+
+  /** Buy a charge (or a medkit) to keep in the vault: stashing is on, none stored, and funds (carried + banked) reach stashAt. */
+  private stashBuy(me: PlayerState, kind: 'charge' | 'medkit'): boolean {
+    const stored = kind === 'charge' ? me.vault.charges : me.vault.medkits;
+    if (kind === 'medkit' && !this.stashMedUseful(me)) return false;
+    return stored === 0 && me.inv.cash + me.vault.cash >= this.P.vault.stashAt[this.difficulty] && this.stashOn(me, kind);
+  }
+
+  /**
+   * Is a stored medkit worth a trip? Not when the respawn restock covers it anyway: it buys my loadout's medkits with
+   * vault cash (VaultParams.buy, Hard/PRO), so a stored one only gets pulled out at the respawn and put back after
+   * (replay 7430d6: 5 deposits of the same medkit, no use).
+   */
+  private stashMedUseful(me: PlayerState): boolean {
+    const v = this.P.vault, d = this.difficulty;
+    // (Carried cash counts: a trip that stores the medkit banks it too.)
+    return !(v.medkits[d] > 0 && v.buy[d] >= 0.5 && me.vault.cash + me.inv.cash >= v.medkits[d] * MEDKIT.price);
+  }
+
+  /** Thinking ahead this life about keeping a charge / medkit in the vault (VaultParams.stashCharge / stashMed, rolled once per life). */
+  private stashOn(me: PlayerState, kind: 'charge' | 'medkit'): boolean {
+    const v = this.P.vault, d = this.difficulty;
+    const p = kind === 'charge' ? v.stashCharge[d] : v.stashMed[d];
+    if (p <= 0) return false;
+    if (p >= 1) return true;
+    const r = this.stashRoll[kind];
+    if (r?.life !== me.deaths) this.stashRoll[kind] = { life: me.deaths, on: this.stashRng() < p };
+    return this.stashRoll[kind]!.on;
+  }
+  private readonly stashRng: () => number;
+  private stashRoll: { charge?: { life: number; on: boolean }; medkit?: { life: number; on: boolean } } = {};
+
+  /**
+   * Trapped (breakout clock running) with a charge stored in the vault on the floor and none on me: take it (and a
+   * stored medkit when I carry none) before anything else, then the usual escape blasts the plug. Null otherwise.
+   */
+  private vaultGrab(c: Ctx): Act | null {
+    const me = c.me;
+    if (me.breakoutUntil === null || me.inv.charges > 0 || me.vault.charges <= 0) return null;
+    // Reaction time (VaultParams.grabSec): PRO goes for it at once, Easy takes a while to think of it.
+    if (c.view.now < me.breakoutUntil - LIFECYCLE.breakoutSec + this.P.vault.grabSec[this.difficulty]) return null;
+    if (!atOwnVault(me, c.home)) {
+      const to = flat(sub(vaultSpot(c.home), me.pos));
+      return Math.hypot(to.x, to.z) > 0.15 ? { dir: norm(to) } : null;
+    }
+    if (me.busyUntil > c.view.now) return { dir: null };
+    const med = me.vault.medkits > 0 && me.inv.medkits === 0 && (me.hotbar.includes(null) || me.hotbar.includes('medkit'));
+    this.slitNote = { t: c.view.now, text: 'grabbing the charge from my vault' };
+    return { dir: null, vault: { withdraw: { charges: 1, ...(med ? { medkits: 1 } : {}) } } };
   }
 
   /**
@@ -2814,7 +2908,10 @@ export class Bot {
     // a vault trip started and dropped).
     if (healStock(me.inv.cash + me.vault.cash, this.difficulty, this.P.heal) > 0 && hpHealsHeld(me) === 0) return false;
     const price = vaultUpgradePrice(vaultLevel(me));
-    return price !== null && funds(me) >= price + this.P.vault.upgradeAt[this.difficulty];
+    // The breakout charge first (VaultParams.stashCharge): none stored or carried, its price stays spare too (replay
+    // 7430d6: a Hard bot bought vault Lv2 for $250 at ~$530, then died sealed in with no charge).
+    const charge = this.stashOn(me, 'charge') && me.vault.charges === 0 && me.inv.charges === 0 ? CHARGE.price : 0;
+    return price !== null && funds(me) >= price + this.P.vault.upgradeAt[this.difficulty] + charge;
   }
 
   /** Grab the center island's gold (and free pieces, when they fit). */
@@ -3179,7 +3276,7 @@ export class Bot {
   private homeGrid(c: Ctx): BunkerGrid {
     const blockers = blockingPieces(c.home.bunker, c.view.pieces);
     const key = blockers.map((p) => p.id).join(',');
-    if (!this.grid || this.grid.key !== key) this.grid = { key, grid: new BunkerGrid(c.home.bunker, blockers) };
+    if (!this.grid || this.grid.key !== key) this.grid = { key, grid: new BunkerGrid(c.home.bunker, blockers, c.home.vault) };
     return this.grid.grid;
   }
 
@@ -3199,6 +3296,8 @@ export class Bot {
       return far && dist2D(far, me.pos) > 0.2 ? { dir: norm(flat(sub(far, me.pos))) } : IDLE;
     }
     this.hideFrom = null;
+    const grab = this.vaultGrab(c);
+    if (grab) return grab;
     // The grid says there's a way out but walking it gets me nowhere (a plug the grid misreads, physics disagrees):
     // stop trusting it for a while and break something instead (replay 7d6d6fa: trapped bots pressed against a wall
     // for the whole countdown, never firing).

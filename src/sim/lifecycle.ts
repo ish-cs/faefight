@@ -1,7 +1,7 @@
 import { GRAPPLE, LIFECYCLE, MAP, PLAYER, SEAL, WEAPONS } from './constants';
 import { emptyInventory, grantLockedGuns, mergeInventory } from './economy';
 import { addKind, canAdd, countOf, emptyHotbar, heldKinds, isGunItem, takeOut } from './hotbar';
-import { spawnYaw, type IslandLayout } from './map';
+import { spawnYaw, withinWalls, type IslandLayout } from './map';
 import type { Physics } from './physics';
 import { refillStamina, STAMINA } from './movement';
 import { isSealed } from './seal';
@@ -187,14 +187,6 @@ export function islandSealed(s: MatchStateCore, map: IslandLayout[], island: num
   return sealed;
 }
 
-/** Inside the bunker's outer footprint (room + doorway recesses), 2D. */
-function withinWalls(isl: IslandLayout, pos: Vec3): boolean {
-  const b = isl.bunker;
-  const l = rotateY(v3(pos.x - b.center.x, 0, pos.z - b.center.z), -b.facingYaw);
-  const h = MAP.bunker.interior / 2 + MAP.bunker.wall;
-  return Math.abs(l.x) <= h && Math.abs(l.z) <= h;
-}
-
 /** Pieces that count toward sealing this island's bunker: all but its owner's teammates' (teams.ts sealBlocker). */
 export function sealPieces(s: MatchStateCore, island: number): PieceState[] {
   let owner: PlayerState | undefined;
@@ -271,7 +263,8 @@ export function tickLifecycle(
       out.push(ev(now, 'eliminated', { player: p.id, reason: 'suddenDeath' }));
       continue;
     }
-    // Physically sealed: respawn inside anyway, with a short window to break out.
+    // Physically sealed: respawn inside anyway, with a short window to break out (the vault on the floor holds
+    // whatever you stored: a charge blows the seal if you're quick).
     if (islandSealed(s, map, p.island)) {
       p.breakoutUntil = now + LIFECYCLE.breakoutSec;
       out.push(ev(now, 'trapped', { player: p.id, until: p.breakoutUntil }));
@@ -284,7 +277,8 @@ export function tickLifecycle(
     if (p.mv) refillStamina(p.mv);
     p.stamina = STAMINA.max;
     grantLockedGuns(p);
-    // The vault refills the hotbar to the player's restock loadout (sim/vault.ts).
+    // The vault refills the hotbar to the player's restock loadout (sim/vault.ts), sealed bunker or not; anything
+    // stored beyond the loadout (e.g. a breakout charge) stays in the vault for you to take by hand.
     const rs = restockFromVault(p);
     if (rs && rs.moved + rs.bought + rs.cash > 0) out.push(ev(now, 'restock', { player: p.id, ...rs }));
     // Come back with a pistol + one spare mag so a camper with a rifle isn't a guaranteed kill.

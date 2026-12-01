@@ -70,6 +70,10 @@ export type Needs = {
   /** A rival's base is wooden: worth a rocket launcher to set it on fire (medium+ bots, when rich). */
   rocket?: boolean;
   scaffolds: number; kit: number; charge: boolean; grenades?: number;
+  /** One charge to buy for the vault (stored for a trapped respawn; bots/bot.ts stashDeposit puts it in). */
+  stashCharge?: boolean;
+  /** One more medkit (beyond the one carried) to store in the vault beside the stash charge. */
+  stashMed?: boolean;
   /** Smoke grenades / flashbangs to carry (bots/utilParams.ts). */
   smokes?: number; flashes?: number;
   /** Heals to carry (medkits + heal potions; HealParams stock). */
@@ -127,6 +131,11 @@ export type ShopStyle = {
 };
 export const PLAIN_STYLE: ShopStyle = { upgradeFirst: false, longGun: false, closeGun: false, metal: false, steel: false, coverWood: 0 };
 
+/** Decks of a crossing kept spare before the stash charge (a longer bridge's bulk comes after it). */
+const STASH_DECKS = 8;
+/** Extra surplus (share of the charge's price) a tier wants spare before it stashes one: weaker players hold cash tighter. */
+const STASH_SLACK: Record<Difficulty, number> = { easy: 0.6, medium: 0.3, hard: 0, pro: 0 };
+
 /** Next thing worth buying right now (null = nothing, or saving up for the top priority). */
 export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficulty, style: ShopStyle = PLAIN_STYLE): ShopItem | null {
   const inv = p.inv, cash = inv.cash;
@@ -157,18 +166,45 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   // A ramp in the pocket for fights (skilled players): cheap, never saved up for.
   for (const [k, n] of Object.entries(needs.combatKit ?? {}) as [PieceKind, number][])
     if ((inv.pieces[k] ?? 0) < n && room(k) && cash >= PIECES[k].price) return k;
-  if (style.buildFirst) { const b = buildPurchase(inv, needs, room); if (b) return cash >= PIECES[b].price ? b : null; }
-  // The first heal before bridging gear when the cash covers the decks too (it never holds up a crossing).
+  // A charge to keep in the vault for a trapped respawn (VaultParams.stashCharge: needs.stashCharge is on only once
+  // funds reach stashAt): before a turtle's building pieces and a long bridge's decks, never saved up for (it leaves the
+  // hotbar again at the vault). Replay 7430d6: turtles bought metal / scaffolds every visit and a bot wanting 28 decks
+  // never had $250 + their price spare: no bot stored one in 730 s. Only a short crossing's decks (STASH_DECKS) stay
+  // spare, and the first heal and a wanted first smoke (cheap) come just before it, the cash covering them too
+  // (the charge displaced the smoke: botUtility seeds 1-16; a turtle buys no utility before its pieces).
   const heals = inv.medkits + (inv.potions.healPotion ?? 0);
   const deckCost = Math.max(0, needs.scaffolds + (needs.build?.scaffold ?? 0) - (inv.pieces.scaffold ?? 0)) * PIECES.scaffold.price;
+  // (Not while a wanted rifle is still to buy: that cash is the rifle's, for the smoke / flash rules below too.)
+  const rifleFirst = (!!needs.rifle || !!needs.rifleSlot) && !inv.weapons.rifle;
+  // Spend when rich, not early: the charge only out of the surplus over what this trip still needs (first heal, first
+  // smoke, the rest of the seal kit, a short crossing's decks), so the essentials keep their r3 order (mixed x120: a
+  // charge ahead of the kit and smoke cost decided games 54 -> 36-44 and a 460 s freeze). Weaker tiers want a fatter
+  // surplus (STASH_SLACK). Short of it: the usual order below, the charge on a later, richer visit.
+  if (needs.stashCharge && inv.charges === 0 && room('charge')) {
+    const healFirst = heals === 0 && (needs.medkits ?? 0) > 0 && room('medkit');
+    // (The smoke's price stays spare for a turtle / a rifle saver too, who buy it later: seed 12, a turtle PRO's charge
+    // took the cash its smoke would have had after the kit.)
+    const smokeWant = !inv.smokes && (needs.smokes ?? 0) > 0 && room('smoke');
+    const smokeFirst = smokeWant && !style.buildFirst && !rifleFirst;
+    const kitShort = Math.max(0, needs.kit - (sealKit(inv) - reservedBagPlugs(inv, needs)));
+    const kitPiece: PieceKind = style.steel || needs.steel ? 'steel'
+      : difficulty !== 'easy' || style.metal ? 'metal' : 'wood';
+    const reserve = (healFirst ? MEDKIT.price : 0) + (smokeWant ? SMOKE.price : 0) + kitShort * PIECES[kitPiece].price
+      + Math.min(deckCost, STASH_DECKS * PIECES.scaffold.price);
+    if (cash - reserve >= CHARGE.price * (1 + STASH_SLACK[difficulty]))
+      return healFirst ? 'medkit' : smokeFirst ? 'smoke' : 'charge';
+  }
+  if (style.buildFirst) { const b = buildPurchase(inv, needs, room); if (b) return cash >= PIECES[b].price ? b : null; }
+  // The first heal before bridging gear when the cash covers the decks too (it never holds up a crossing).
   if (heals === 0 && (needs.medkits ?? 0) > 0 && room('medkit') && cash >= MEDKIT.price + deckCost) return 'medkit';
   if (needs.grapple === 'cross' && !inv.grapples && room('grapple')) return cash >= GRAPPLE.price ? 'grapple' : null;
   if ((inv.pieces.scaffold ?? 0) < needs.scaffolds + (needs.build?.scaffold ?? 0) && room('scaffold')) return cash >= PIECES.scaffold.price ? 'scaffold' : null;
   // Otherwise right after the decks (before the seal kit): a strong player never heads out without one.
   if (heals === 0 && (needs.medkits ?? 0) > 0 && room('medkit') && cash >= MEDKIT.price) return 'medkit';
+  // The medkit to store beside it (VaultParams.stashMed): bought here too, so the stash trip carries both.
+  if (needs.stashMed && heals > 0 && inv.medkits < 2 && room('medkit') && cash >= MEDKIT.price + deckCost) return 'medkit';
   // One smoke (then one flash) right after the first heal, when the decks are paid for too: cheap, never saved up for
   // (not while a wanted rifle is still to buy: that cash is the rifle's).
-  const rifleFirst = (!!needs.rifle || !!needs.rifleSlot) && !inv.weapons.rifle;
   if (!rifleFirst && !inv.smokes && (needs.smokes ?? 0) > 0 && room('smoke') && cash >= SMOKE.price + PIECES.wood.price + deckCost) return 'smoke';
   if (!rifleFirst && inv.smokes && !inv.flashes && (needs.flashes ?? 0) > 0 && room('flash') && cash >= FLASH.price + PIECES.wood.price + deckCost) return 'flash';
   const kitShort = needs.kit - (sealKit(inv) - reservedBagPlugs(inv, needs));

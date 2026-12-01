@@ -64,7 +64,8 @@ describe('bots and the vault', () => {
     expect(interest).toBeGreaterThan(0);
   }, 600_000);
 
-  // One fixed setup, no seed lottery: a bot standing next to its own vault (a medkit held, so no heal comes first), an
+  // One fixed setup, no seed lottery: a bot standing next to its own vault (a medkit held, so no heal comes first; a
+  // charge stored, so no breakout charge comes first), an
   // idle human on the far island. With the next level's price plus VaultParams.upgradeAt to spare it buys the level
   // (bank goal → vault action upgrade) within seconds; below the price it doesn't.
   async function vaultRun(d: Difficulty, cash: number) {
@@ -75,6 +76,9 @@ describe('bots and the vault', () => {
     const k = 2.5 / Math.hypot(isl.center.x - vault.x, isl.center.z - vault.z); // 2.5 m from the vault, toward the island centre
     m.debugTeleport(1, v3(vault.x + (isl.center.x - vault.x) * k, isl.groundY + 0.05, vault.z + (isl.center.z - vault.z) * k));
     m.debugGive(1, { cash: cash - me.inv.cash, medkits: 1 });
+    // A breakout charge already stored: with none, it comes before the level (VaultParams.stashCharge; replay 7430d6),
+    // and this scenario is about the level.
+    me.vault.charges = 1;
     let at = -1;
     const t0 = snap.time;
     for (let i = 0; i < 15 * 30 && at < 0; i++) {
