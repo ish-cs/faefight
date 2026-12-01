@@ -12,6 +12,7 @@ import { snapPlacement, validatePlacement, type Placement } from '../sim/buildin
 import { BuildAim, CLIENT_REACH, type AimOutcome } from './buildAim';
 import { GrappleMarker } from './grappleMarker';
 import { trapAim, validateTrap } from '../sim/traps';
+import { turretAim, validateTurret } from '../sim/turrets';
 import { DT, HEAD, LIFECYCLE, PLAYER, TICK_HZ, TRAP, WEAPONS } from '../sim/constants';
 import { spreadDeg } from '../sim/gunplay';
 import type { MoveCmd } from '../sim/movement';
@@ -1406,6 +1407,9 @@ const camFeel = new CamFeel();
   let trapAimOk: { ok: boolean; reason: string | null } | null = null;
   /** Last trap click (ms): the host's count lags a moment, so the ghost holds off briefly after placing. */
   let trapSentAt = -Infinity;
+  /** Holding a sentry turret: the same, for the turret ghost and its range ring. */
+  let turretAimOk: { ok: boolean; reason: string | null } | null = null;
+  let turretSentAt = -Infinity;
   /** Newest snapshot as received (not delayed by the interpolation buffer): busy state, pieces. */
   let latest: Snapshot | null = null;
   /** Own placements shown at once and reconciled with the host's pieces (buildPredict.ts); also paces placing. */
@@ -1551,6 +1555,7 @@ const camFeel = new CamFeel();
     },
   });
   input.onTrapPlaced = () => { trapSentAt = performance.now(); renderer.traps.setGhost(null); };
+  input.onTurretPlaced = () => { turretSentAt = performance.now(); renderer.turrets.setGhost(null); };
 
   const chat = new ChatUi(app, {
     send: (text) => {
@@ -2010,8 +2015,9 @@ const camFeel = new CamFeel();
     // Spectating someone: the HUD shows their view (hotbar, ammo, cash, hp/shield/stamina, crosshair).
     const viewId = spectator.following;
     const viewed = viewId !== null ? s.players.find((p) => p.id === viewId) : undefined;
-    hud.update(s, { selected: input.selected, ghostOk: input.buildMode ? ghostState() : trapAimOk ? trapAimOk.ok : null, buildNote: input.buildMode ? buildNote() : null,
-      trapHint: trapAimOk ? `Spike trap (${meNow?.inv.traps ?? 0})  ·  floor or wall  ·  Z/X rotate${trapAimOk.reason ? `  ·  ✕ ${trapAimOk.reason}` : ''}` : null,
+    hud.update(s, { selected: input.selected, ghostOk: input.buildMode ? ghostState() : trapAimOk ? trapAimOk.ok : turretAimOk ? turretAimOk.ok : null, buildNote: input.buildMode ? buildNote() : null,
+      trapHint: trapAimOk ? `Spike trap (${meNow?.inv.traps ?? 0})  ·  floor or wall  ·  Z/X rotate${trapAimOk.reason ? `  ·  ✕ ${trapAimOk.reason}` : ''}`
+        : turretAimOk ? `Sentry turret (${meNow?.inv.turrets ?? 0})  ·  your own island  ·  Z/X rotate${turretAimOk.reason ? `  ·  ✕ ${turretAimOk.reason}` : ''}` : null,
       free: input.free, inventory: input.inventory,
       stamina: predictor?.stamina ?? null, viewId, ...(viewed ? gunHud(viewed, false) : gunHud(meNow)) });
     brainX.setFollow(viewed?.isBot ? viewId : null, s.players, selfId);
@@ -2188,6 +2194,8 @@ const camFeel = new CamFeel();
         const g = (renderer as unknown as { ghost: Object3D | null }).ghost;
         return g?.visible ? { x: g.position.x, y: g.position.y, z: g.position.z } : null;
       },
+      /** Sentry turrets as drawn: count, shots played, the placement ghost (ok = green) and range ring. */
+      turrets: () => renderer.turrets.info(),
       /** E2E: open the shop panel wherever we stand (its buttons may still refuse away from the shop). */
       openShop: () => { hud.openShop(); if (document.pointerLockElement) document.exitPointerLock(); },
       spectator: () => ({
@@ -2614,6 +2622,25 @@ const camFeel = new CamFeel();
         renderer.setTrapGhost(null);
         input.trapReq = null;
         trapAimOk = null;
+      }
+      // Sentry turret ghost + range ring: a floor under the crosshair on my own island, validated with the sim's rules.
+      if (input.held === 'turret' && me.alive && predictor) {
+        const cam = renderer.camera;
+        cam.getWorldDirection(aimDir);
+        const req = turretAim(predictor.world, { x: cam.position.x, y: cam.position.y, z: cam.position.z }, { x: aimDir.x, y: aimDir.y, z: aimDir.z },
+          input.yaw + input.buildRot, CLIENT_REACH + 4);
+        const meLatest = latest?.players.find((p) => p.id === humanId) ?? me;
+        const turrets = (latest ?? snap)?.turrets ?? [];
+        const v = req ? validateTurret(predictor.world, req, { x: feet.x, y: feet.y, z: feet.z }, map[meLatest.island], turrets) : null;
+        const why = !req ? 'nothing in reach' : (meLatest.inv.turrets ?? 0) <= 0 ? 'none left' : v && !v.ok ? v.reason : null;
+        const ok = !!v?.ok && why === null && now - turretSentAt > 600;
+        turretAimOk = { ok, reason: why };
+        renderer.setTurretGhost(v?.ok ? { pos: v.pos, rotY: v.rotY } : req, ok);
+        input.turretReq = ok && v?.ok ? { pos: v.pos, rotY: v.rotY } : null;
+      } else {
+        renderer.setTurretGhost(null);
+        input.turretReq = null;
+        turretAimOk = null;
       }
     }
     probe.lap(S.build);

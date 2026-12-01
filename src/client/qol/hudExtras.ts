@@ -8,6 +8,7 @@ import { ammoWarning, slotAmmoState } from './combatQol';
 import { barX, headingDeg, relAngle, yawToward } from './compassMath';
 import { LinkHealth, pingLabel, type HostTick } from './netQuality';
 import { AlertHud } from './alertHud';
+import { turretSource } from '../world/turretLook';
 import type { Cue } from '../audio/events';
 import { RecapTracker, SOURCE_LABEL, type Recap } from './recap';
 import { awards, fmtLife, summaryOrder } from './summaryData';
@@ -40,7 +41,7 @@ const SD_RIVALS = 8;
 
 /** `x` undefined = never placed yet (so the first place() always writes). */
 /** `v`: the value the label was last built from (teammate distance), so an unchanged label allocates nothing. */
-type Marker = { node: HTMLElement; label?: HTMLElement; x?: number | null; v?: number };
+type Marker = { node: HTMLElement; label?: HTMLElement; x?: number | null; v?: number; op?: string };
 
 class Compass {
   readonly root = el('div', 'qol-compass glass');
@@ -182,7 +183,9 @@ class Compass {
       const m = this.marker(`danger${i}`, 'danger');
       const d = this.danger[i];
       if (!d) { this.place(m, null); continue; }
-      m.node.style.opacity = String(1 - (nowMs - d.at) / (DANGER_SEC * 1000));
+      // 5 % fade steps, written only when they change: a write per frame per marker restyled the HUD every frame.
+      const op = String(Math.round((1 - (nowMs - d.at) / (DANGER_SEC * 1000)) * 20) / 20);
+      if (m.op !== op) { m.op = op; m.node.style.opacity = op; }
       this.place(m, barX(relAngle(yawToward(me, d.from), yaw), SPAN, HALF_W) ?? (relAngle(yawToward(me, d.from), yaw) > 0 ? HALF_W : -HALF_W));
     }
   }
@@ -233,7 +236,7 @@ function recapCard(r: Recap): HTMLElement {
 
 const WEAPON_NAME: Record<string, string> = {
   fists: 'Fists', pistol: 'Pistol', smg: 'SMG', shotgun: 'Shotgun', rifle: 'Rifle', sniper: 'Sniper', rocket: 'Rocket', grenade: 'Grenade', charge: 'Breach charge',
-  barrel: 'Fuel barrel', propane: 'Propane tank', trap: 'Spike trap',
+  barrel: 'Fuel barrel', propane: 'Propane tank', trap: 'Spike trap', turret: 'Sentry turret',
 };
 const ITEM_NAME: Record<string, string> = {
   ...WEAPON_NAME, sandbags: 'Sandbags', wood: 'Wood', metal: 'Metal', steel: 'Steel', scaffold: 'Scaffold', ramp: 'Ramp', container: 'Container',
@@ -339,6 +342,9 @@ export class QolHud {
     const me = s.players.find((p) => p.id === this.humanId);
     for (const e of s.events) {
       if (e.type !== 'hit' || e.data.target !== this.humanId || typeof e.data.by !== 'number' || e.data.by === this.humanId) continue;
+      // A sentry turret's hit: the compass points at the turret, not its owner.
+      const tu = e.data.weapon === 'turret' ? turretSource(s.turrets, e.data.turret) : null;
+      if (tu) { this.compass.hurtFrom(tu, now); continue; }
       const by = s.players.find((p) => p.id === e.data.by);
       if (by && !s.hidden?.includes(by.id)) this.compass.hurtFrom(by.pos, now);
     }

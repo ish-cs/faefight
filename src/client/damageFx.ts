@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import type { MatchEvent, Snapshot } from '../sim/types';
+import { turretSource } from './world/turretLook';
 
 /**
  * Damage I dealt this update, one entry per target (shotgun pellets add up). `amount` is the total,
@@ -39,11 +40,12 @@ export function hitDirection(me: { x: number; z: number }, attacker: { x: number
 
 const NUMBER_SEC = 0.9;
 const ARROW_SEC = 1.2;
+const FADE_HZ = 30;
 const HEAD_Y = 2.0;
 
 type Floater = { el: HTMLElement; target: number; born: number; jitter: number };
-/** `at`: a fixed source (a spike trap) instead of the attacker's live position. */
-type Arrow = { el: HTMLElement; attacker: number; born: number; at?: THREE.Vector3 };
+/** `at`: a fixed source (a spike trap) instead of the attacker's live position. `turret`: the sentry turret it points at. */
+type Arrow = { el: HTMLElement; attacker: number; born: number; at?: THREE.Vector3; turret?: number; tf?: string; op?: string };
 
 /** Floating damage numbers over players I hit, and red edge arcs pointing at whoever hit me. */
 export class DamageFx {
@@ -92,13 +94,23 @@ export class DamageFx {
     }
     for (const e of snap.events) {
       if (e.type !== 'hit' || e.data.target !== me || typeof e.data.by !== 'number' || e.data.by === me) continue;
+      // A spike trap's hit points at the trap, not at its owner (who may be anywhere).
+      const hp = e.data.pos as { x: number; z: number } | undefined;
+      // A turret's points at that turret (the hit names it).
+      const turret = e.data.weapon === 'turret' && typeof e.data.turret === 'number' ? e.data.turret : undefined;
+      const trap = e.data.weapon === 'trap' && hp ? nearestTrap(snap.traps, hp) : turret !== undefined ? turretSource(snap.turrets, turret) : null;
+      // A turret fires several times a second: one arrow per turret, refreshed on each hit (a new layer per hit piled up
+      // ~20 composited arrows under 6 turrets, the same arc drawn over itself).
+      const again = turret !== undefined ? this.arrows.find((a) => a.turret === turret) : undefined;
+      if (again) {
+        again.born = now;
+        if (trap) (again.at ??= new THREE.Vector3()).set(trap.x, trap.y, trap.z);
+        continue;
+      }
       const el = document.createElement('div');
       el.className = 'hit-arrow';
       this.root.append(el);
-      // A spike trap's hit points at the trap, not at its owner (who may be anywhere).
-      const hp = e.data.pos as { x: number; z: number } | undefined;
-      const trap = e.data.weapon === 'trap' && hp ? nearestTrap(snap.traps, hp) : null;
-      this.arrows.push({ el, attacker: e.data.by, born: now, ...(trap ? { at: new THREE.Vector3(trap.x, trap.y, trap.z) } : {}) });
+      this.arrows.push({ el, attacker: e.data.by, born: now, ...(trap ? { at: new THREE.Vector3(trap.x, trap.y, trap.z) } : {}), ...(turret !== undefined ? { turret } : {}) });
     }
   }
 
@@ -125,14 +137,19 @@ export class DamageFx {
     }
     this.floaters.length = k;
     k = 0;
+    const fadeT = Math.floor(now * FADE_HZ) / FADE_HZ;
     for (const a of this.arrows) {
       const age = now - a.born;
       const p = a.at ?? posOf(a.attacker);
       if (age > ARROW_SEC || !p || !me) { a.el.remove(); continue; }
       this.arrows[k++] = a;
+      // Written only when they change: every style write restyles the HUD that frame. The bearing to a tenth of a
+      // degree; the fade on a shared 30 Hz clock, so every arrow steps in the same frames.
       const deg = (hitDirection(me, p, camYaw) * 180) / Math.PI;
-      a.el.style.transform = `translate(-50%, -50%) rotate(${deg}deg)`;
-      a.el.style.opacity = String(1 - age / ARROW_SEC);
+      const tf = `translate(-50%, -50%) rotate(${deg.toFixed(1)}deg)`;
+      if (a.tf !== tf) { a.tf = tf; a.el.style.transform = tf; }
+      const op = Math.max(0, Math.min(1, 1 - (fadeT - a.born) / ARROW_SEC)).toFixed(2);
+      if (a.op !== op) { a.op = op; a.el.style.opacity = op; }
     }
     this.arrows.length = k;
   }

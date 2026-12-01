@@ -14,6 +14,7 @@ import { Hazards, isExplosive, type HazardHost } from './hazards';
 import { HAZARD, HEAD } from './constants';
 import { Fire, fireZones, type FireCtx } from './fire';
 import { Traps, validateTrap } from './traps';
+import { Turrets, validateTurret } from './turrets';
 import { DoorwayTracker } from './seal';
 import { bountyOf, newElimLedger, resolveEliminations, type ElimLedger } from './elimination';
 import { potionShopsAt, speedMult, startDrink, tickPotions } from './potions';
@@ -109,6 +110,8 @@ export class Match implements MatchApi {
   private hazardSeed: number;
   /** Spike traps players placed (traps.ts). */
   private traps = new Traps();
+  /** Sentry turrets players placed (turrets.ts). */
+  private turrets = new Turrets();
   /** Burning pieces and ground fires (sim/fire.ts). */
   private fire: Fire;
   private fireCtx: FireCtx;
@@ -271,17 +274,19 @@ export class Match implements MatchApi {
         // Only environment causes go on the kill event (death recap / feed); weapon kills are told by the killer.
         const env = (killer === null || credit !== null) && (cause === 'storm' || cause === 'lightning') ? cause : undefined;
         // A barrel / tank someone set off: the feed says "X via barrel".
-        const via = credit !== null ? cause : cause === 'barrel' || cause === 'propane' || cause === 'trap' ? cause : undefined;
+        const via = credit !== null ? cause : cause === 'barrel' || cause === 'propane' || cause === 'trap' || cause === 'turret' ? cause : undefined;
         this.events.push(...killPlayer(this.s, physics, victim, this.s.time, false, killer, env, via, this.map));
       },
-      // Spike traps ride the hazard hooks with negative ids (bullets and fists stop at the nearer of the two).
+      // Spike traps and sentry turrets ride the hazard hooks with negative ids (bullets and fists stop at the
+      // nearest of them; entity ids are unique, so a negative id is one or the other).
       castHazard: (o, d, max) => {
         const h = this.hazards.ray(o, d, max);
         const t = this.traps.ray(o, d, h ? h.dist : max);
-        return t ? { id: -t.id, dist: t.dist } : h;
+        const u = this.turrets.ray(o, d, t ? t.dist : h ? h.dist : max);
+        return u ? { id: -u.id, dist: u.dist } : t ? { id: -t.id, dist: t.dist } : h;
       },
       hitHazard: (id, amount, source, by, now, at) => (id < 0
-        ? this.traps.damage(-id, amount, by, now)
+        ? this.turrets.list.some((u) => u.id === -id) ? this.turrets.damage(-id, amount, by, now) : this.traps.damage(-id, amount, by, now)
         : this.hazards.damage(this.hazardHost, id, amount, source, by, now, at)),
     };
   }
@@ -372,6 +377,8 @@ export class Match implements MatchApi {
     this.events.push(...this.hazards.tick(this.hazardHost, now));
     this.events.push(...this.traps.onExplosions(this.events, now));
     this.events.push(...this.traps.tick(this.ctx, now));
+    this.events.push(...this.turrets.onExplosions(this.events, now));
+    this.events.push(...this.turrets.tick(this.ctx, { islands: this.map }, now));
     this.breakDocks(now);
     this.fire.onEvents(this.events, now, this.fireCtx);
     this.events.push(...this.fire.tick(now, this.s.waterY, this.fireCtx, !!this.s.storm));
@@ -573,6 +580,19 @@ export class Match implements MatchApi {
   /** Spike traps standing (tests/debug). */
   debugTraps() {
     return this.traps.list.map((t) => ({ ...t, pos: clone(t.pos) }));
+  }
+
+  /** Sentry turrets standing (tests/debug). */
+  debugTurrets() {
+    return this.turrets.list.map((t) => ({ ...t, pos: clone(t.pos) }));
+  }
+
+  /** Turret shots / scans / sight rays so far (perf measures). */
+  get turretStats() { return { ...this.turrets.stats }; }
+
+  /** Damage a sentry turret as if `by` shot it (tests/e2e). */
+  debugDamageTurret(id: number, amount: number, by: number | null = null): void {
+    this.events.push(...this.turrets.damage(id, amount, by, this.s.time));
   }
 
   /** Damage a spike trap as if `by` shot it (tests/e2e). */
@@ -810,6 +830,7 @@ export class Match implements MatchApi {
     if (input.throwUtil) throwUtility(this.ctx, p, input.throwUtil, now, input.throwPower);
     if (input.placeCharge) placeCharge(this.ctx, p, now);
     if (input.trap) this.events.push(...this.traps.place(this.physics, p, input.trap, now, () => this.s.nextId++));
+    if (input.turret) this.events.push(...this.turrets.place(this.physics, p, input.turret, this.map[p.island], now, () => this.s.nextId++));
     if (input.useMedkit) startMedkit(p, now);
     if (input.drink) startDrink(p, now);
     if (input.grapple) {
@@ -1064,6 +1085,8 @@ export class Match implements MatchApi {
       canPlace: (kind, pos, rotY) => validatePlacement(this.physics, kind, pos, rotY, self.pos),
       traps: this.traps.list.filter((t) => dist(t.pos, eye) <= SIGHT_RANGE).map(({ on: _on, ...t }) => ({ ...t, pos: clone(t.pos) })),
       canTrap: (req, from) => validateTrap(this.physics, req, from ?? self.pos, this.traps.list),
+      turrets: this.turrets.list.filter((t) => dist(t.pos, eye) <= SIGHT_RANGE).map((t) => ({ id: t.id, owner: t.owner, pos: clone(t.pos), yaw: t.yaw, hp: Math.ceil(t.hpF), tgt: t.tgt, fired: t.fired, arm: t.arm })),
+      canTurret: (req, from) => validateTurret(this.physics, req, from ?? self.pos, this.map[self.island], this.turrets.list),
     };
   }
 
@@ -1096,6 +1119,7 @@ export class Match implements MatchApi {
   private snapshot(): Snapshot {
     const hz = this.hazards.net();
     const traps = this.traps.net();
+    const turrets = this.turrets.net();
     const s: Snapshot = {
       time: this.s.time,
       tick: this.tickNo,
@@ -1112,6 +1136,7 @@ export class Match implements MatchApi {
       ...(this.docks.hurt.length ? { dockHurt: this.docks.hurt } : {}),
       ...(hz ? { hz } : {}),
       ...(traps ? { traps } : {}),
+      ...(turrets ? { turrets } : {}),
       ...(this.smokes.length ? { smokes: this.smokes } : {}),
       genLevels: this.s.genLevels,
       sealed: this.sealed,

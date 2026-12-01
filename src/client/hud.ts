@@ -1,4 +1,4 @@
-import { CHARGE, ECONOMY, FLASH, GENERATOR_MAX_LEVEL, GRAPPLE, GRENADE, HEAD, SMOKE, LIFECYCLE, MEDKIT, PIECES, POTIONS, SHIELD_MAX, TRAP, WEAPONS } from '../sim/constants';
+import { CHARGE, ECONOMY, FLASH, GENERATOR_MAX_LEVEL, GRAPPLE, GRENADE, HEAD, SMOKE, LIFECYCLE, MEDKIT, PIECES, POTIONS, SHIELD_MAX, TRAP, TURRET, WEAPONS } from '../sim/constants';
 import { elimView } from './elimBanner';
 import { ammoPerBox, ammoPrice, ammoTarget, generatorSpec, genUpgradePrice, isHomeOnly, lockItem, lockPrice, lockedGunOf } from '../sim/economy';
 import { grappleRange, type CenterIsland, type IslandLayout } from '../sim/map';
@@ -29,7 +29,7 @@ const CARRY_WARN = 150;
 const LABEL: Record<string, string> = {
   fists: 'Fists', pistol: 'Pistol', smg: 'SMG', shotgun: 'Shotgun', rifle: 'Rifle', sniper: 'Sniper rifle', rocket: 'Rocket launcher',
   sandbags: 'Sandbags', wood: 'Wood barricade', metal: 'Sheet metal', steel: 'Steel plate', scaffold: 'Scaffold',
-  ramp: 'Ramp', container: 'Container', ammo: 'Ammo box', grenade: 'Grenade', charge: 'Breach charge', medkit: 'Medkit', trap: 'Spike trap',
+  ramp: 'Ramp', container: 'Container', ammo: 'Ammo box', grenade: 'Grenade', charge: 'Breach charge', medkit: 'Medkit', trap: 'Spike trap', turret: 'Sentry turret',
   smoke: 'Smoke grenade', flash: 'Flashbang',
   shieldSmall: 'Small shield potion', shieldBig: 'Big shield potion', healPotion: 'Heal potion', speedPotion: 'Speed potion',
   grapple: 'Grappling hook',
@@ -56,6 +56,7 @@ export function priceOf(item: ShopItem, genLevel = 1, me?: PlayerState | null): 
   if (item === 'medkit') return MEDKIT.price;
   if (item === 'grapple') return GRAPPLE.price;
   if (item === 'trap') return TRAP.price;
+  if (item === 'turret') return TURRET.price;
   if (item === 'smoke') return SMOKE.price;
   if (item === 'flash') return FLASH.price;
   if (isPotionItem(item)) return POTIONS[item].price;
@@ -102,6 +103,7 @@ function detailsOf(item: ShopItem, price: number, genLevel: number, me: PlayerSt
   if (item === 'charge') return `Breach charge · cracks walls and sealed doors · $${price}`;
   if (item === 'grapple') return `Grappling hook · ${GRAPPLE.uses} uses · ${Math.round(hookRange)} m · hook a wall to swing to it, a player to yank them to you · Space lets go · $${price}`;
   if (item === 'trap') return `Spike trap · set on a floor or wall; ${TRAP.dmg} dmg to enemies who step in, never you · max ${TRAP.maxPerPlayer} out · $${price}`;
+  if (item === 'turret') return `Sentry turret · set on your own island; shoots enemies in sight within ${TURRET.range} m (${TURRET.dmg} dmg) · ${TURRET.hp} hp, wears out in ~${Math.round(TURRET.hp / TURRET.decayPerMin)} min · $${price}`;
   if (item === 'medkit') return `Medkit · heals ${MEDKIT.heal} HP over ${MEDKIT.useSec}s · $${price}`;
   return `${name} · $${price}`;
 }
@@ -135,6 +137,17 @@ const setScale = (e: HTMLElement, k: number) => {
 const chips = new WeakMap<HTMLElement, { k: number; from: number; until: number }>();
 const CHIP_MS = 950, CHIP_HOLD = 0.45;
 const REDUCED_MOTION = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+/**
+ * Start a one-shot animation on `e`, cancelling the one it replaces: rapid hits (a sentry turret) otherwise stacked
+ * half a dozen live animations on one node, each ticked every frame though only the newest shows.
+ */
+const lastAnim = new WeakMap<HTMLElement, Animation>();
+/** Shortest gap between two restarts of a hit flash (Hud.flash). */
+const FLASH_GAP_MS = 100;
+const restart = (e: HTMLElement, kf: Keyframe[], o: KeyframeAnimationOptions) => {
+  lastAnim.get(e)?.cancel();
+  lastAnim.set(e, e.animate(kf, o));
+};
 const setChip = (e: HTMLElement, k: number) => {
   const c = chips.get(e);
   const now = performance.now();
@@ -142,7 +155,7 @@ const setChip = (e: HTMLElement, k: number) => {
     const from = now < c.until ? c.from : c.k;
     chips.set(e, { k, from, until: now + CHIP_MS });
     setScale(e, k);
-    if (!REDUCED_MOTION) e.animate([{ transform: `scaleX(${from.toFixed(3)})` }, { transform: `scaleX(${from.toFixed(3)})`, offset: CHIP_HOLD }, { transform: `scaleX(${k.toFixed(3)})` }],
+    if (!REDUCED_MOTION) restart(e, [{ transform: `scaleX(${from.toFixed(3)})` }, { transform: `scaleX(${from.toFixed(3)})`, offset: CHIP_HOLD }, { transform: `scaleX(${k.toFixed(3)})` }],
       { duration: CHIP_MS, easing: 'cubic-bezier(.5,0,.75,0)' });
   } else if (!c || k !== c.k) {
     chips.set(e, { k, from: c?.from ?? k, until: c?.until ?? 0 });
@@ -290,6 +303,8 @@ export class Hud {
   private chargeShown = -2;
   private scope = el('div', 'scope');
   private damage = el('div', 'damage-flash');
+  /** When each hit flash last restarted (rate limit, see flash). */
+  private flashAt = new WeakMap<HTMLElement, number>();
   private endScreen = el('div', 'end-screen');
   private fps = el('div', 'fps');
   private fpsNum = el('span', 'fps-num');
@@ -1008,7 +1023,14 @@ export class Hud {
 
   private flash(node: HTMLElement, kind: keyof typeof HUD_FX) {
     const f = HUD_FX[kind];
-    node.animate(f.kf, f.o);
+    // Hit flashes restart at most every 100 ms: a sentry turret hits ~14 times a second, and each restart of the
+    // full-screen damage flash repaints it (the eye can't tell the difference at that rate).
+    if (kind === 'damage' || kind === 'hurt') {
+      const now = performance.now();
+      if (now - (this.flashAt.get(node) ?? -Infinity) < FLASH_GAP_MS) return;
+      this.flashAt.set(node, now);
+    }
+    restart(node, f.kf, f.o);
     // Can't afford: the cash also blinks red (its ::after tint).
     if (kind === 'deny' && node === this.cash) node.animate([{ opacity: 0.55 }, { opacity: 0.55, offset: 0.3 }, { opacity: 0 }], { duration: 600, easing: 'ease-out', pseudoElement: '::after' });
   }
@@ -1204,7 +1226,7 @@ export class Hud {
       } else {
         section('Weapons', [...GUNS, 'ammo']);
         section('Building', PIECE_ORDER);
-        section('Gear', ['grenade', 'smoke', 'flash', 'charge', 'trap', 'medkit', 'grapple']);
+        section('Gear', ['grenade', 'smoke', 'flash', 'charge', 'trap', 'turret', 'medkit', 'grapple']);
         // Lock cards only show up once you own (or have locked) that gun.
         section('Upgrades', ['genUpgrade', ...GUNS.map(lockItem)]);
       }
@@ -1321,7 +1343,7 @@ export class Hud {
     if (!dep) { this.addFeed('Nothing to bank above your restock loadout'); return false; }
     this.act.vault({ deposit: dep });
     const items = Object.values(dep.pieces ?? {}).reduce((a, n) => a + (n ?? 0), 0) + Object.values(dep.potions ?? {}).reduce((a, n) => a + (n ?? 0), 0) +
-      (dep.grenades ?? 0) + (dep.charges ?? 0) + (dep.medkits ?? 0) + (dep.traps ?? 0);
+      (dep.grenades ?? 0) + (dep.charges ?? 0) + (dep.medkits ?? 0) + (dep.traps ?? 0) + (dep.turrets ?? 0);
     this.addFeed(`Banked${dep.cash ? ` $${dep.cash}` : ''}${dep.cash && items ? ' +' : ''}${items ? ` ${items} item${items === 1 ? '' : 's'}` : ''}`);
     return true;
   }

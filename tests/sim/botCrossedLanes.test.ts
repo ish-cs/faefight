@@ -35,4 +35,29 @@ describe('two lanes crossing near a bridge tip', () => {
     expect(nav.startNodes(at)).toEqual([2]);
     m.dispose();
   }, 60_000);
+
+  // ci/turret-r2 mixed seed 267 (72 s at home): a PRO bridging to the island across the map (its lane runs right over
+  // the center island's own) had its tip past the center. nav read the tip as the center's lane (not out of my island)
+  // and gave no way there, so the 'bridge' goal stood at home. Heading for a spot over the water from my island, a lane
+  // out of it comes first.
+  test('a tip past the center on the far island lane is reached from home', async () => {
+    const m = await Match.create({
+      players: [{ name: 'a', isBot: true, difficulty: 'pro' }, ...Array.from({ length: 7 }, (_, i) => ({ name: 'h' + i, isBot: false }))],
+      map: 'harbor', seed: 3,
+    });
+    m.tick(new Map());
+    const nodes = navNodes(m.def.islands, m.def.center);
+    const center = nodes.length - 1, far = 4, l = lane(nodes, 0, far);
+    // The far island's lane crosses the center island (that's what makes it overlap the center's own lane).
+    expect(Math.abs((nodes[center].center.x - l.origin.x) * l.dir.z - (nodes[center].center.z - l.origin.z) * l.dir.x)).toBeLessThan(nodes[center].radius / 2);
+    const toCenter = Math.hypot(nodes[center].center.x - l.origin.x, nodes[center].center.z - l.origin.z);
+    const tip = laneAt(l, toCenter + nodes[center].radius + 6);
+    const home = m.def.islands[0].center;
+    m.debugTeleport(1, v3(home.x + 3, 2.05, home.z + 3));
+    m.tick(new Map());
+    const nav = (m.botBrain(1) as unknown as { nav: { nodeAt(p: Vec3): number; routeTo(d: Vec3): Vec3 | null } }).nav;
+    expect(nav.nodeAt(tip)).toBe(-1);
+    expect(nav.routeTo(v3(tip.x, 2, tip.z))).not.toBeNull();
+    m.dispose();
+  }, 60_000);
 });

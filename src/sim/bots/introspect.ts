@@ -8,7 +8,7 @@
  *
  * Player references inside text are written `@<id>` and turned into names by the client.
  */
-import { AMMO_BOX, CHARGE, FLASH, GRAPPLE, GRENADE, SMOKE, MEDKIT, PIECES, POTIONS, TRAP, WEAPONS } from '../constants';
+import { AMMO_BOX, CHARGE, FLASH, GRAPPLE, GRENADE, SMOKE, MEDKIT, PIECES, POTIONS, TRAP, TURRET, WEAPONS } from '../constants';
 import type { Doorway, IslandLayout } from '../map';
 import type { Difficulty, Inventory, Loadout, PieceKind, PieceState, PlayerState, ShopItem, Vec3, WeaponKind } from '../types';
 import { dist2D } from '../vec';
@@ -23,6 +23,7 @@ import { intentLine } from './intent';
 import type { BotParams } from './params';
 import { GUNS, ownsGun, plugFor, plugSpot, sealKit, type Needs, type ShopStyle } from './plans';
 import type { AllyStatus, BotView, OtherStatus } from './view';
+import { supplyTakeable } from '../center';
 
 /**
  * One goal's line in the utility table: `raw` from Bot.score, `base` after Bot.drive (the win-seeking push of
@@ -127,6 +128,7 @@ type Act = {
   dir: Vec3 | null; face?: Vec3; shootAt?: Vec3; build?: { kind: PieceKind; pos: Vec3; rotY: number };
   shop?: ShopItem; vault?: { deposit?: Partial<Inventory>; withdraw?: Partial<Inventory> }; placeCharge?: boolean;
   trap?: { pos: Vec3; rotY: number; wall: boolean };
+  turret?: { pos: Vec3; rotY: number };
 };
 type Planned = { node: number; goal: Vec3; at: number; pts: Vec3[] } | null;
 type Internals = {
@@ -429,8 +431,8 @@ function explain(g: Goal, I: Internals, c: Ctx): Explained {
       if (!cv) return zero('no centre island');
       if (!c.centerReach) return zero('no way to the centre');
       if (view.suddenDeath) return zero('sudden death');
-      const room = me.hotbar.includes(null) || me.hotbar.includes('sandbags');
-      const sup = cv.bags + cv.steel > 0 && room ? 0.12 + 0.05 * cv.steel : 0;
+      const take = supplyTakeable(me, cv);
+      const sup = take.bags + take.steel > 0 ? 0.12 + 0.05 * take.steel : 0;
       if (cv.gold < (I.centerMinded ? 150 : 375) && !sup) return zero(`only $${Math.round(cv.gold)} gold in the middle`);
       const far = dist2D(me.pos, cv.island.center) / 150;
       const rich = Math.min(0.3, (me.inv.cash + me.vault.cash) / 3000);
@@ -548,6 +550,13 @@ function explain(g: Goal, I: Internals, c: Ctx): Explained {
       return { f: [['base', BT.fortifyScore], ['builder', 0.3 * t.builder]], why: 'Quiet at home: building up my bunker defences' };
     }
     case 'trap': {
+      // A sentry turret first (bot.turretScore), else spike traps.
+      const K = I as unknown as { turretScore(c: Ctx): number; P: { turret: { setScore: number; place: Record<string, number> } } };
+      const tur = K.turretScore(c);
+      if (tur > 0) {
+        const place = ['a spot on my island', 'beside my bunker', 'covering my front door', 'covering my doors and bridges'][Math.min(3, K.P.turret.place[I.difficulty])];
+        return { f: [['base', K.P.turret.setScore], ['rest', tur - K.P.turret.setScore]], why: `At home with a sentry turret: setting it ${place}` };
+      }
       if (view.suddenDeath) return zero('sudden death');
       if (c.on !== home.index) return zero('not home');
       if (c.danger) return zero('danger nearby');
@@ -588,6 +597,7 @@ function needsWhy(n: Needs): string {
   if (n.charge) p.push('a charge for my plugged door');
   if (n.grenades) p.push(`${n.grenades} grenades`);
   if (n.medkits) p.push(`${n.medkits} medkits`);
+  if (n.turrets) p.push(`${n.turrets} sentry turret${n.turrets === 1 ? '' : 's'} for home`);
   if (n.traps) p.push(`${n.traps} spike trap${n.traps === 1 ? '' : 's'} for my doors`);
   return p.length ? `needs ${p.join(', ')}` : 'upgrades';
 }
@@ -698,7 +708,7 @@ function invValue(inv: Inventory): number {
   for (const [k, a] of Object.entries(inv.weapons)) if (k !== 'fists') v += (WEAPONS[k as WeaponKind]?.price ?? 0) + (a && a.spare > 0 ? AMMO_BOX.price * Math.min(1, a.spare / 30) : 0);
   for (const [k, n] of Object.entries(inv.pieces)) v += (PIECES[k as PieceKind]?.price ?? 0) * (n ?? 0);
   for (const [k, n] of Object.entries(inv.potions ?? {})) v += (POTIONS[k as keyof typeof POTIONS]?.price ?? 0) * (n ?? 0);
-  return Math.round(v + inv.grenades * GRENADE.price + inv.charges * CHARGE.price + inv.medkits * MEDKIT.price + inv.traps * TRAP.price + ((inv.grapples ?? 0) * GRAPPLE.price) / GRAPPLE.uses + (inv.smokes ?? 0) * SMOKE.price + (inv.flashes ?? 0) * FLASH.price);
+  return Math.round(v + inv.grenades * GRENADE.price + inv.charges * CHARGE.price + inv.medkits * MEDKIT.price + inv.traps * TRAP.price + (inv.turrets ?? 0) * TURRET.price + ((inv.grapples ?? 0) * GRAPPLE.price) / GRAPPLE.uses + (inv.smokes ?? 0) * SMOKE.price + (inv.flashes ?? 0) * FLASH.price);
 }
 
 /** Steps of the current goal, and which one it's on (from what it did this tick). */
@@ -727,7 +737,8 @@ function planSteps(goal: Goal, I: Internals, p: BrainProbe, view: BotView): { st
       return { steps: ['Get inside the ring / onto the centre island', 'Hold position'], at: moving ? 0 : 1 };
     case 'cover': return { steps: ['Get to the cover spot', 'Place a wall', 'Fight from behind it'], at: a?.build ? 1 : moving ? 0 : 2 };
     case 'fortify': return { steps: ['Walk to the next fort slot', 'Build it', 'Next slot'], at: a?.build ? 1 : moving ? 0 : 1 };
-    case 'trap': return { steps: ['Walk to a doorway', 'Set a spike trap', 'Next spot'], at: a?.trap ? 1 : moving ? 0 : 1 };
+    case 'trap': return a?.turret || (view.self.inv.turrets ?? 0) > 0 ? { steps: ['Walk to the turret spot', 'Set the sentry turret'], at: a?.turret ? 1 : moving ? 0 : 1 }
+      : { steps: ['Walk to a doorway', 'Set a spike trap', 'Next spot'], at: a?.trap ? 1 : moving ? 0 : 1 };
     case 'fight': return { steps: ['Hold my preferred range', 'Strafe and shoot', 'Take cover if hurt'], at: p.fire ? 1 : 0 };
     case 'disengage': return { steps: ['Break away from the shooter', 'Get behind my bunker'], at: moving ? 0 : 1 };
     case 'defend': return { steps: ['Get to the plugged doorway', 'Clear the plug', 'Walk out'], at: a?.placeCharge || a?.shootAt ? 1 : moving ? 0 : 1 };

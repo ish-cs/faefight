@@ -18,6 +18,7 @@ import { Fire } from '../sim/fire';
 import { PropSim, type PropSimSave } from '../sim/props';
 import { Hazards } from '../sim/hazards';
 import { Traps } from '../sim/traps';
+import { Turrets } from '../sim/turrets';
 import { WheelLimiter } from '../sim/emotes';
 import { Banter } from '../sim/bots/banter';
 import { mulberry32, isRng, type Rng } from '../sim/rng';
@@ -46,7 +47,7 @@ import { gunzip, gzip } from './checkpoint';
 
 const MAGIC = 0x32434646; // "FFC2" little-endian
 const MAGIC_V1 = 0x31434646; // "FFC1": every object carried an id, the map was written out in full
-const CLASSES: Record<string, { prototype: object }> = { Match, MatchStats, Cosmetics, HitboxHistory, Bot, Aim, Gaze, Nav, WalkGrid, Memory, Beliefs, BunkerGrid, DoorwayTracker, Fire, BrainProbe, WheelLimiter, Banter, Hazards, Traps, Docks };
+const CLASSES: Record<string, { prototype: object }> = { Match, MatchStats, Cosmetics, HitboxHistory, Bot, Aim, Gaze, Nav, WalkGrid, Memory, Beliefs, BunkerGrid, DoorwayTracker, Fire, BrainProbe, WheelLimiter, Banter, Hazards, Traps, Turrets, Docks };
 const TAG_OF = new Map<object, string>(Object.entries(CLASSES).map(([k, c]) => [c.prototype, k]));
 const TYPED: Record<string, new (b: ArrayBuffer) => ArrayBufferView> = { Float64Array, Float32Array, Int32Array, Uint32Array, Int16Array, Uint16Array, Int8Array, Uint8Array };
 /**
@@ -58,7 +59,7 @@ const REBUILT: Record<string, (o: Record<string, unknown>) => unknown[]> = {
   BunkerGrid: (g) => [g.bunker, g.blockers],
 };
 /** Closures the bots keep from their last BotView (Nav.view): replaced on the next think(), never called before. */
-const STALE_FNS = new Set(['groundAt', 'canPlace', 'canTrap', 'nextId', 'clearShot', 'castHook', 'props']);
+const STALE_FNS = new Set(['groundAt', 'canPlace', 'canTrap', 'canTurret', 'nextId', 'clearShot', 'castHook', 'props']);
 /** Match fields rebuilt on restore instead of saved: combat callbacks bound to the instance, the native world, the bot factory. */
 const SKIP = new Set(['ctx', 'fireCtx', 'hazardHost', 'grappleCtx', 'physics', 'makeBot']);
 
@@ -474,6 +475,18 @@ export async function loadMatch(bytes: Uint8Array): Promise<Match> {
   if (!(m instanceof Match)) throw new Error('checkpoint: root is not a Match');
   const mi = m as unknown as MatchInternals;
   mi.physics = ph;
+  // Checkpoints from before sentry turrets (FFC1 fixtures, old replay segments) carry none: start with an empty list.
+  const mt = m as unknown as { turrets?: Turrets };
+  if (!mt.turrets) mt.turrets = new Turrets();
+  // ...and bots saved then lack the fields added since (turret memory etc.): take them from a fresh bot's defaults
+  // (a throwaway rng: the match's own stream is untouched). Only for checkpoints from before turrets (FFC1, or FFC2
+  // up to NET 60): a current bot has every field.
+  for (const b of mi.bots.values()) {
+    const bot = b as Record<string, unknown> & Pick<Bot, 'id' | 'difficulty'>;
+    if ('ownTurrets' in bot) continue;
+    const fresh = new Bot(bot.id, bot.difficulty, () => 0.5) as unknown as Record<string, unknown>;
+    for (const k of Object.keys(fresh)) if (!(k in bot)) bot[k] = fresh[k];
+  }
   mi.makeBot = (id: number, difficulty: ConstructorParameters<typeof Bot>[1], rng: () => number) => new Bot(id, difficulty, rng);
   m.rebind(); // combat + fire callbacks, fire's piece-id source
   return m;

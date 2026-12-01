@@ -1,5 +1,5 @@
-import { AMMO_BOX, CHARGE, FLASH, SMOKE, TRAP, GENERATOR_LEVELS, GENERATOR_MAX_LEVEL, GRAPPLE, GRENADE, LOCK_PRICE_MULT, MEDKIT, PIECES, PLAYER, POTIONS, SPARE_MAGS_ON_BUY, SNIPER_AMMO, WEAPONS } from './constants';
-import { addKind, canAdd, countOf, isHotbarItem, isPotionItem, isUtilItem, removeIfEmpty, setGrapples, syncFromInventory } from './hotbar';
+import { AMMO_BOX, CHARGE, FLASH, SMOKE, TRAP, TURRET, GENERATOR_LEVELS, GENERATOR_MAX_LEVEL, GRAPPLE, GRENADE, LOCK_PRICE_MULT, MEDKIT, PIECES, PLAYER, POTIONS, SPARE_MAGS_ON_BUY, SNIPER_AMMO, WEAPONS } from './constants';
+import { addKind, canAdd, countOf, isHotbarItem, isPotionItem, isUtilItem, removeIfEmpty, setGrapples, setTurrets, syncFromInventory } from './hotbar';
 import { setUtil, utilCount, utilMax } from './utility';
 import { SHOP_LABEL, shopFor, soldAt, type ShopKind } from './potions';
 import type { GunKind, HotbarItem, Inventory, LockItem, PieceKind, PlayerState, PotionKind, ShopAction, ShopItem, VaultAction, WeaponKind } from './types';
@@ -89,6 +89,7 @@ export function priceOf(item: ShopAction['buy'], player?: PlayerState): number {
   if (item === 'medkit') return MEDKIT.price;
   if (item === 'grapple') return GRAPPLE.price;
   if (item === 'trap') return TRAP.price;
+  if (item === 'turret') return TURRET.price;
   if (item === 'smoke') return SMOKE.price;
   if (item === 'flash') return FLASH.price;
   return CHARGE.price;
@@ -130,6 +131,8 @@ export function buy(player: PlayerState, action: ShopAction, genLevels?: number[
     setGrapples(inv, (inv.grapples ?? 0) + GRAPPLE.uses);
   } else if (item === 'trap') {
     inv.traps += 1;
+  } else if (item === 'turret') {
+    setTurrets(inv, (inv.turrets ?? 0) + 1);
   } else if (isUtilItem(item)) {
     setUtil(inv, item, utilCount(inv, item) + 1);
   } else if (isPotionItem(item)) {
@@ -207,7 +210,7 @@ export function buyAt(player: PlayerState, at: ShopKind, action: ShopAction, gen
 
 /** Checks `from` holds everything `req` asks for. Weapon entries in `req` are matched by key only. */
 function holds(from: Inventory, req: Partial<Inventory>): string | null {
-  const amounts = [req.cash, req.grenades, req.charges, req.medkits, req.traps, req.grapples, req.smokes, req.flashes, ...Object.values(req.pieces ?? {}), ...Object.values(req.potions ?? {})];
+  const amounts = [req.cash, req.grenades, req.charges, req.medkits, req.traps, req.turrets, req.grapples, req.smokes, req.flashes, ...Object.values(req.pieces ?? {}), ...Object.values(req.potions ?? {})];
   if (amounts.some((n) => n !== undefined && (!Number.isFinite(n) || n < 0))) return 'amounts must be zero or more';
   if ((req.cash ?? 0) > from.cash) return `only $${from.cash} available`;
   if ((req.grenades ?? 0) > from.grenades) return 'not enough grenades';
@@ -215,6 +218,7 @@ function holds(from: Inventory, req: Partial<Inventory>): string | null {
   if ((req.medkits ?? 0) > from.medkits) return 'not enough medkits';
   if ((req.grapples ?? 0) > (from.grapples ?? 0)) return 'not enough grappling hooks';
   if ((req.traps ?? 0) > from.traps) return 'not enough traps';
+  if ((req.turrets ?? 0) > (from.turrets ?? 0)) return 'not enough turrets';
   if ((req.smokes ?? 0) > (from.smokes ?? 0)) return 'not enough smoke grenades';
   if ((req.flashes ?? 0) > (from.flashes ?? 0)) return 'not enough flashbangs';
   for (const [k, n] of Object.entries(req.pieces ?? {})) if ((n ?? 0) > (from.pieces[k as PieceKind] ?? 0)) return `not enough ${k}`;
@@ -236,6 +240,7 @@ function move(from: Inventory, to: Inventory, req: Partial<Inventory>) {
   from.medkits -= moved.medkits;
   if (req.grapples) { setGrapples(moved, req.grapples); setGrapples(from, (from.grapples ?? 0) - req.grapples); }
   from.traps -= moved.traps;
+  if (req.turrets) { setTurrets(moved, req.turrets); setTurrets(from, (from.turrets ?? 0) - req.turrets); }
   for (const k of ['smoke', 'flash'] as const) {
     const n = k === 'smoke' ? req.smokes ?? 0 : req.flashes ?? 0;
     if (n) { setUtil(moved, k, n); setUtil(from, k, utilCount(from, k) - n); }
@@ -285,6 +290,7 @@ function kindsIn(req: Partial<Inventory>): HotbarItem[] {
   if (req.medkits) out.push('medkit');
   if (req.grapples) out.push('grapple');
   if (req.traps) out.push('trap');
+  if (req.turrets) out.push('turret');
   if (req.smokes) out.push('smoke');
   if (req.flashes) out.push('flash');
   for (const [k, n] of Object.entries(req.potions ?? {})) if (n && isHotbarItem(k)) out.push(k);
@@ -308,6 +314,7 @@ export function mergeInventory(into: Inventory, from: Inventory): void {
   into.medkits += from.medkits;
   if (from.grapples) setGrapples(into, (into.grapples ?? 0) + from.grapples);
   into.traps += from.traps ?? 0;
+  if (from.turrets) setTurrets(into, (into.turrets ?? 0) + from.turrets);
   if (from.smokes) setUtil(into, 'smoke', utilCount(into, 'smoke') + from.smokes);
   if (from.flashes) setUtil(into, 'flash', utilCount(into, 'flash') + from.flashes);
   for (const [k, n] of Object.entries(from.potions ?? {})) {

@@ -1,7 +1,8 @@
 import type { CenterIsland, DockDef, IslandLayout, StaticBox } from '../map';
 import type { Placement } from '../building';
-import type { PieceKind, PieceState, PlayerState, SmokeCloud, StormSnap, TrapNet, TrapRequest, Vec3 } from '../types';
+import type { PieceKind, PieceState, PlayerState, SmokeCloud, StormSnap, TrapNet, TrapRequest, TurretNet, TurretRequest, Vec3 } from '../types';
 import type { TrapPlacement } from '../traps';
+import type { TurretPlacement } from '../turrets';
 
 /** Public status of every other player (what a human would know from the HUD). */
 export type OtherStatus = {
@@ -121,4 +122,8 @@ export type BotView = {
   traps?: TrapNet[];
   /** Would this spike trap go here for this bot right now (from `from`, default where it stands)? Absent in hand-made test views. */
   canTrap?(req: TrapRequest, from?: Vec3): TrapPlacement;
+  /** Sentry turrets within sight range (TurretNet; hp rounded up). Absent in hand-made test views. */
+  turrets?: TurretNet[];
+  /** Would a turret go here (on this bot's own island)? `from`: where the bot would stand (default: here). */
+  canTurret?(req: TurretRequest, from?: Vec3): TurretPlacement;
 };
