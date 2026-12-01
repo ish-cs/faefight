@@ -139,10 +139,10 @@ test('shop v2: tabs, tile states, hotkeys, quick strip, BUY ×N, re-buy, opens o
     await page.setViewportSize(vp);
     await page.waitForTimeout(200);
     const fit = await page.evaluate(() => {
-      const s = document.querySelector('.shop2') as HTMLElement, r = document.querySelector('.hud .panel')!.getBoundingClientRect();
-      return { scroll: s.scrollHeight - s.clientHeight, inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight };
+      const r = document.querySelector('.hud .panel')!.getBoundingClientRect(), f = document.querySelector('.sh-foot')!.getBoundingClientRect();
+      return { footInPanel: f.bottom <= r.bottom + 1, inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight };
     });
-    expect(fit, `${vp.width}x${vp.height}`).toEqual({ scroll: 0, inside: true });
+    expect(fit, `${vp.width}x${vp.height}`).toEqual({ footInPanel: true, inside: true });
   }
   await page.keyboard.press('Escape');
 

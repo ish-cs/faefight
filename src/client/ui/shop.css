@@ -7,11 +7,11 @@
 .hud .panel[data-kind="shop"] {
   --tile: clamp(78px, min(calc((min(96vw, 1260px) - 470px) / 4.2), calc((100vh - 300px) / 3.15)), 188px);
   --rc: #8a96a3; --rg: rgba(138, 150, 163, 0.15);
-  width: auto; max-width: calc(100vw - 24px); max-height: calc(100vh - 24px); top: 50%; padding: 0; overflow: visible;
+  width: auto; max-width: calc(100vw - 24px); max-height: calc(100vh - 24px) !important; top: 50% !important; padding: 0; overflow: visible;
   background: linear-gradient(180deg, rgba(31, 42, 54, 0.97), rgba(24, 34, 45, 0.98)); border: 1px solid #2e3b49; border-radius: 0;
 }
 .hud .panel[data-kind="shop"]::before { height: 9px; background: repeating-linear-gradient(45deg, var(--c-yellow) 0 15px, #141c25 15px 30px); }
-.shop2 { position: relative; display: flex; flex-direction: column; max-height: calc(100vh - 24px); overflow: auto; }
+.shop2 { position: relative; display: flex; flex-direction: column; }
 .shop2 .sh-brackets { position: absolute; inset: -7px; pointer-events: none; --b: 3px; --l: 22px; --bc: var(--c-orange);
   background:
     linear-gradient(var(--bc), var(--bc)) top left / var(--l) var(--b), linear-gradient(var(--bc), var(--bc)) top left / var(--b) var(--l),
@@ -114,8 +114,8 @@
 .shop2 .sh-buyn[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
 
 /* ---- footer: hotkeys · quick strip · R re-buy ---- */
-.shop2 .sh-foot { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 0 28px 16px; }
-.shop2 .sh-hint { flex: 1 1 280px; color: #6c7a89; font: 700 12px/1.6 var(--ff-display); letter-spacing: 0.16em; text-transform: uppercase; }
+.shop2 .sh-foot { display: flex; align-items: center; gap: 14px; padding: 0 28px 16px; }
+.shop2 .sh-hint { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #6c7a89; font: 700 12px/1.6 var(--ff-display); letter-spacing: 0.16em; text-transform: uppercase; }
 .shop2 .sh-hint b { color: #c9d3dd; border: 1px solid #3c4b5c; padding: 0 5px; font-weight: 700; margin: 0 2px; }
 .shop2 .sh-quick { display: flex; align-items: center; gap: 6px; }
 .shop2 .sh-quick-label { font: 700 11px var(--ff-display); letter-spacing: 0.2em; text-transform: uppercase; color: #6c7a89; }
