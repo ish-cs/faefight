@@ -86,6 +86,9 @@ const GPU_TIMING = typeof location !== 'undefined' && new URLSearchParams(locati
 
 type Fx = { mesh: THREE.Mesh; mat: THREE.MeshBasicNodeMaterial; born: number; life: number; grow?: number };
 
+/** Cluster maps: enemies farther than this (m, unzoomed) are drawn as stand-ins; your own cluster is within it. */
+const FAR_PLAYER_M = 150;
+
 export class Renderer {
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(70, 1, 0.05, 3000);
@@ -261,6 +264,8 @@ export class Renderer {
   async setMap(def: MapDef, humanId: number, onStep?: () => void) {
     this.map = def.islands;
     this.bodyFx.setMap(def.islands);
+    // Past 10 players (cluster maps): enemies beyond FAR_PLAYER_M are stand-in figures (characters/avatar.ts farM).
+    this.characters.farM = def.islands.length > 10 ? FAR_PLAYER_M : Infinity;
     this.humanId = humanId;
     setIslandPalette(def.colors);
     this.world.detailFocus = Math.max(0, Math.min(def.islands.length - 1, humanId - 1));

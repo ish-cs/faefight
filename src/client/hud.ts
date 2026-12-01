@@ -1,7 +1,7 @@
 import { CHARGE, ECONOMY, FLASH, GENERATOR_MAX_LEVEL, GRAPPLE, GRENADE, HEAD, SMOKE, LIFECYCLE, MEDKIT, PIECES, POTIONS, SHIELD_MAX, TRAP, WEAPONS } from '../sim/constants';
 import { elimView } from './elimBanner';
 import { ammoPerBox, ammoPrice, ammoTarget, generatorSpec, genUpgradePrice, isHomeOnly, lockItem, lockPrice, lockedGunOf } from '../sim/economy';
-import { grappleRange, type CenterIsland, type IslandLayout } from '../sim/map';
+import { clusterOf, grappleRange, type CenterIsland, type IslandLayout } from '../sim/map';
 import { localStorm } from '../sim/storm';
 import { HOTBAR_SIZE, POTION_KINDS, canAdd, countOf, isGunItem, isHotbarItem, isPieceItem, isPotionItem } from '../sim/hotbar';
 import type { BotBrainInfo, GunKind, HotbarItem, Inventory, MatchEvent, PieceKind, PlayerState, ShopItem, Snapshot, VaultAction, WeaponKind } from '../sim/types';
@@ -135,6 +135,8 @@ const setScale = (e: HTMLElement, k: number) => {
  */
 const chips = new WeakMap<HTMLElement, { k: number; from: number; until: number }>();
 const CHIP_MS = 950, CHIP_HOLD = 0.45;
+/** Maps up to this many islands show a seal chip for every island (≤10 players: one cluster). */
+const CHIP_ALL_MAX = 10;
 const REDUCED_MOTION = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const setChip = (e: HTMLElement, k: number) => {
   const c = chips.get(e);
@@ -209,6 +211,10 @@ export class Hud {
   private centerIsland: CenterIsland | null = null;
   /** Every centre island (many-cluster maps: one per cluster; else just centerIsland). */
   private centers: CenterIsland[] = [];
+  /** The island each seal chip stands for: every island up to CHIP_ALL_MAX, else your own cluster's. */
+  private chipIslands: number[] = [];
+  /** Many-cluster maps: one more chip counting the islands still in the match. */
+  private aliveChip: HTMLElement | null = null;
   /** When sudden death starts this match (the host's setting, from MapDef.settings). */
   suddenDeathAt: number = LIFECYCLE.suddenDeathAt;
   /** Host's generator speed multiplier (shop label shows the real rate). */
@@ -379,13 +385,20 @@ export class Hud {
     this.centers = Array.isArray(center) ? center : center ? [center] : [];
     this.centerIsland = this.centers[0] ?? null;
     this.humanId = humanId;
-    this.seals.replaceChildren(...map.map((isl) => {
+    // Up to CHIP_ALL_MAX islands a chip each (today's row); past that, a chip per island of your own cluster (8-10, the
+    // ones you fight first; cluster 0 when watching) plus one ALIVE count for the whole map.
+    const mine = map.find((isl) => isl.index === humanIsland);
+    const shown = map.length <= CHIP_ALL_MAX ? map : map.filter((isl) => clusterOf(isl) === (mine ? clusterOf(mine) : 0));
+    this.chipIslands = shown.map((isl) => isl.index);
+    this.aliveChip = map.length <= CHIP_ALL_MAX ? null : el('div', 'seal-chip alive-count');
+    if (this.aliveChip) { this.aliveChip.dataset.testid = 'alive-count'; this.aliveChip.append(el('span', 'name', 'ALIVE'), el('span', 'state', `${map.length}/${map.length}`)); }
+    this.seals.replaceChildren(...shown.map((isl) => {
       const chip = el('div', 'seal-chip');
       const dot = el('span', 'dot');
       dot.style.background = hex(islandColor(isl.index));
       chip.append(dot, el('span', 'name', isl.index === humanIsland ? 'You' : islandName(isl.index)), el('span', 'state', 'OPEN'));
       return chip;
-    }));
+    }), ...(this.aliveChip ? [this.aliveChip] : []));
   }
 
   private buildHotbar() {
@@ -867,16 +880,22 @@ export class Hud {
     this.stormWarn.style.display = performance.now() < this.stormWarnUntil ? 'flex' : 'none';
     if (this.elimBannerUntil && performance.now() >= this.elimBannerUntil) { this.elimBannerUntil = 0; this.elimBanner.style.display = 'none'; }
 
-    Array.from(this.seals.children).forEach((chip, i) => {
+    const owners = new Map<number, Snapshot['players'][number]>();
+    let alive = 0;
+    for (const p of snap.players) { if (!owners.has(p.island)) owners.set(p.island, p); if (!p.eliminated) alive++; }
+    const chips = this.seals.children;
+    this.chipIslands.forEach((i, k) => {
+      const chip = chips[k] as HTMLElement;
       const sealed = !!snap.sealed[i];
-      const out = !!snap.players.find((p) => p.island === i)?.eliminated;
+      const out = !!owners.get(i)?.eliminated;
       chip.classList.toggle('sealed', sealed && !out);
       chip.classList.toggle('out', out);
       setText(chip.querySelector('.state') as HTMLElement, chipState(sealed, out));
       // Other islands are labelled with their owner's name (a leaver's seat stays theirs, now bot-run).
-      const owner = i === myIsland ? null : snap.players.find((p) => p.island === i);
+      const owner = i === myIsland ? null : owners.get(i);
       if (owner) setText(chip.querySelector('.name') as HTMLElement, owner.name);
     });
+    if (this.aliveChip) setText(this.aliveChip.querySelector('.state') as HTMLElement, `${alive}/${this.map.length}`);
   }
 
   private showEnd(snap: Snapshot, end: NonNullable<ReturnType<typeof endState>>) {

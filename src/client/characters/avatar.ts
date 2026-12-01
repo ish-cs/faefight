@@ -50,6 +50,8 @@ const _sphere = new THREE.Sphere();
 const _proj = new THREE.Matrix4();
 const _up = new THREE.Vector3(0, 1, 0);
 const _dir = new THREE.Vector3();
+const _impM = new THREE.Matrix4(), _impQ = new THREE.Quaternion(), _impC = new THREE.Color(), _one = new THREE.Vector3(1, 1, 1);
+const TAN_35 = Math.tan(THREE.MathUtils.degToRad(35));
 
 /**
  * Level of detail. Each body is ONE skinned draw (all parts merged, see body.ts) in three detail levels (BODY_LOD).
@@ -288,6 +290,8 @@ export class Avatar {
   /** LOD inputs for the next update(): set by CharacterSystem from the camera each frame. */
   lodOnScreen = true;
   lodDist = 0;
+  /** Drawn as a stand-in figure this frame (CharacterSystem.farM): the avatar itself is hidden, its hitbox still aimable. */
+  far = false;
   private animSkipped = 0;
   private animFrame = 0;
 
@@ -689,6 +693,24 @@ export class Avatar {
   }
   private chest: THREE.Bone | undefined;
 
+  /**
+   * Big maps, a living player far away: hide the avatar (CharacterSystem draws a stand-in), keep the group where they
+   * are (the hitbox stays aimable, gun points stay roughly right). No animation, no tags; the death bookkeeping is
+   * reset so coming back into range never replays a stale death.
+   */
+  setFar(pos: THREE.Vector3, yaw: number) {
+    this.far = true;
+    if (this.ragdoll) this.endRagdoll();
+    this.group.visible = false;
+    this.wasShown = false;
+    this.alive = this.wasAlive = true;
+    this.diedAt = -1;
+    this.lastPos.copy(pos);
+    this.group.position.copy(pos);
+    this.group.rotation.y = yaw;
+    this.animSkipped = 0;
+  }
+
   /** Forget the cached LOD / shadow tier: the next update re-applies them to the meshes. */
   relod() { this.lod = -1; this.shadowTier = -1; }
 
@@ -764,6 +786,13 @@ export class CharacterSystem {
   hiddenId = -1;
   /** The view camera, for LOD (distance shadows, culling-aware animation). */
   camera: THREE.Camera | null = null;
+  /**
+   * Big maps (render.ts sets it past 10 players): a living enemy farther than this (m at the 70° view, farther when
+   * zoomed in) is drawn as one instance of a shared stand-in figure in their colour: no skinned body, animation, gun,
+   * tags or shadow. Infinity (≤10 players): never.
+   */
+  farM = Infinity;
+  private impostors: THREE.InstancedMesh | null = null;
   private frustum = new THREE.Frustum();
   /** Resolves once the models are in (or failed — then the capsule fallback is used). */
   readonly ready: Promise<void>;
@@ -864,6 +893,10 @@ export class CharacterSystem {
     }
     const simNow = simTime + Math.min(0.1, (now - this.snapAt) / 1000);
     const myTeam = players.find((p) => p.id === humanId)?.team;
+    // Zoom (scope / ADS narrows the fov): the stand-in distance grows with it, so a scoped target keeps its body.
+    const fov = cam && (cam as THREE.PerspectiveCamera).isPerspectiveCamera ? (cam as THREE.PerspectiveCamera).fov : 70;
+    const farAt = this.farM * (TAN_35 / Math.tan(THREE.MathUtils.degToRad(fov) / 2));
+    let nFar = 0;
     for (const p of players) {
       // Not perceivable (interest management): keep the avatar, just don't show it — rebuilding a skinned
       // model each time someone steps round a corner is a frame hitch.
@@ -884,7 +917,13 @@ export class CharacterSystem {
         _sphere.center.set(pos.x, pos.y + 0.9, pos.z);
         _sphere.radius = CHAR_LOD.cullRadius + CHAR_LOD.shadowRadius;
         a.lodOnScreen = this.frustum.intersectsSphere(_sphere);
+        if (p.alive && p.id !== humanId && !shown && a.lodDist > farAt && !(myTeam !== undefined && p.team === myTeam)) {
+          a.setFar(m.pos, m.yaw);
+          if (a.lodOnScreen) this.placeImpostor(nFar++, m.pos, m.yaw, this.colorFor(p.island));
+          continue;
+        }
       }
+      a.far = false;
       a.update({
         pos: m.pos, vel: m.vel, yaw: p.id === humanId ? localYaw : m.yaw, pitch: m.pitch, alive: p.alive, equipped: p.equipped, held: p.hotbar?.[p.selected] ?? p.held ?? null,
         blinkHidden: simTime < p.invulnUntil && Math.floor(now / 120) % 2 === 0, shield: p.shield ?? 0,
@@ -900,8 +939,36 @@ export class CharacterSystem {
       if (p.alive && p.id !== humanId && this.tagsHiddenBy?.(m.pos)) a.hideTags();
       if (p.id === this.hiddenId) a.group.visible = false;
     }
+    if (this.impostors && this.impostors.count !== nFar) this.impostors.count = nFar;
+    if (this.impostors && nFar) {
+      this.impostors.instanceMatrix.needsUpdate = true;
+      if (this.impostors.instanceColor) this.impostors.instanceColor.needsUpdate = true;
+    }
     if (this.avatars.size > players.length)
       for (const [id, a] of this.avatars) if (!players.some((p) => p.id === id)) { a.dispose(); this.avatars.delete(id); }
+  }
+
+  /** Stand-in i at (pos, yaw) in `color`: a low-poly capsule figure (one draw for all of them, no shadow). */
+  private placeImpostor(i: number, pos: THREE.Vector3, yaw: number, color: number) {
+    let im = this.impostors;
+    if (!im || i >= im.instanceMatrix.count) {
+      const cap = Math.max(64, (im?.instanceMatrix.count ?? 0) * 2);
+      const r = PLAYER.radius;
+      const geo = new THREE.CapsuleGeometry(r, PLAYER.height - 2 * r, 2, 6).translate(0, PLAYER.height / 2, 0);
+      const next = new THREE.InstancedMesh(geo, new THREE.MeshStandardNodeMaterial({ roughness: 0.7 }), cap);
+      next.name = 'farPlayers';
+      next.castShadow = false;
+      next.frustumCulled = false; // instances spread over the whole map; the loop only places on-screen ones
+      next.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      if (im) {
+        for (let k = 0; k < i; k++) { im.getMatrixAt(k, _impM); next.setMatrixAt(k, _impM); im.getColorAt(k, _impC); next.setColorAt(k, _impC); }
+        this.scene.remove(im); im.geometry.dispose(); (im.material as THREE.Material).dispose(); im.dispose();
+      }
+      this.scene.add(next);
+      this.impostors = im = next;
+    }
+    im.setMatrixAt(i, _impM.compose(pos, _impQ.setFromAxisAngle(_up, yaw), _one));
+    im.setColorAt(i, _impC.setHex(color));
   }
 
   /** Sudden-death reveal: ids whose outline is on (debug / e2e). */
@@ -915,7 +982,7 @@ export class CharacterSystem {
   }
 
   aimTargets(humanId: number, out: THREE.Object3D[]) {
-    for (const [id, a] of this.avatars) if (id !== humanId && a.alive && a.group.visible) out.push(a.hitbox);
+    for (const [id, a] of this.avatars) if (id !== humanId && a.alive && (a.group.visible || a.far)) out.push(a.hitbox);
   }
 }
 
