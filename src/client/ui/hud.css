@@ -424,3 +424,11 @@
   .hud .panel.open, .hud .feed-item, .hud .sealed-banner, .hud .hp.low .hp-text::before { animation: none; }
   .hud .hotbar, .hud .stamina { transition: none; }
 }
+/* FPS cap reason beside the counter (menu / unfocused / browser throttle) */
+.hud .fps .fps-tag { margin-left: 6px; font-family: var(--ff-body); font-weight: 700; font-size: 11px; letter-spacing: 0.02em; color: var(--gold); }
+/* Browser frame-rate throttle hint (fpsHint.ts): above the pause menu so it can be dismissed there */
+.fps-hint { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 1001; width: min(440px, calc(100vw - 32px)); padding: 12px 40px 12px 14px;
+  font-family: var(--ff-body); font-size: 14px; line-height: 1.35; color: var(--c-text); background: var(--plate-strong); border-left: 3px solid var(--gold); border-radius: var(--r-sm); pointer-events: auto; }
+.fps-hint b { display: block; margin-bottom: 4px; font-family: var(--ff-display); font-weight: 800; font-size: 15px; letter-spacing: 0.04em; color: var(--gold); }
+.fps-hint button { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--c-text-dim); font-size: 18px; cursor: pointer; }
+.fps-hint button:hover { color: var(--c-text); background: rgba(255, 255, 255, 0.08); }

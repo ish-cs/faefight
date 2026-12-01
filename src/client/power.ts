@@ -78,6 +78,9 @@ export class PowerState {
     this.ema = this.ema === 0 ? ms : this.ema + (ms - this.ema) * k;
     this.workEma = this.workEma === 0 ? workMs : this.workEma + (workMs - this.workEma) * k;
     this.sinceExit += dt;
+    // on battery the battery reason owns the saver: a slow-frames saver left over from before unplugging would
+    // otherwise never leave (its exit is not evaluated here) and pin a max frame cap at 60 (cap())
+    if (this.mode === 'auto' && this.onBattery === true && this.slow) { this.slow = false; this.sinceExit = 0; }
     if (this.mode !== 'auto' || this.onBattery === true) { this.overT = this.underT = 0; return false; }
     if (!this.slow) {
       this.overT = this.ema > budget * POWER.slowFrac ? this.overT + dt : 0;
@@ -125,6 +128,27 @@ export class PowerState {
   }
 
   info() { return { mode: this.mode, onBattery: this.onBattery, saver: this.saver, reason: this.reason, emaMs: +this.ema.toFixed(2), workMs: +this.workEma.toFixed(2) }; }
+}
+
+/**
+ * Window focus for the idle frame cap. Events alone can stick: a `blur` without a matching `focus` (DevTools,
+ * fullscreen / Space switches, pointer-lock prompts) would hold the game at idleCapHz while the player plays. Any
+ * keyboard / pointer input, or pointer lock taken, proves the window has focus again.
+ */
+export class WindowFocus {
+  focused = true;
+  blur() { this.focused = false; }
+  focus() { this.focused = true; }
+  /** keydown / pointerdown / pointer lock acquired */
+  input() { this.focused = true; }
+}
+
+/** The small tag beside the FPS counter saying why frames are capped at 30 (null: not capped). */
+export function fpsCapTag(s: { menu: boolean; focused: boolean; throttled: boolean }): string | null {
+  if (s.menu) return `menu · ${POWER.idleCapHz} fps cap`;
+  if (!s.focused) return `unfocused · ${POWER.idleCapHz} fps cap`;
+  if (s.throttled) return 'browser · 30 fps cap';
+  return null;
 }
 
 /** Battery Status API (Chromium): calls `on(discharging)` now and on every change; no-op where unsupported. */

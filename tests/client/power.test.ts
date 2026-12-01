@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { POWER, PowerState, SAVER_TRIM } from '../../src/client/power';
+import { POWER, PowerState, SAVER_TRIM, WindowFocus, fpsCapTag } from '../../src/client/power';
 import { FULL_KNOBS } from '../../src/client/governor';
 
 /** a frame too slow for 60 (< 50 fps) */
@@ -128,5 +128,48 @@ describe('PowerState', () => {
     expect(t).toEqual({ ao: SAVER_TRIM.ao, shadowScale: 1, grass: SAVER_TRIM.grass, lodBias: SAVER_TRIM.lodBias, res: SAVER_TRIM.resMax });
     const deeper = p.trim({ ao: 2, shadowScale: 0.5, grass: 0.5, lodBias: 0.7, res: 0.6 });
     expect(deeper).toEqual({ ao: 2, shadowScale: 0.5, grass: 0.5, lodBias: 0.7, res: 0.6 });
+  });
+});
+
+describe('fps30 (battery 30 fps diagnosis)', () => {
+  it('a slow-frames saver left on when unplugged hands over to battery: a max frame cap is kept, not pinned at 60', () => {
+    const p = new PowerState();
+    run(p, POWER.slowSec + 2, SLOW, 15);
+    expect(p.reason).toBe('slow frames');
+    p.onBattery = true;
+    p.frame(8.3, 4);
+    expect(p.saver).toBe(true);
+    expect(p.reason).toBe('battery');
+    expect(p.cap(120, false)).toBe(120);
+    expect(p.cap(0, false)).toBe(0);
+    // plugged back in: no leftover slow state, full again
+    p.onBattery = false;
+    expect(p.saver).toBe(false);
+  });
+
+  it('auto on battery, frame cap 120, playing (not idle): cap stays 120; only menus / unfocused drop to 30', () => {
+    const p = new PowerState();
+    p.onBattery = true;
+    run(p, 10, 8.3, 4);
+    expect(p.cap(120, false)).toBe(120);
+    expect(p.cap(120, true)).toBe(30);
+  });
+
+  it('WindowFocus: a blur without a matching focus event is undone by input', () => {
+    const f = new WindowFocus();
+    expect(f.focused).toBe(true);
+    f.blur();
+    expect(f.focused).toBe(false);
+    f.input();
+    expect(f.focused).toBe(true);
+    f.blur(); f.focus();
+    expect(f.focused).toBe(true);
+  });
+
+  it('fps cap tag: menu, unfocused, browser throttle, else none', () => {
+    expect(fpsCapTag({ menu: true, focused: true, throttled: false })).toBe('menu · 30 fps cap');
+    expect(fpsCapTag({ menu: false, focused: false, throttled: false })).toBe('unfocused · 30 fps cap');
+    expect(fpsCapTag({ menu: false, focused: true, throttled: true })).toBe('browser · 30 fps cap');
+    expect(fpsCapTag({ menu: false, focused: true, throttled: false })).toBeNull();
   });
 });

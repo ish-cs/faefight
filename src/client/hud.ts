@@ -292,6 +292,9 @@ export class Hud {
   private damage = el('div', 'damage-flash');
   private endScreen = el('div', 'end-screen');
   private fps = el('div', 'fps');
+  private fpsNum = el('span', 'fps-num');
+  /** why frames are capped at 30 (menu / unfocused / browser throttle), beside the counter */
+  private fpsTag = el('span', 'fps-tag');
   /** Shift+F3 perf detail under the counter (frame/GPU ms, draw calls, triangles, governor rung). */
   private fpsDetail = el('div', 'fps-detail');
   private stamina = el('div', 'stamina');
@@ -351,6 +354,9 @@ export class Hud {
     this.chargeRing.dataset.testid = 'charge-ring';
     this.chargeRing.style.display = 'none';
     this.fps.dataset.testid = 'fps';
+    this.fpsTag.dataset.testid = 'fps-tag';
+    this.fpsTag.style.display = 'none';
+    this.fps.append(this.fpsNum, this.fpsTag);
     this.fpsDetail.dataset.testid = 'fps-detail';
     this.fpsDetail.style.display = 'none';
     this.scope.dataset.testid = 'scope';
@@ -611,7 +617,13 @@ export class Hud {
   }
 
   setFps(n: number) {
-    setText(this.fps, `${Math.round(n)} fps`);
+    setText(this.fpsNum, `${Math.round(n)} fps`);
+  }
+
+  /** Cap reason beside the FPS counter (null hides it). */
+  setFpsTag(tag: string | null) {
+    this.fpsTag.style.display = tag ? '' : 'none';
+    if (tag) setText(this.fpsTag, tag);
   }
 
   /** Perf detail lines (null hides them). */
