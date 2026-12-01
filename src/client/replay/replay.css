@@ -44,4 +44,6 @@
 }
 
 /* Watching a replay: keep the match timer, kill feed and FPS; the recorder's own HUD would mislead. */
-.replay-mode .hud > :not(.tc):not(.killfeed):not(.fps) { display: none !important; }
+.replay-mode .hud > :not(.tc):not(.tr):not(.killfeed):not(.fps) { display: none !important; }
+/* Kill feed and FPS sit in the top-right column (.tr) since the minimap: keep those two, hide the rest of it. */
+.replay-mode .hud .tr > :not(.killfeed):not(.fps) { display: none !important; }
