@@ -1729,6 +1729,7 @@ export class Bot {
       stashCharge: !c.view.suddenDeath && this.stashBuy(c.me, 'charge'),
       // ...and the medkit to keep beside it (VaultParams.stashMed), bought with it: the hotbar keeps its own heal.
       stashMed: !c.view.suddenDeath && !this.stormPrep(c.view) && this.stashBuy(c.me, 'medkit'),
+      stashFirst: this.P.vault.stashJudge[this.difficulty],
       traps: total >= this.P.trap.rich && !c.danger ? Math.max(0, this.P.trap.carry[this.difficulty] - this.myTraps(c.view).length) : 0,
       steel: skilled && total >= this.P.drive.steelRich,
       hardKit: this.P.drive.hardKit[this.difficulty],
@@ -2838,11 +2839,11 @@ export class Bot {
     return out.charges || out.medkits ? out : null;
   }
 
-  /** Buy a charge (or a medkit) to keep in the vault: stashing is on, none stored, and funds (carried + banked) reach stashAt. */
+  /** Buy a charge (or a medkit) to keep in the vault: stashing is on and none stored (plans.ts buys it from the surplus after this trip's needs). */
   private stashBuy(me: PlayerState, kind: 'charge' | 'medkit'): boolean {
     const stored = kind === 'charge' ? me.vault.charges : me.vault.medkits;
     if (kind === 'medkit' && !this.stashMedUseful(me)) return false;
-    return stored === 0 && me.inv.cash + me.vault.cash >= this.P.vault.stashAt[this.difficulty] && this.stashOn(me, kind);
+    return stored === 0 && this.stashOn(me, kind);
   }
 
   /**

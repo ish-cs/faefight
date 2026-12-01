@@ -74,6 +74,8 @@ export type Needs = {
   stashCharge?: boolean;
   /** One more medkit (beyond the one carried) to store in the vault beside the stash charge. */
   stashMed?: boolean;
+  /** A good judge of its needs (VaultParams.stashJudge): stashes the surplus right after this trip's needs, not after its wants too. */
+  stashFirst?: boolean;
   /** Smoke grenades / flashbangs to carry (bots/utilParams.ts). */
   smokes?: number; flashes?: number;
   /** Heals to carry (medkits + heal potions; HealParams stock). */
@@ -131,11 +133,6 @@ export type ShopStyle = {
 };
 export const PLAIN_STYLE: ShopStyle = { upgradeFirst: false, longGun: false, closeGun: false, metal: false, steel: false, coverWood: 0 };
 
-/** Decks of a crossing kept spare before the stash charge (a longer bridge's bulk comes after it). */
-const STASH_DECKS = 8;
-/** Extra surplus (share of the charge's price) a tier wants spare before it stashes one: weaker players hold cash tighter. */
-const STASH_SLACK: Record<Difficulty, number> = { easy: 0.6, medium: 0.3, hard: 0, pro: 0 };
-
 /** Next thing worth buying right now (null = nothing, or saving up for the top priority). */
 export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficulty, style: ShopStyle = PLAIN_STYLE): ShopItem | null {
   const inv = p.inv, cash = inv.cash;
@@ -166,21 +163,20 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   // A ramp in the pocket for fights (skilled players): cheap, never saved up for.
   for (const [k, n] of Object.entries(needs.combatKit ?? {}) as [PieceKind, number][])
     if ((inv.pieces[k] ?? 0) < n && room(k) && cash >= PIECES[k].price) return k;
-  // A charge to keep in the vault for a trapped respawn (VaultParams.stashCharge: needs.stashCharge is on only once
-  // funds reach stashAt): before a turtle's building pieces and a long bridge's decks, never saved up for (it leaves the
-  // hotbar again at the vault). Replay 7430d6: turtles bought metal / scaffolds every visit and a bot wanting 28 decks
-  // never had $250 + their price spare: no bot stored one in 730 s. Only a short crossing's decks (STASH_DECKS) stay
-  // spare, and the first heal and a wanted first smoke (cheap) come just before it, the cash covering them too
-  // (the charge displaced the smoke: botUtility seeds 1-16; a turtle buys no utility before its pieces).
+  // The vault stash (VaultParams.stashCharge / stashMed): an intelligent player buys what this trip needs, then stashes
+  // what's left over (user, 2026-11-30: no fixed $ sum). The needs: ammo for a gun running low, the first heal, a wanted
+  // first smoke, the rest of the seal kit, the crossing's decks. A good judge of them (needs.stashFirst,
+  // VaultParams.stashJudge) stashes the surplus here, before a turtle's building pieces and the extras; a weaker one
+  // counts its wants as needs too and stashes only after them (below). Never saved up for: it leaves the hotbar again at
+  // the vault. (Replay 7430d6: turtles bought metal / scaffolds every visit and no bot stored a charge in 730 s; mixed
+  // x120: a charge ahead of the kit and smoke cost decided games 54 -> 36-44, so the needs always come first.)
   const heals = inv.medkits + (inv.potions.healPotion ?? 0);
   const deckCost = Math.max(0, needs.scaffolds + (needs.build?.scaffold ?? 0) - (inv.pieces.scaffold ?? 0)) * PIECES.scaffold.price;
   // (Not while a wanted rifle is still to buy: that cash is the rifle's, for the smoke / flash rules below too.)
   const rifleFirst = (!!needs.rifle || !!needs.rifleSlot) && !inv.weapons.rifle;
-  // Spend when rich, not early: the charge only out of the surplus over what this trip still needs (first heal, first
-  // smoke, the rest of the seal kit, a short crossing's decks), so the essentials keep their r3 order (mixed x120: a
-  // charge ahead of the kit and smoke cost decided games 54 -> 36-44 and a 460 s freeze). Weaker tiers want a fatter
-  // surplus (STASH_SLACK). Short of it: the usual order below, the charge on a later, richer visit.
-  if (needs.stashCharge && inv.charges === 0 && room('charge')) {
+  const stashCharge = !!needs.stashCharge && inv.charges === 0 && room('charge');
+  const stashMed = !!needs.stashMed && heals > 0 && inv.medkits < 2 && room('medkit');
+  if (needs.stashFirst && (stashCharge || stashMed)) {
     const healFirst = heals === 0 && (needs.medkits ?? 0) > 0 && room('medkit');
     // (The smoke's price stays spare for a turtle / a rifle saver too, who buy it later: seed 12, a turtle PRO's charge
     // took the cash its smoke would have had after the kit.)
@@ -189,10 +185,12 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
     const kitShort = Math.max(0, needs.kit - (sealKit(inv) - reservedBagPlugs(inv, needs)));
     const kitPiece: PieceKind = style.steel || needs.steel ? 'steel'
       : difficulty !== 'easy' || style.metal ? 'metal' : 'wood';
-    const reserve = (healFirst ? MEDKIT.price : 0) + (smokeWant ? SMOKE.price : 0) + kitShort * PIECES[kitPiece].price
-      + Math.min(deckCost, STASH_DECKS * PIECES.scaffold.price);
-    if (cash - reserve >= CHARGE.price * (1 + STASH_SLACK[difficulty]))
-      return healFirst ? 'medkit' : smokeFirst ? 'smoke' : 'charge';
+    const ammoShort = (eq && eq.mag + eq.spare < WEAPONS[p.equipped].mag ? ammoPrice(p.equipped) : 0) + (dryGun(p, needs) ? ammoPrice('sniper') : 0);
+    const spare = cash - ammoShort - (healFirst ? MEDKIT.price : 0) - (smokeWant ? SMOKE.price : 0) - kitShort * PIECES[kitPiece].price - deckCost;
+    // The charge first, the medkit beside it once the charge is in hand (or not wanted); the first heal and smoke are
+    // bought on the same visit, just before it.
+    const item: ShopItem | null = stashCharge ? (spare >= CHARGE.price ? 'charge' : null) : spare >= MEDKIT.price ? 'medkit' : null;
+    if (item) return healFirst ? 'medkit' : smokeFirst ? 'smoke' : item;
   }
   if (style.buildFirst) { const b = buildPurchase(inv, needs, room); if (b) return cash >= PIECES[b].price ? b : null; }
   // The first heal before bridging gear when the cash covers the decks too (it never holds up a crossing).
@@ -201,8 +199,6 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   if ((inv.pieces.scaffold ?? 0) < needs.scaffolds + (needs.build?.scaffold ?? 0) && room('scaffold')) return cash >= PIECES.scaffold.price ? 'scaffold' : null;
   // Otherwise right after the decks (before the seal kit): a strong player never heads out without one.
   if (heals === 0 && (needs.medkits ?? 0) > 0 && room('medkit') && cash >= MEDKIT.price) return 'medkit';
-  // The medkit to store beside it (VaultParams.stashMed): bought here too, so the stash trip carries both.
-  if (needs.stashMed && heals > 0 && inv.medkits < 2 && room('medkit') && cash >= MEDKIT.price + deckCost) return 'medkit';
   // One smoke (then one flash) right after the first heal, when the decks are paid for too: cheap, never saved up for
   // (not while a wanted rifle is still to buy: that cash is the rifle's).
   if (!rifleFirst && !inv.smokes && (needs.smokes ?? 0) > 0 && room('smoke') && cash >= SMOKE.price + PIECES.wood.price + deckCost) return 'smoke';
@@ -228,6 +224,8 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   // The rest of the heal stock right after the seal kit.
   if (heals < (needs.medkits ?? 0) && room('medkit') && cash >= MEDKIT.price) return 'medkit';
   { const b = buildPurchase(inv, needs, room); if (b) return cash >= PIECES[b].price ? b : null; }
+  // A weaker judge of its needs stashes what's left once its wants are bought too (the stash medkit came with the heal stock).
+  if (!needs.stashFirst && stashCharge && cash >= CHARGE.price) return 'charge';
   const genPrice = genUpgradePrice(needs.genLevel ?? GENERATOR_MAX_LEVEL);
   if (style.invest && genPrice !== null && cash >= genPrice + WEAPONS.smg.price) return 'genUpgrade';
   if (!inv.weapons.smg && !inv.weapons.rifle && !style.longGun && !style.noSmg && room('smg') && cash >= WEAPONS.smg.price) return 'smg';

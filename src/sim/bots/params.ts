@@ -431,16 +431,20 @@ export type WeaponParams = { holdSec: number; rocketHoldSec: number; threatM: nu
  *   UPGRADE_NEAR_M (at the shop next door: buy it on the same trip, before a geared bot's seal/attack takes over).
  * - healSlot: hotbar slots of the building reserve (buildTuning.freeSlots) a medkit on the hotbar already fills.
  * - stashCharge / stashMed: chance (rolled once per life) of thinking ahead: keep one charge / one medkit stored in the
- *   vault on the bunker floor for a trapped respawn (grab the charge, blow the seal), bought once funds (carried +
- *   banked) reach stashAt; stashScore: goal score of the trip into the bunker to put it in. Every tier may; Easy
- *   rarely, Medium sometimes, Hard usually, PRO always (user, 2026-11-29).
+ *   vault on the bunker floor for a trapped respawn (grab the charge, blow the seal), bought from the cash left over
+ *   once this trip's needs are bought (no fixed sum: user, 2026-11-30); stashScore: goal score of the trip into the
+ *   bunker to put it in. Every tier may; Easy rarely, Medium sometimes, Hard usually, PRO always (user, 2026-11-29).
+ * - stashJudge: how well the tier judges what it needs (bots/plans.ts nextPurchase). A good judge stashes the surplus
+ *   right after this trip's needs (ammo, the first heal, a first smoke, the seal kit, the crossing's decks); a weaker one
+ *   counts its wants as needs too (the whole heal stock, more smoke and a flash, building pieces) and stashes only what
+ *   is left after those.
  * - grabSec: reaction time on a trapped respawn before going for the stored charge (PRO at once, Easy slow).
  */
 export type VaultParams = {
   medkits: Record<Difficulty, number>; scaffolds: Record<Difficulty, number>; keep: Record<Difficulty, number>;
   buy: Record<Difficulty, number>; carry: Record<Difficulty, number>; bankMin: number; upgradeAt: Record<Difficulty, number>; upgradeScore: number; upgradeNear: number;
   healSlot: number;
-  stashCharge: Record<Difficulty, number>; stashMed: Record<Difficulty, number>; stashAt: Record<Difficulty, number>; stashScore: number;
+  stashCharge: Record<Difficulty, number>; stashMed: Record<Difficulty, number>; stashJudge: Record<Difficulty, boolean>; stashScore: number;
   grabSec: Record<Difficulty, number>;
 };
 
@@ -705,7 +709,7 @@ export const WEAPON: WeaponParams = { holdSec: 0.6, rocketHoldSec: 2.5, threatM:
 export const VAULT: VaultParams = {
   medkits: D(0, 1, 2, 2), scaffolds: D(0, 0, 0, 0), keep: D(0, 0, 40, 40), buy: D(0, 0, 1, 1), carry: D(400, 400, 25, 25), bankMin: 80,
   upgradeAt: D(Infinity, 500, 200, 100), upgradeScore: 0.75, upgradeNear: 0.3, healSlot: 1,
-  stashCharge: D(0.15, 0.45, 0.85, 1), stashMed: D(0.1, 0.35, 0.8, 1), stashAt: D(1400, 1000, 700, 600), stashScore: 0.8,
+  stashCharge: D(0.15, 0.45, 0.85, 1), stashMed: D(0.1, 0.35, 0.8, 1), stashJudge: D(false, false, true, true), stashScore: 0.8,
   grabSec: D(2.5, 1.2, 0.4, 0),
 };
 
@@ -874,7 +878,7 @@ const RANGE_RULES: [string, [number, number]][] = [
   ['weapon.holdSec', [0, 2]], ['weapon.rocketHoldSec', [0.5, 5]], ['weapon.threatM', [4, 30]], ['weapon.hurtSec', [0, 3]], ['weapon.shotgunHyst', [0, 5]],
   ['vault.medkits.*', [0, 4]], ['vault.scaffolds.*', [0, 15]], ['vault.keep.*', [0, 150]], ['vault.buy.*', [0, 1]],
   ['vault.carry.*', [0, 400]], ['vault.bankMin', [30, 300]], ['vault.upgradeAt.*', [100, 2000]], ['vault.upgradeScore', [0.1, 1]], ['vault.upgradeNear', [0, 1]], ['vault.healSlot', [0, 1]],
-  ['vault.stashCharge.*', [0, 1]], ['vault.stashMed.*', [0, 1]], ['vault.stashAt.*', [250, 3000]], ['vault.stashScore', [0.1, 1]], ['vault.grabSec.*', [0, 5]],
+  ['vault.stashCharge.*', [0, 1]], ['vault.stashMed.*', [0, 1]], ['vault.stashScore', [0.1, 1]], ['vault.grabSec.*', [0, 5]],
   ['discipline.homeFirst.*', [0, 1]], ['discipline.debtCap', [0, 0.8]], ['discipline.debtDefend', [0.5, 1.5]], ['discipline.debtSec.*', [10, 120]], ['discipline.chargeShop.*', [0, 1.5]],
   ['discipline.bankTripAt', [200, 2000]], ['discipline.bankRisk.*', [0, 1.3]], ['discipline.sticky.*', [0, 0.4]],
   ['discipline.commitSec.*', [0, 6]], ['discipline.commitBonus', [0, 0.6]], ['discipline.sealAbortSec.*', [0, 60]], ['discipline.bridgeShort.*', [0, 10]],
