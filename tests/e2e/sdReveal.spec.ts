@@ -52,8 +52,8 @@ type Px = { red: number; box: [number, number, number, number] | null; interior:
 type Mask = { w: number; h: number; mask: string };
 
 /**
- * Screenshots A1, A2 (outline drawn) vs B1, B2 (outline off): pixels that turned the occluded-outline red in A (and
- * their box), and, over the body's interior (the reveal mask eroded by 3 px), how many pixels changed between A and B.
+ * Screenshots A1, A2 (outline drawn) vs B1, B2 (outline off): pixels next to a revealed body that turned the
+ * occluded-outline red in A (and their box), and, over the body's interior (the reveal mask eroded by 3 px), how many pixels changed between A and B.
  * A change counts only if every A/B pairing shows it: storm rain streaks (one frame each) cancel out, the outline doesn't.
  */
 const compare = (page: Page, a: Buffer[], b: Buffer[], m: Mask) => page.evaluate(async ([as, bs, m]) => {
@@ -72,17 +72,20 @@ const compare = (page: Page, a: Buffer[], b: Buffer[], m: Mask) => page.evaluate
     return d;
   };
   const isRed = (d: Uint8ClampedArray, i: number) => d[i] > 170 && d[i] - d[i + 1] > 90 && d[i] - d[i + 2] > 60;
-  let red = 0, x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
-  // the HUD (top banners, bottom bars) is not the world: middle band only
-  for (let y = 300; y < 560; y++) for (let x = 0; x < A.w; x++) {
-    const i = (y * A.w + x) * 4;
-    if (As.every((a) => isRed(a.d, i)) && !Bs.some((b) => isRed(b.d, i))) { red++; x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
-  }
   // the mask at screenshot resolution; interior = covered with every pixel within 3 px covered too
   const cov = (x: number, y: number) => {
     const mx = Math.floor((x * m.w) / A.w), my = Math.floor((y * m.h) / A.h);
     return mx >= 0 && my >= 0 && mx < m.w && my < m.h && m.mask.charCodeAt(my * m.w + mx) === 49;
   };
+  // next to a revealed body (where an outline can be): other red (damage flashes, the HUD) is not the reveal's
+  const near = (x: number, y: number) => cov(x, y) || [[6, 0], [-6, 0], [0, 6], [0, -6], [4, 4], [-4, 4], [4, -4], [-4, -4]].some(([dx, dy]) => cov(x + dx, y + dy));
+  let red = 0, x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
+  // the HUD (top banners, bottom bars) is not the world: middle band only
+  for (let y = 300; y < 560; y++) for (let x = 0; x < A.w; x++) {
+    const i = (y * A.w + x) * 4;
+    // A1 only (the shot just before the mask readback): the rival may move between shots
+    if (near(x, y) && isRed(A.d, i) && !Bs.some((b) => isRed(b.d, i))) { red++; x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  }
   let interior = 0, interiorChanged = 0, interiorRed = 0, sum = 0;
   for (let y = 3; y < A.h - 3; y++) for (let x = 3; x < A.w - 3; x++) {
     if (!cov(x, y) || !cov(x - 3, y) || !cov(x + 3, y) || !cov(x, y - 3) || !cov(x, y + 3)) continue;
@@ -90,8 +93,8 @@ const compare = (page: Page, a: Buffer[], b: Buffer[], m: Mask) => page.evaluate
     const d = diff(i);
     interior++;
     sum += d;
-    if (d > 40) interiorChanged++;
-    if (As.some((a) => isRed(a.d, i)) && !Bs.some((b) => isRed(b.d, i))) interiorRed++;
+    if (d > 15) interiorChanged++; // a faint fill (the old shell: ~14 % additive) changes every interior pixel by > 15
+    if (As.every((a) => isRed(a.d, i)) && !Bs.some((b) => isRed(b.d, i))) interiorRed++; // (every: a body moving between shots isn't a tint)
   }
   return { red, box: red ? [x0, y0, x1, y1] : null, interior, interiorChanged, interiorRed, interiorDiff: sum / Math.max(1, interior) };
 }, [a.map((x) => x.toString('base64')), b.map((x) => x.toString('base64')), m] as const) as Promise<Px>;
@@ -154,14 +157,15 @@ test('sudden-death reveal is an outline only: a crisp line round a rival behind 
   expect(occ.red / ((x1 - x0 + 1) * (y1 - y0 + 1)), 'a line, not a fill').toBeLessThan(0.35);
   // the body's own pixels (here: the wall in front of it) are not tinted
   expect(occ.interior, `mask interior ${JSON.stringify(occ)}`).toBeGreaterThan(150);
-  expect(occ.interiorRed, `body interior tinted: ${JSON.stringify(occ)}`).toBe(0);
-  expect(occ.interiorChanged / occ.interior, `body interior changed by the outline: ${JSON.stringify(occ)}`).toBeLessThan(0.02);
+  // (a few px of slack: the rival's pose moves between the shots and the mask readback)
+  expect(occ.interiorRed / occ.interior, `body interior tinted: ${JSON.stringify(occ)}`).toBeLessThan(0.03);
+  expect(occ.interiorChanged / occ.interior, `body interior changed by the outline: ${JSON.stringify(occ)}`).toBeLessThan(0.05);
 
   // In plain view, close (beside the wall, ~9 m): no occluded-colour line at all.
   const open = await ab(at(7, 3.5), 'open-near');
   expect(open.red, `plain view, close: ${JSON.stringify(open)}`).toBeLessThan(15);
   expect(open.interior, `mask interior ${JSON.stringify(open)}`).toBeGreaterThan(150);
-  expect(open.interiorRed, `body interior tinted: ${JSON.stringify(open)}`).toBe(0);
+  expect(open.interiorRed / open.interior, `body interior tinted: ${JSON.stringify(open)}`).toBeLessThan(0.03);
   expect(errors).toEqual([]);
 });
 
