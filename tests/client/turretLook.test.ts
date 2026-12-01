@@ -1,5 +1,5 @@
-import { describe, expect, test } from 'vitest';
-import { RECOIL_SEC, YawTrack, flashSize, lensLevel, lensState, lerpAngle, recoilKick, turretSource } from '../../src/client/world/turretLook';
+import { describe, expect, it, test } from 'vitest';
+import { BAR_FAR, BAR_FLASH_MS, BAR_NEAR, RECOIL_SEC, TurretHurt, YawTrack, barAlpha, barFlash, flashSize, hpFrac, lensLevel, lensState, lerpAngle, recoilKick, turretSource } from '../../src/client/world/turretLook';
 import { turretLockOn } from '../../src/client/qol/alerts';
 import { InputAccumulator } from '../../src/client/inputAccum';
 import { TURRET } from '../../src/sim/constants';
@@ -81,5 +81,59 @@ describe('sentry turret look', () => {
     acc.push({ ...NO_INPUT, turret: req }); // a held sample never repeats it
     acc.take();
     expect(acc.take().turret).toBeUndefined();
+  });
+});
+
+describe('turret health bar model', () => {
+  const th = (id: number, hp: number) => ({ id, hp });
+
+  it('hidden at full health and through plain decay; shown once hit, with a flash', () => {
+    const h = new TurretHurt();
+    h.update([th(1, 200)], 10, 0);
+    expect(h.hurt(1)).toBe(false);
+    // 30 s of decay (20/min = 10 hp) plus the snapshot rounding: still not hurt.
+    h.update([th(1, 190)], 40, 100);
+    h.update([th(1, 189)], 40.05, 150);
+    expect(h.hurt(1)).toBe(false);
+    // A 10 hp bullet between two snapshots 50 ms apart: hurt, flash from that moment.
+    h.update([th(1, 179)], 40.1, 1000);
+    expect(h.hurt(1)).toBe(true);
+    expect(h.hitMs(1)).toBe(1000);
+    expect(barFlash(0)).toBe(1);
+    expect(barFlash(BAR_FLASH_MS / 2)).toBeCloseTo(0.5);
+    expect(barFlash(BAR_FLASH_MS)).toBe(0);
+    expect(barFlash(-Infinity)).toBe(0);
+    // Stays shown after the hit (decay only from here on).
+    h.update([th(1, 178)], 43, 4000);
+    expect(h.hurt(1)).toBe(true);
+    expect(h.hitMs(1)).toBe(1000);
+  });
+
+  it('forgets broken turrets; a replay seek back resets', () => {
+    const h = new TurretHurt();
+    h.update([th(1, 200), th(2, 200)], 1, 0);
+    h.update([th(1, 150), th(2, 200)], 1.05, 0);
+    expect(h.hurt(1)).toBe(true);
+    expect(h.hurt(2)).toBe(false);
+    h.update([th(2, 200)], 1.1, 0);
+    expect(h.hurt(1)).toBe(false);
+    h.update([th(1, 200), th(2, 120)], 1.2, 0); // a new turret 1: first sighting is unhurt; 2 was hit
+    expect(h.hurt(1)).toBe(false);
+    expect(h.hurt(2)).toBe(true);
+    h.update([th(2, 200)], 0.5, 0); // seek back
+    expect(h.hurt(2)).toBe(false);
+  });
+
+  it('fill follows hp out of 200; alpha fades with distance', () => {
+    expect(hpFrac(200)).toBe(1);
+    expect(hpFrac(50)).toBe(0.25);
+    expect(hpFrac(-3)).toBe(0);
+    expect(barAlpha(5)).toBe(1);
+    expect(barAlpha(BAR_NEAR)).toBe(1);
+    const mid = barAlpha((BAR_NEAR + BAR_FAR) / 2);
+    expect(mid).toBeCloseTo(0.5);
+    expect(barAlpha(BAR_FAR)).toBe(0);
+    expect(barAlpha(200)).toBe(0);
+    expect(barAlpha(NaN)).toBe(0);
   });
 });

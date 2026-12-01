@@ -1,10 +1,11 @@
 import * as THREE from 'three/webgpu';
+import { instancedBufferAttribute, mix, smoothstep, step, uv, vec3 } from 'three/tsl';
 import { TURRET } from '../../sim/constants';
 import type { MatchEvent, TurretNet, Vec3 } from '../../sim/types';
 import { merge, part, mat } from './geo';
 import { SMALL_CASTER_LAYER, TINY_CASTER_LAYER } from './lod';
 import type { Particles } from './particles';
-import { flashSize, lensLevel, lensState, recoilKick, YawTrack } from './turretLook';
+import { barAlpha, barFlash, flashSize, hpFrac, lensLevel, lensState, recoilKick, TurretHurt, YawTrack } from './turretLook';
 
 /**
  * Sentry turrets (sim/turrets.ts; snapshot `turrets`): a squat steel pedestal, a yoke that slews round on it and a
@@ -17,6 +18,10 @@ import { flashSize, lensLevel, lensState, recoilKick, YawTrack } from './turretL
  * head and the target shown. The sensor lens is the tell: amber blinking while arming, fast red while locking on,
  * solid red while it shoots, dim green (yours or an ally's) or dim red (hostile) when idle. Below a third of its hp
  * it goes scorched and smokes.
+ *
+ * Health bar: one more InstancedMesh of camera-facing quads (drawn only while a bar shows), one per turret that has
+ * been hit (TurretHurt; never at full health): frame tinted by ownership (green yours / an ally's, red hostile), fill
+ * green → yellow → red with the hp, a white flash on each hit, faded out with distance (barAlpha). Unlit, no fog.
  */
 
 const CAP = 48;
@@ -94,6 +99,8 @@ const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
 const WHITE = new THREE.Color(1, 1, 1), SCORCHED = new THREE.Color(0.5, 0.46, 0.4);
 const LENS_BOOST = 2.6;
 const RING_H = 0.5;
+/** Health bar: height above the turret's base, world size at close range, and per metre of distance (keeps it legible far off). */
+const BAR_Y = 1.6, BAR_W = 0.8, BAR_W_PER_M = 0.03, BAR_ASPECT = 0.13;
 
 export class TurretLayer {
   readonly root = new THREE.Group();
@@ -102,6 +109,11 @@ export class TurretLayer {
   private barrel: THREE.InstancedMesh;
   private lens: THREE.InstancedMesh;
   private flash: THREE.InstancedMesh;
+  private bar: THREE.InstancedMesh;
+  /** Per bar instance: hp fraction, alpha, hit flash, friendly (0/1). */
+  private barA = new THREE.InstancedBufferAttribute(new Float32Array(CAP * 4), 4);
+  private hurt = new TurretHurt();
+  private bars = 0;
   private list: TurretNet[] = [];
   private tracks = new Map<number, YawTrack>();
   /** Shot time per turret as played (render timeline): recoil + flash. */
@@ -152,6 +164,8 @@ export class TurretLayer {
     this.barrel.layers.set(TINY_CASTER_LAYER);
     this.lens.castShadow = this.flash.castShadow = false;
     this.flash.renderOrder = 4;
+    this.bar = this.healthBar();
+    this.root.add(this.bar);
     this.ghost = new THREE.Group();
     for (const g of [baseGeo, headGeo, barrelGeo]) {
       const m = new THREE.Mesh(g, this.ghostMat);
@@ -180,6 +194,32 @@ export class TurretLayer {
       const live = new Set(next.map((t) => t.id));
       for (const id of this.tracks.keys()) if (!live.has(id)) { this.tracks.delete(id); this.shotAt.delete(id); }
     }
+    this.hurt.update(next, time, performance.now());
+  }
+
+  /** The health bar quads: frame in the owner's colour, hp fill, flash and fade from `barA`. */
+  private healthBar(): THREE.InstancedMesh {
+    this.barA.setUsage(THREE.DynamicDrawUsage);
+    const a = instancedBufferAttribute(this.barA, 'vec4') as unknown as THREE.Node<'vec4'>;
+    const u = uv();
+    const BX = 0.03, BY = 0.2;
+    const inner = step(BX, u.x).mul(step(u.x, 1 - BX)).mul(step(BY, u.y)).mul(step(u.y, 1 - BY));
+    const filled = step(u.x.sub(BX).div(1 - 2 * BX), a.x);
+    const hpCol = mix(mix(vec3(0.95, 0.12, 0.08), vec3(1, 0.8, 0.1), smoothstep(0.1, 0.5, a.x)), vec3(0.25, 0.9, 0.3), smoothstep(0.5, 0.85, a.x));
+    const fill = mix(hpCol, vec3(1.6, 1.6, 1.6), a.z);
+    const own = mix(vec3(0.85, 0.15, 0.12), vec3(0.2, 0.85, 0.45), a.w);
+    const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, fog: false });
+    m.name = 'turret:bar';
+    m.colorNode = mix(own, mix(vec3(0.05, 0.06, 0.07), fill, filled), inner);
+    m.opacityNode = a.y.mul(0.92);
+    const bar = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), m, CAP);
+    bar.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    bar.count = 0;
+    bar.visible = false;
+    bar.frustumCulled = false;
+    bar.castShadow = bar.receiveShadow = false;
+    bar.renderOrder = 11;
+    return bar;
   }
 
   /** 'turret' events: shots queue for the render timeline; placing / breaking FX right away. */
@@ -228,8 +268,8 @@ export class TurretLayer {
     this.onShotFx(_p, to, mine);
   }
 
-  /** Per frame, at the sim time the world is shown at; `me` = the local player id (tracer tint). */
-  frame(simT: number, particles: Particles, me: number): void {
+  /** Per frame, at the sim time the world is shown at; `me` = the local player id (tracer tint); `cam` faces the health bars. */
+  frame(simT: number, particles: Particles, me: number, cam: THREE.Camera): void {
     // Play the shots the render time has reached (stale or far-future ones from a clock jump are dropped).
     while (this.queue.length && this.queue[0].t <= simT) {
       const s = this.queue.shift()!;
@@ -243,6 +283,7 @@ export class TurretLayer {
     const n = Math.min(CAP, this.list.length);
     if (n === 0 && this.shown === 0) return;
     const ms = performance.now();
+    this.frameBars(n, ms, cam);
     const smoke = ms - this.smokeAt > 450;
     if (smoke) this.smokeAt = ms;
     for (let i = 0; i < n; i++) {
@@ -289,6 +330,34 @@ export class TurretLayer {
     this.shown = n;
   }
 
+  /** Health bars of the hit turrets in range, packed into the first instances; the mesh is hidden (no draw) when none show. */
+  private frameBars(n: number, ms: number, cam: THREE.Camera): void {
+    let k = 0;
+    const A = this.barA.array as Float32Array;
+    for (let i = 0; i < n; i++) {
+      const t = this.list[i];
+      if (!this.hurt.hurt(t.id)) continue;
+      _p.set(t.pos.x, t.pos.y + BAR_Y, t.pos.z);
+      const d = _p.distanceTo(cam.position);
+      const alpha = barAlpha(d);
+      if (alpha <= 0) continue;
+      const w = Math.max(BAR_W, d * BAR_W_PER_M);
+      this.bar.setMatrixAt(k, _m.compose(_p, cam.quaternion, _s.set(w, w * BAR_ASPECT, 1)));
+      A[k * 4] = hpFrac(t.hp);
+      A[k * 4 + 1] = alpha;
+      A[k * 4 + 2] = barFlash(ms - this.hurt.hitMs(t.id));
+      A[k * 4 + 3] = this.isFriend(t.owner) ? 1 : 0;
+      k++;
+    }
+    _s.set(1, 1, 1);
+    if (k === 0 && this.bars === 0) return;
+    this.bar.count = k;
+    this.bar.visible = k > 0;
+    this.bar.instanceMatrix.needsUpdate = true;
+    this.barA.needsUpdate = true;
+    this.bars = k;
+  }
+
   /** Placement ghost and its range ring (null hides both). */
   setGhost(pos: Vec3 | null, rotY = 0, ok = false): void {
     if (!pos) { this.ghost.visible = this.ring.visible = false; return; }
@@ -303,17 +372,17 @@ export class TurretLayer {
   }
 
   /** Debug / e2e: turrets drawn, shots played, the ghost as shown. */
-  info(): { drawn: number; shots: number; ghost: { x: number; y: number; z: number; ok: boolean } | null; ring: number | null } {
+  info(): { drawn: number; shots: number; bars: number; ghost: { x: number; y: number; z: number; ok: boolean } | null; ring: number | null } {
     const g = this.ghost;
     return {
-      drawn: this.base.visible ? this.base.count : 0, shots: this.shotsPlayed,
+      drawn: this.base.visible ? this.base.count : 0, shots: this.shotsPlayed, bars: this.bar.visible ? this.bar.count : 0,
       ghost: g.visible ? { x: g.position.x, y: g.position.y, z: g.position.z, ok: this.ghostOk } : null,
       ring: this.ring.visible ? TURRET.range : null,
     };
   }
 
   dispose(): void {
-    for (const m of [this.base, this.lens, this.flash]) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); }
+    for (const m of [this.base, this.lens, this.flash, this.bar]) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); }
     this.head.geometry.dispose(); this.barrel.geometry.dispose();
     this.ring.geometry.dispose();
     this.ghostMat.dispose(); this.ringMat.dispose();
