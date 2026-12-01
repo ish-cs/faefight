@@ -34,7 +34,7 @@ for (let i = 1; i <= runs; i++) {
     await page.getByTestId('play-medium').click({ timeout: 60_000 });
     await page.getByTestId('cash').waitFor({ state: 'visible', timeout: 90_000 });
     r.hud = true; r.loadSec = ((Date.now() - t0) / 1000).toFixed(1);
-    await page.waitForTimeout(8_000);
+    await page.waitForTimeout(Number(process.env.PROBE_WAIT_MS ?? 8_000));
     // Achieved frame rate (rAF callbacks over 3 s): tells a slow (virtual) GPU apart from a broken one.
     r.rafFps = await page.evaluate(() => new Promise((res) => { let n = 0; const t0 = performance.now();
       const f = () => { n++; if (performance.now() - t0 < 3000) requestAnimationFrame(f); else res(Math.round(n * 1000 / (performance.now() - t0))); };
@@ -58,6 +58,11 @@ for (let i = 1; i <= runs; i++) {
     const shot = `${process.env.PROBE_SHOTS ?? '/tmp'}/probe-fail-${Date.now()}-${i}.png`;
     await page.screenshot({ path: shot }).then(() => { r.shot = shot; }, () => {});
     r.url = page.url();
+  }
+  r.pace = await page.evaluate(() => { const p = window.__faefight?.pace?.(); return p ? { cap: p.cap, throttled: p.throttled, tag: p.tag, hz: p.displayHz } : null; }).catch(() => null);
+  if (!r.shot && !(r.hud && r.drawCalls > 50 && r.luma > 15)) {
+    const shot = `${process.env.PROBE_SHOTS ?? '/tmp'}/probe-dirty-${Date.now()}-${i}.png`;
+    await page.screenshot({ path: shot }).then(() => { r.shot = shot; }, () => {});
   }
   const ok = r.hud && r.drawCalls > 50 && r.luma > 15 && !pageErrors.length && !gpuErrors.length && !r.err;
   if (ok) clean++;
