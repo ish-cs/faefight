@@ -918,9 +918,11 @@ export class Bot {
     // Blinded: back off or hold; never push a fight into their smoke (utilityPlan.ts).
     const react = dodge ? null : utilReact(util, dir);
     if (react) { dir = react.dir; this.moveSrc = 'utility'; if (now - (this.utilNote?.t ?? -Infinity) > 1) this.utilNote = { t: now, text: react.note }; }
+    let unstick: Vec3 | null = null;
     if (now < this.unstickUntil) {
       // Step aside; stuck again at the same spot, back off further each time (around whatever is in the way).
       dir = this.unstickDir ?? scale(right(act.dir ? yawOf(act.dir) : look.yaw), this.unstickSide); // aside of the way I was going (the view may be glancing elsewhere)
+      unstick = dir;
       jump = true;
       this.moveSrc = 'unstick';
     }
@@ -958,8 +960,10 @@ export class Bot {
     const airborne = Math.abs(me.vel.y) > 0.05;
     // (Mid-stride over a short gap toward a floor, e.g. a bridge's last metre: keep going.)
     if (airborne ? !this.nav.landsOnGround(dir, !!act.sprint) : view.groundAt(me.pos.x, me.pos.z) === null && !(dir && this.nav.crossable(me.pos, dir))) {
-      const back = this.nav.rescue(!!act.sprint);
-      if (back) { dir = back; jump = false; }
+      // Stuck on the rim (the way back I keep taking doesn't move me): the way back nearest the unstick step, and a hop
+      // onto the island when it comes down on solid ground.
+      const back = this.nav.rescue(!!act.sprint, airborne ? null : unstick);
+      if (back) { dir = back; jump = !!unstick && !airborne && this.nav.landsOnGround(back, !!act.sprint, PLAYER.jumpVelocity); }
     }
     turned(was, dir, 'rimRescue'); was = dir;
     // A short gap in the floor ahead (a bridge's last metre, nav.crossable): walking, I drop into one wider than
@@ -981,7 +985,8 @@ export class Bot {
     // Stuck means pushing and not moving; held back at an edge by safeDir isn't stuck (a hop there goes in the water).
     this.trackStuck(now, me, dir);
     // Only jump where the arc comes down on something solid (never sideways off a deck or an island edge).
-    if (jump && !hop && !this.nav.safeJump(dir, !!act.sprint)) jump = false;
+    const rimHop = jump && !!unstick && view.groundAt(me.pos.x, me.pos.z) === null && this.nav.landsOnGround(dir, !!act.sprint, PLAYER.jumpVelocity);
+    if (jump && !hop && !rimHop && !this.nav.safeJump(dir, !!act.sprint)) jump = false;
     if (rope || grapple) jump = false; // a jump lets go of the rope
     if (rope && !grapple) {
       // On the rope: time the release, letting go near the anchor when the fling lands me on the ledge.
@@ -2522,7 +2527,12 @@ export class Bot {
         // Well short of the decks for the gap with the shop able to sell them: buy first (discipline.bridgeShort; the
         // PRO match bridged with 1 of 10 decks and flip-flopped bridge/shop).
         if (!outOnIt && this.shortDecks(c, have, need)) return 0;
-        return 0.45 + 0.15 * t.aggression + (have >= need || outOnIt ? 0.1 : 0) + (toRival ? 0 : 0.05 * t.greed + (this.stormPrep(view) ? 0.45 : 0));
+        const crude = 0.45 + 0.15 * t.aggression + (have >= need || outOnIt ? 0.1 : 0) + (toRival ? 0 : 0.05 * t.greed + (this.stormPrep(view) ? 0.45 : 0));
+        // Judgement (projudge mixed seeds 98, 100: a PRO and a Hard on the centre laid 4 of 19 decks toward a rival with
+        // no shop in walking reach, then had none left for the way home): with no shop to walk to, the decks I carry are
+        // all this bridge gets, so it's worth the share of it they finish; what's left is better kept.
+        const finish = have >= need || this.shopSpot(c) ? 1 : have / need;
+        return this.judged(crude, crude * finish);
       }
       case 'contest': {
         const cv = view.center;
