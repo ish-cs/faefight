@@ -445,7 +445,8 @@ describe('shopping with an empty gun', () => {
     try {
       for (let i = 0; i < 5; i++) expect(shoppingPlan(p, { scaffolds: 0, kit: 0, charge: true }, 'pro').items).not.toContain('charge');
     } finally { console.warn = warn; }
-    expect(warnings.filter((w) => w.includes('charge') && w.includes('Hotbar full')).length).toBeLessThanOrEqual(1);
+    // A charge with no slot is an expected hold-up (bot.chargeSlot makes room when it can), not a warning at all.
+    expect(warnings.filter((w) => w.includes('charge') && w.includes('Hotbar full'))).toEqual([]);
   });
 
   test('a full hotbar: no medkit / grenade / gun that the shop would refuse (no retry every tick)', async () => {

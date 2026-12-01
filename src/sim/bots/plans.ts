@@ -300,6 +300,9 @@ export function shoppingPlan(
     if (!item) break;
     // A box for the dry sniper goes into it (the bot draws it at the counter).
     if (item === 'ammo') { const g = dryGun(sim, n); if (g && !(sim.equipped !== 'fists' && sim.inv.weapons[sim.equipped]!.mag + sim.inv.weapons[sim.equipped]!.spare < WEAPONS[sim.equipped].mag)) sim.equipped = g; }
+    // A needed charge with no hotbar slot for it (and none to give up: bot.chargeSlot) holds the plan up, as a refused
+    // buy did, but it is expected, not a plan bug: no warning (100-player seed 1 hit it 90 times a match).
+    if (item === 'charge' && sim.inv.charges === 0 && !canAdd(sim.hotbar, 'charge')) break;
     const r = buy(sim, { buy: item }, levels);
     n.genLevel = levels[p.island];
     if (!r.ok) {
