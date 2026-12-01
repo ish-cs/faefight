@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SHOP_ART_COLS, SHOP_ART_KEYS, SHOP_ART_ROWS, SHOP_ART_URL, shopArt, shopArtCell, shopArtStyle } from '../../src/client/shopArt';
 import type { ShopItem } from '../../src/sim/types';
@@ -6,7 +7,7 @@ import type { ShopItem } from '../../src/sim/types';
 const ITEMS: (ShopItem | 'vault')[] = [
   'pistol', 'smg', 'shotgun', 'rifle', 'sniper', 'rocket', 'ammo', 'sandbags', 'wood', 'metal', 'steel', 'scaffold', 'ramp',
   'container', 'grenade', 'smoke', 'flash', 'charge', 'trap', 'grapple', 'medkit', 'genUpgrade', 'vault', 'shieldSmall',
-  'shieldBig', 'healPotion', 'speedPotion',
+  'shieldBig', 'healPotion', 'speedPotion', 'turret',
 ];
 
 type FakeEl = { className: string; dataset: Record<string, string>; style: Record<string, string>; attrs: Record<string, string>; setAttribute(k: string, v: string): void };
@@ -59,6 +60,18 @@ describe('shopArt atlas map', () => {
     const el = shopArt('medkit') as unknown as FakeEl & { tag: string };
     expect(el.tag).toBe('span');
     expect(el.dataset.item).toBe('medkit');
-    expect(el.style).toMatchObject({ ...shopArtStyle('medkit'), aspectRatio: '1', width: '100%', backgroundRepeat: 'no-repeat' });
+    expect(el.className).toBe('shop-art');
+    expect(el.style).toMatchObject({ ...shopArtStyle('medkit'), display: 'block', backgroundRepeat: 'no-repeat' });
+    // No inline size: an inline width:100% / aspect-ratio overrode the box CSS and squished or stretched the render.
+    for (const k of ['width', 'height', 'aspectRatio']) expect(el.style[k]).toBeUndefined();
+  });
+
+  it('CSS sizes it to the largest centred square of its box (never stretched)', () => {
+    const css = readFileSync(new URL('../../src/client/ui/shop.css', import.meta.url), 'utf8');
+    // every art box is a size container…
+    expect(css).toMatch(/\.sh-art, \.sh-hero, \.sicon:has\(> \.shop-art\) \{ container-type: size; \}/);
+    // …and the render is min(width, height) on both axes, centred by auto margins (the hero: a little inset).
+    expect(css).toMatch(/\.sh-art > \.shop-art, \.sicon > \.shop-art \{ width: min\(100cqw, 100cqh\); height: min\(100cqw, 100cqh\); flex: none; margin: auto; \}/);
+    expect(css).toMatch(/\.sh-hero > \.shop-art \{ width: min\(90cqw, 88cqh\); height: min\(90cqw, 88cqh\);/);
   });
 });

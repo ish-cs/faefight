@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { priceOf } from '../../src/client/hud';
-import { HOME_CATALOG, POTION_CATALOG, POTION_ITEMS, QUICK_ITEMS, SHOP_TABS, rarityOfPrice, roleOf, addToLoadout, loadoutPrice, rarityOf, statsOf, tabItems, tabOf, tileView, type TileCtx } from '../../src/client/shop/shopModel';
+import { blurbOf, HOME_CATALOG, POTION_CATALOG, POTION_ITEMS, QUICK_ITEMS, SHOP_TABS, rarityOfPrice, roleOf, addToLoadout, loadoutPrice, rarityOf, statsOf, tabItems, tabOf, tileView, type TileCtx } from '../../src/client/shop/shopModel';
 import { SHOP_ART_KEYS } from '../../src/client/shopArt';
 import { WEAPONS } from '../../src/sim/constants';
 import type { PlayerState, ShopItem } from '../../src/sim/types';
@@ -29,7 +29,11 @@ describe('shop v2 model', () => {
     expect(tabItems('weapons')[0]).toBe('sniper'); // the priciest gun is the featured card
     expect(tabItems('building')[0]).toBe('container');
     expect(tabItems('support')).toEqual(['medkit', 'genUpgrade']);
-    expect(all).toEqual(expect.arrayContaining(['pistol', 'ammo', 'wood', 'grenade', 'charge', 'trap', 'grapple', 'medkit', 'genUpgrade']));
+    // GEAR: the sentry turret ($300, the priciest) is the featured card; one row of 7 (no orphan tile).
+    expect(tabItems('gear')).toEqual(['turret', 'grenade', 'smoke', 'flash', 'charge', 'trap', 'grapple']);
+    expect(statsOf('turret', player({}), 1).map((x) => x.text)).toEqual(['10×2/s', '25 m', '200', '~10 min']);
+    expect([roleOf('turret'), rarityOf('turret'), blurbOf('turret', 'buy') !== '']).toEqual(['Tool', 'epic', true]);
+    expect(all).toEqual(expect.arrayContaining(['pistol', 'ammo', 'wood', 'grenade', 'charge', 'trap', 'turret', 'grapple', 'medkit', 'genUpgrade']));
     expect(all.some((i) => i.startsWith('lock'))).toBe(false); // no separate lock tiles
   });
 

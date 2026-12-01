@@ -89,6 +89,16 @@ function flashGeometry(): THREE.BufferGeometry {
   ]);
 }
 
+/** One standalone turret as it stands in the world (yours, idle: dim green lens), for the shop item bake (tools/itemBake). */
+export function turretModel(): THREE.Group {
+  const body = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.55 });
+  const lens = new THREE.MeshBasicNodeMaterial({ color: new THREE.Color(0.25, 1, 0.45) });
+  const g = new THREE.Group();
+  for (const geo of [baseGeometry(), headGeometry(), barrelGeometry()]) g.add(new THREE.Mesh(geo, body));
+  g.add(new THREE.Mesh(lensGeometry(), lens));
+  return g;
+}
+
 type Shot = { t: number; id: number; from: Vec3; to: Vec3; owner: number };
 export type TurretShotFx = (from: THREE.Vector3, to: Vec3, mine: boolean) => void;
 

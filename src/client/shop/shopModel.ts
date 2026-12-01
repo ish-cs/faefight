@@ -5,7 +5,7 @@
  *
  * Bots never go through here (sim/bots shop by item name), so nothing in this file changes what a bot buys.
  */
-import { CHARGE, FLASH, GENERATOR_MAX_LEVEL, GRAPPLE, GRENADE, HEAL_POTION, MEDKIT, PIECES, POTIONS, SHIELD_MAX, SHIELD_POTIONS, SMOKE, SPEED_POTION, TRAP, WEAPONS } from '../../sim/constants';
+import { CHARGE, FLASH, GENERATOR_MAX_LEVEL, GRAPPLE, GRENADE, HEAL_POTION, MEDKIT, PIECES, POTIONS, SHIELD_MAX, SHIELD_POTIONS, SMOKE, SPEED_POTION, TRAP, TURRET, WEAPONS } from '../../sim/constants';
 import { ammoPerBox, ammoTarget, generatorSpec, genUpgradePrice, isHomeOnly, lockItem, lockPrice } from '../../sim/economy';
 import { canAdd, countOf, isGunItem, isHotbarItem, isPotionItem } from '../../sim/hotbar';
 import type { GunKind, PieceKind, PlayerState, ShopItem } from '../../sim/types';
@@ -19,7 +19,7 @@ export const TAB_LABEL: Record<ShopTab, string> = { weapons: 'Weapons', building
 
 export const GUN_ITEMS: readonly GunKind[] = ['pistol', 'smg', 'shotgun', 'rifle', 'sniper', 'rocket'];
 const PIECE_ITEMS: readonly PieceKind[] = ['sandbags', 'wood', 'metal', 'steel', 'scaffold', 'ramp', 'container'];
-const GEAR_ITEMS: readonly ShopItem[] = ['grenade', 'smoke', 'flash', 'charge', 'trap', 'grapple'];
+const GEAR_ITEMS: readonly ShopItem[] = ['grenade', 'smoke', 'flash', 'charge', 'trap', 'turret', 'grapple'];
 /** SUPPORT also takes a vault upgrade when the vault branch adds one to ShopItem (any item named `vaultUpgrade`). */
 const SUPPORT_ITEMS: readonly ShopItem[] = ['medkit', 'genUpgrade'];
 
@@ -60,6 +60,7 @@ export function basePrice(item: ShopItem, genLevel = 1): number {
     case 'flash': return FLASH.price;
     case 'charge': return CHARGE.price;
     case 'trap': return TRAP.price;
+    case 'turret': return TURRET.price;
     case 'grapple': return GRAPPLE.price;
     case 'medkit': return MEDKIT.price;
     case 'genUpgrade': return genUpgradePrice(Math.min(GENERATOR_MAX_LEVEL - 1, genLevel)) ?? 0;
@@ -80,7 +81,7 @@ export function roleOf(item: ShopItem): string {
   if (item === 'ammo') return 'Ammo';
   if (item in PIECES) return 'Building';
   if (item === 'grenade' || item === 'smoke' || item === 'flash') return 'Throwable';
-  if (item === 'charge' || item === 'trap' || item === 'grapple') return 'Tool';
+  if (item === 'charge' || item === 'trap' || item === 'turret' || item === 'grapple') return 'Tool';
   if (item === 'medkit' || item === 'healPotion') return 'Healing';
   if (item === 'shieldSmall' || item === 'shieldBig') return 'Shield';
   if (item === 'speedPotion') return 'Boost';
@@ -204,6 +205,12 @@ export function statsOf(item: ShopItem, me: PlayerState, genLevel: number, hookR
     case 'flash': return [{ label: 'Range', k: k(FLASH.range, 15), text: `${FLASH.range} m` }, { label: 'Blind', k: k(FLASH.holdSec + FLASH.fadeSec, 4), text: `${FLASH.holdSec}s` }, { label: 'Carry', k: k(FLASH.maxCarry, 3), text: `${FLASH.maxCarry}` }];
     case 'charge': return [{ label: 'Wall dmg', k: k(CHARGE.pieceDmg, 1500), text: `${CHARGE.pieceDmg}` }, { label: 'Blast', k: k(CHARGE.radius, 6.5), text: `${CHARGE.radius} m` }, { label: 'Fuse', k: k(CHARGE.fuseSec, 3), text: `${CHARGE.fuseSec}s` }];
     case 'trap': return [{ label: 'Damage', k: k(TRAP.dmg, 100), text: `${TRAP.dmg}` }, { label: 'Health', k: k(TRAP.hp, 200), text: `${TRAP.hp}` }, { label: 'Max out', k: k(TRAP.maxPerPlayer, 3), text: `${TRAP.maxPerPlayer}` }];
+    case 'turret': return [
+      { label: 'Damage', k: k(TURRET.dmg * TURRET.rps, 40), text: `${TURRET.dmg}×${TURRET.rps}/s` },
+      { label: 'Range', k: k(TURRET.range, 40), text: `${TURRET.range} m` },
+      { label: 'Health', k: k(TURRET.hp, 200), text: `${TURRET.hp}` },
+      { label: 'Lasts', k: k(TURRET.hp / TURRET.decayPerMin, 15), text: `~${Math.round(TURRET.hp / TURRET.decayPerMin)} min` },
+    ];
     case 'grapple': return [{ label: 'Uses', k: k(GRAPPLE.uses, 3), text: `${GRAPPLE.uses}` }, { label: 'Reach', k: k(hookRange, GRAPPLE.range), text: `${Math.round(hookRange)} m` }];
     case 'medkit': return [{ label: 'Heal', k: k(MEDKIT.heal, 100), text: `${MEDKIT.heal} HP` }, { label: 'Use time', k: k(MEDKIT.useSec, 3), text: `${MEDKIT.useSec}s` }];
     case 'shieldSmall': case 'shieldBig': {
@@ -259,6 +266,7 @@ export function blurbOf(item: ShopItem, mode: TileView['mode']): string {
     case 'flash': return 'Blinds whoever faces it (never you). Throw it round a corner first.';
     case 'charge': return 'Stick it to a wall or a sealed door and stand back: cracks it open.';
     case 'trap': return 'Set on a floor or wall; spikes anyone but you who steps in.';
+    case 'turret': return 'Set it on a floor of your own island: it shoots any enemy it can see in range, and wears out over a few minutes.';
     case 'grapple': return 'Hook a wall to swing to it, a player to yank them to you. Space lets go.';
     case 'medkit': return 'Heals over a couple of seconds; you can\'t shoot while using it.';
     case 'genUpgrade': return 'Your island generator makes more cash per second and holds more. Home shop only.';

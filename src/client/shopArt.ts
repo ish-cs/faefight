@@ -10,7 +10,7 @@ export const SHOP_ART_KEYS = [
   'ammo', 'sandbags', 'wood', 'metal', 'steel', 'scaffold',
   'ramp', 'container', 'grenade', 'smoke', 'flash', 'charge',
   'trap', 'grapple', 'medkit', 'genUpgrade', 'vault', 'shieldSmall',
-  'shieldBig', 'healPotion', 'speedPotion',
+  'shieldBig', 'healPotion', 'speedPotion', 'turret',
 ] as const;
 export type ShopArtKey = (typeof SHOP_ART_KEYS)[number];
 

@@ -50,8 +50,12 @@ test('buy a sentry turret, set it on my island (not theirs); it shoots the enemy
   await dbg(page, 'teleport', map[island].shop.x + 1.2, map[island].shop.z);
   await page.waitForTimeout(800);
   await page.keyboard.press('e');
+  // Shop v2: it's on the GEAR tab, the featured card (key 1, the tab's priciest), with its baked render.
+  await page.getByTestId('shop-tab-gear').click();
   const card = page.getByTestId('buy-turret');
   await expect(card).toBeVisible({ timeout: 10_000 });
+  await expect(card.locator('.sh-key')).toHaveText('1');
+  await expect(card.locator('.shop-art')).toHaveCount(1);
   await card.hover();
   await expect(page.getByTestId('shop-info')).toContainText('Sentry turret');
   await expect(page.getByTestId('shop-info')).toContainText('$300');

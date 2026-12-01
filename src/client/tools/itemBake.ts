@@ -10,6 +10,7 @@ import { buildWeapon, gunMaterial, metalMat } from '../characters/weapons';
 import { buildHeld } from '../characters/throwables';
 import { PieceLayer } from '../world/pieces';
 import { trapModel } from '../world/traps';
+import { turretModel } from '../world/turrets';
 import { generatorProp, vaultProp } from '../world/props';
 import { StaticBatch, mat, merge, part } from '../world/geo';
 import { preloadPbr } from '../world/pbr';
@@ -191,6 +192,8 @@ function spec(key: ShopArtKey): Spec {
     case 'grapple': return { build: () => tilted(buildHeld('grapple')), view: GUN_VIEW };
     case 'charge': return { build: chargeModel, view: PROP_VIEW };
     case 'trap': return { build: () => trapModel(1), view: V(0.9, 0.9, 1.1) };
+    // Barrel along -Z: seen from the front-left, slightly above, so the barrel and the sensor pod both read.
+    case 'turret': return { build: turretModel, view: V(-0.9, 0.45, -1.1) };
     case 'medkit': return { build: medkitModel, view: V(0.7, 0.45, 1.2) };
     case 'genUpgrade': return { build: () => staticProp(generatorProp, V(0.6, 0.7, 0.6)), view: PROP_VIEW };
     case 'vault': return { build: () => staticProp(vaultProp, V(0.6, 1.0, 0.5)), view: V(0.7, 0.35, 1.2) };
