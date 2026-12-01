@@ -1,5 +1,6 @@
 import { CHARGE, ECONOMY, FLASH, GENERATOR_MAX_LEVEL, GRAPPLE, GRENADE, HEAD, SMOKE, LIFECYCLE, MEDKIT, PIECES, POTIONS, SHIELD_MAX, TRAP, TURRET, WEAPONS } from '../sim/constants';
 import { elimView } from './elimBanner';
+import { startHudLayout } from './ui/hudLayout';
 import { ammoPerBox, ammoPrice, ammoTarget, generatorSpec, genUpgradePrice, isHomeOnly, lockItem, lockPrice, lockedGunOf } from '../sim/economy';
 import { grappleRange, type CenterIsland, type IslandLayout } from '../sim/map';
 import { HOTBAR_SIZE, POTION_KINDS, canAdd, countOf, isGunItem, isHotbarItem, isPieceItem, isPotionItem } from '../sim/hotbar';
@@ -315,6 +316,12 @@ export class Hud {
    * one flex column (CSS `order`), so none of them can overlap whatever is shown.
    */
   readonly tr = el('div', 'tr');
+  /**
+   * Top-centre column (ui/hud.css .hud .tstack): timer / compass / seal chips, then the call-outs (sealed, STORM,
+   * doors, reopened, spectate banner, elimination) stack under it in one flex column, so none of them can overlap.
+   * Other modules append their top-centre banners here (qol/alertHud.ts, spectator.ts via main.ts).
+   */
+  readonly topStack = el('div', 'tstack');
   /** Shift+F3 perf detail under the counter (frame/GPU ms, draw calls, triangles, governor rung). */
   private fpsDetail = el('div', 'fps-detail');
   private stamina = el('div', 'stamina');
@@ -391,10 +398,12 @@ export class Hud {
     this.stormVignette.dataset.testid = 'storm-vignette';
     this.elimBanner.dataset.testid = 'elim-banner';
     this.lowHp.dataset.testid = 'lowhp-vignette';
-    this.root.append(tl, bl, br, tc, this.hotbar, this.heal, this.drinkBox, this.prompt, this.tr, this.scope, this.crosshair, this.killConfirm, this.reloadRing, this.chargeRing, this.center,
-      this.sealedBanner, this.stormVignette, this.lowHp, this.stormWarn, this.elimBanner, this.damage, this.endScreen, this.panel);
+    this.topStack.append(tc, this.sealedBanner, this.stormWarn, this.elimBanner);
+    this.root.append(tl, bl, br, this.topStack, this.hotbar, this.heal, this.drinkBox, this.prompt, this.tr, this.scope, this.crosshair, this.killConfirm, this.reloadRing, this.chargeRing, this.center,
+      this.stormVignette, this.lowHp, this.damage, this.endScreen, this.panel);
     this.tr.append(this.fps, this.brain, this.killfeed);
     parent.append(this.root);
+    startHudLayout(this.root);
   }
 
   setMap(map: IslandLayout[], humanId: number, humanIsland: number, center: CenterIsland | null = null) {
@@ -846,6 +855,8 @@ export class Hud {
     if (!me.alive && !me.eliminated && me.respawnAt !== null) {
       setText(this.center, ownSealed ? `Bunker sealed — you'll respawn trapped in ${Math.max(0, me.respawnAt - snap.time).toFixed(1)}s with 10s to break out` : `Respawning in ${Math.max(0, me.respawnAt - snap.time).toFixed(1)}s`);
       this.center.style.display = 'block';
+      // The countdown is the big centre banner even while a build piece is still selected (no .small build-hint look).
+      this.center.classList.remove('small');
     } else if (buildKind) {
       const have = inv.pieces[buildKind] ?? 0;
       setText(this.center, `Build: ${LABEL[buildKind]} (${have})  ·  Z/X rotate  ·  ${ctx.free ? 'free place' : 'Alt free place'}${ctx.buildNote ? `  ·  ${ctx.buildNote}` : ''}`);

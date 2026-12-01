@@ -68,7 +68,12 @@ export class AlertHud {
     const tl = hudRoot.querySelector('.tl');
     if (tl) tl.append(this.home, this.genToast);
     else { console.warn('[alerts] HUD top-left not found; home panel on its own'); hudRoot.append(this.home, this.genToast); }
-    hudRoot.append(this.doors, this.reopened, this.turret);
+    // Top-centre call-outs stack in the HUD's top-centre column (hud.ts topStack) so they never cover the timer or each other.
+    const stack = hudRoot.querySelector('.tstack');
+    if (!stack) console.warn('[alerts] HUD top-centre column not found; door alerts on their own');
+    (stack ?? hudRoot).append(this.doors, this.reopened);
+    // The turret warning sits mid-screen (qol.css .qol-turret), not in the top-centre column.
+    hudRoot.append(this.turret);
   }
 
   private ownId = 0;

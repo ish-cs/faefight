@@ -1686,7 +1686,7 @@ const camFeel = new CamFeel();
     else settings.update((d) => { d.video.showFps = !d.video.showFps; });
   });
 
-  const spectator = new Spectator(app, renderer.camera, () => renderer.collidables, canvas, () => input.enabled);
+  const spectator = new Spectator(hud.topStack, renderer.camera, () => renderer.collidables, canvas, () => input.enabled);
   spectator.speed = loadPrefs().flySpeed;
   const bodyCam = new BodyCam();
   // The followed player was killed: once their killcam has played, follow whoever killed them (viewed.ts).
