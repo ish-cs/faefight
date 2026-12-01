@@ -62,6 +62,8 @@ def oof_predict(df, folds=5):
     for k, (tr, te) in enumerate(GroupKFold(n_splits=folds).split(X, y, groups)):
         m = HistGradientBoostingClassifier(max_iter=300, learning_rate=0.08, max_leaf_nodes=63, min_samples_leaf=200,
                                            l2_regularization=1.0, random_state=k)
+        if len(tr) > 1_500_000:  # keep a fold's fit within minutes on a 4-core runner; prediction still covers every row
+            tr = np.random.default_rng(k).choice(tr, 1_500_000, replace=False)
         m.fit(X[tr], y[tr])
         p[te] = m.predict_proba(X[te])[:, 1]
         print(f'  fold {k + 1}/{folds} done', flush=True)
@@ -231,6 +233,8 @@ def counterfactual(df, dec, lines):
     best_goal = np.empty(len(dec), dtype=object)
     for k, (tr, te) in enumerate(GroupKFold(n_splits=3).split(X, y, groups)):
         m = HistGradientBoostingRegressor(max_iter=200, learning_rate=0.08, min_samples_leaf=100, random_state=k)
+        if len(tr) > 600_000:
+            tr = np.random.default_rng(k).choice(tr, 600_000, replace=False)
         m.fit(np.hstack([X[tr], G[tr]]), y[tr])
         q = np.stack([m.predict(np.hstack([X[te], np.tile(np.eye(len(goals))[j], (len(te), 1))])) for j in range(len(goals))], 1)
         taken = G[te].argmax(1)
