@@ -87,7 +87,6 @@ import { isWheelId, quipLines, type WheelId } from '../sim/emotes';
 import { setLeaveGuard } from './leaveGuard';
 import { probe, S } from './perfHud';
 import { PowerState, watchBattery } from './power';
-import { revealDebug } from './characters/revealOutline';
 import './ui/theme.css';
 import './ui/skin.css';
 import './ui/hud.css';
@@ -2159,7 +2158,7 @@ const camFeel = new CamFeel();
       /** Sudden-death reveal: players whose outline is on this frame (tests/e2e/sdReveal.spec.ts). */
       sdOutlined: () => renderer.characters.outlinedIds(),
       /** Sudden-death outline drawing on/off (the reveal itself stays): e2e on/off pixel compare, perf A/B. */
-      sdOutlineDraw: (on: boolean) => { revealDebug.off = !on; },
+      sdOutlineDraw: (on: boolean) => renderer.revealDraw(on),
       /** The outline's mask (last frame): one char per pixel, '1' = a revealed body covers it (e2e: body-interior pixels). */
       sdMask: async () => {
         const rt = renderer.world.sky.revealMask?.renderTarget;

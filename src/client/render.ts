@@ -11,7 +11,7 @@ import type { IslandLayout, MapDef } from '../sim/map';
 import type { MatchEvent, PieceKind, PieceState, Snapshot, TrapRequest, Vec3, WeaponKind } from '../sim/types';
 import { buildMuzzleFlash, buildWeapon } from './characters/weapons';
 import { CharacterSystem, type Motion } from './characters/avatar';
-import { revealIds } from './characters/revealOutline';
+import { revealDebug, revealIds } from './characters/revealOutline';
 import { NpcSystem } from './characters/npcs';
 import { GunFx } from './gunFx';
 import { PlayerTrack, RenderClock } from './interp';
@@ -82,6 +82,8 @@ export class Renderer {
   private humanId = 0;
   /** Never outlined by the sudden-death reveal: who the camera follows (spectating / killcam) and our own seat (-1 = none). */
   readonly revealSkip = { follow: -1, self: -1 };
+  /** Debug / e2e / perf A/B: the sudden-death outline drawn or not (the reveal itself unchanged). */
+  revealDraw(on: boolean) { revealDebug.off = !on; }
   private curr: Snapshot | null = null;
   /** Display-rate playback of other players: adaptive clock + per-player Hermite tracks (interp.ts). */
   private clock = new RenderClock();
