@@ -377,6 +377,7 @@ export class Nav {
    * Gaps past a bridge's tip I've judged a leap (leapAcross): wider than a walk, but no deck goes down there and a
    * floor lies within a jump. The frontier runs on across them and landsAcross jumps them.
    */
+  // (Absent on a bot restored from a checkpoint written before it: read as none.)
   private leaps: { at: Vec3; gap: number }[] = [];
   private view!: BotView;
   private nodeList: NavNode[] = [];
@@ -432,7 +433,7 @@ export class Nav {
     // Decks laid end to end can leave a few-cm seam; a gap up to STEP_GAP is walked across; anything wider is a real gap.
     // (Up to STEP_GAP itself: the float steps stopped at 1.38 m, so a 1.45 m gap ended the bridge here while stepGap
     // and safeDir walked it, botGapAngle.)
-    const tip = laneAt(l, s), lk = this.leaps.find((k) => dist2D(k.at, tip) < 0.6);
+    const tip = laneAt(l, s), lk = (this.leaps ?? []).find((k) => dist2D(k.at, tip) < 0.6);
     for (let d = 0.06; d <= Math.max(STEP_GAP, lk ? lk.gap + 0.2 : 0) + 0.01; d += 0.12) {
       const p = laneAt(l, s + d);
       if (this.view.groundAt(p.x, p.z) !== null) return true;
@@ -768,7 +769,7 @@ export class Nav {
       if (gap <= STEP_GAP) return false; // walked: not this
       // The jump from just short of the tip (a stride's run-up) clears it and lands with the body on the floor.
       if (!this.arcLands(v3(at.x - l.dir.x * 0.3, this.view.self.pos.y, at.z - l.dir.z * 0.3), v3(0, 0, 0), l.dir, true, gap + 0.2, null)) return false;
-      this.leaps = this.leaps.filter((k) => dist2D(k.at, at) > 0.6);
+      this.leaps = (this.leaps ?? []).filter((k) => dist2D(k.at, at) > 0.6);
       this.leaps.push({ at, gap });
       this.invalidate();
       return true;
@@ -791,7 +792,7 @@ export class Nav {
     // Only the short gap nav already counts as walked across (STEP_GAP), or one judged a leap (leapAcross): a wider one
     // is a bridge's or a hook's job (botDrown 'grapple to a ledge': a part-built bridge's tip 4 m from the center's
     // edge leapt, the fight goal steered it mid-air, it came down on its own decks and never hooked).
-    const lk = this.leaps.find((k) => dist2D(k.at, me.pos) < 3); // (held back by safeDir up to ~2.5 m short of the tip)
+    const lk = (this.leaps ?? []).find((k) => dist2D(k.at, me.pos) < 3); // (held back by safeDir up to ~2.5 m short of the tip)
     return this.arcLands(me.pos, me.vel, dir, sprint, Math.max(STEP_GAP, lk ? lk.gap + 0.2 : 0), from);
   }
 
