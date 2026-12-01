@@ -48,7 +48,9 @@ test('shield bar, potion seller, drinking', async ({ page }) => {
   await dbg(page, 'teleport', home.shop.x + (dx / d) * 1.5, home.shop.z + (dz / d) * 1.5);
   await expect(page.getByText('E  Shop')).toBeVisible();
   await page.keyboard.press('KeyE');
+  await page.getByTestId('shop-tab-support').click();
   await expect(page.getByTestId('buy-medkit')).toBeVisible();
+  await expect(page.getByTestId('shop-support-note')).toContainText('centre shop');
   await expect(page.getByTestId('buy-shieldSmall')).toHaveCount(0);
   await page.keyboard.press('Escape');
 

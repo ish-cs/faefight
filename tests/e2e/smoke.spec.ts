@@ -60,19 +60,22 @@ test('menu → match vs medium bot → shop → build', async ({ page }) => {
   await dbg(page, 'teleport', home.shop.x + (dx / d) * 1.5, home.shop.z + (dz / d) * 1.5);
   await expect(page.getByText('E  Shop')).toBeVisible();
 
-  // Open the shop: the starting pistol (hotbar slot 1, index 0) shows as owned and can't be bought twice.
+  // Open the shop (on WEAPONS): the starting pistol (hotbar slot 1, index 0) is owned, so its tile offers the lock.
   await page.keyboard.press('KeyE');
   await expect(page.getByTestId('panel')).toBeVisible();
-  await expect(page.getByTestId('buy-pistol')).toBeDisabled();
+  await expect(page.getByTestId('shop-tab-weapons')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('buy-pistol')).toHaveAttribute('data-mode', 'lock');
   await expect(page.getByTestId('cash')).toHaveText(`$${cash}`);
   await expect(page.getByTestId('hotbar-slot-0')).toHaveAttribute('data-item', 'pistol');
   // Slots show the mag only; mag/spare is the big ammo readout bottom-right.
   await expect(page.getByTestId('hotbar-slot-0')).toContainText(/pistol/i);
   await expect(page.locator('[data-testid="hotbar-slot-0"] .hb-count')).toHaveText('12');
-  // Shop cards are icon + short name + price; full details are in the info bar and the accessible label.
-  await expect(page.getByTestId('buy-pistol')).toHaveAttribute('aria-label', /^Pistol, \$50, Owned/);
+  // Tiles are art + name + price; full details are in the detail panel and the accessible label.
+  await expect(page.getByTestId('buy-pistol')).toHaveAttribute('aria-label', /^Lock Pistol, \$200/);
   await expect(page.locator('[data-testid="buy-pistol"] .iname')).toHaveText('Pistol');
-  // A medkit is a hotbar item too: next free slot. Bought from the keyboard (Enter on the focused card).
+  await expect(page.locator('[data-testid="buy-pistol"] .iprice')).toHaveText('LOCK $200');
+  // A medkit is a hotbar item too: next free slot. Bought from the keyboard (Enter on the focused tile, SUPPORT tab).
+  await page.getByTestId('shop-tab-support').click();
   await page.getByTestId('buy-medkit').focus();
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('cash')).toHaveText(`$${cash - 75}`);

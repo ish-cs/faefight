@@ -160,6 +160,7 @@ test('combat QoL: ammo warnings, auto-reload, R on a full gun, Shift+click bulk 
   await expect(page.getByText('E  Shop')).toBeVisible();
   await page.keyboard.press('KeyE');
   await expect(page.getByTestId('panel')).toBeVisible();
+  await page.getByTestId('shop-tab-building').click();
   await page.getByTestId('buy-wood').click({ modifiers: ['Shift'] });
   await expect.poll(async () => (await me()).inv.pieces.wood ?? 0).toBe(5);
   const quick = page.getByTestId('quick-buy');

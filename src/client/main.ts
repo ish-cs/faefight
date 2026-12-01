@@ -96,6 +96,7 @@ import { showFpsThrottleHint } from './fpsHint';
 import './ui/theme.css';
 import './ui/skin.css';
 import './ui/hud.css';
+import './ui/shop.css';
 import './ui/menus.css';
 
 const app = document.getElementById('app')!;
@@ -1477,8 +1478,9 @@ const camFeel = new CamFeel();
     if (!isAction('interact', e.code) || !vaultHold.pending) return;
     vaultHold.release(() => openPanel('vault'));
   });
-  const buyItem = (item: ShopItem, bulk = false) => {
-    buys.add(item, bulk && isPieceItem(item) ? BULK_PIECES : 1);
+  /** `bulk`: Shift+click (BULK_PIECES of a building piece); a number: buy exactly that many (shop BUY ×N, R re-buy). */
+  const buyItem = (item: ShopItem, bulk: boolean | number = false) => {
+    buys.add(item, typeof bulk === 'number' ? Math.max(1, Math.floor(bulk)) : bulk && isPieceItem(item) ? BULK_PIECES : 1);
     if (qol.lastBuy !== item) { qol.lastBuy = item; savePrefs({ lastBuy: item }); }
   };
   const hud = new Hud(app, {
@@ -2273,6 +2275,8 @@ const camFeel = new CamFeel();
         return { w: c.width, h: c.height, opaque: opaque / n, sea: sea / n, colours: hues.size };
       },
       openShop: () => { hud.openShop(); if (document.pointerLockElement) document.exitPointerLock(); },
+      /** E2E: open any panel (shop / potion seller / vault) wherever we stand, as pressing E at it would. */
+      openPanel: (kind: 'shop' | 'potions' | 'vault') => openPanel(kind),
       spectator: () => ({
         ...spectator.info(),
         camera: { x: renderer.camera.position.x, y: renderer.camera.position.y, z: renderer.camera.position.z },

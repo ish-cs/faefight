@@ -1,5 +1,6 @@
 import type { Slot } from '../../net/protocol';
 import type { Difficulty, ShopItem } from '../../sim/types';
+import type { Loadout, ShopTab } from '../shop/shopModel';
 import { clampSettings, isColor, type GameSettings } from '../../sim/settings';
 import { FLY_SPEED } from '../commands';
 
@@ -17,10 +18,15 @@ export type SeatPref = { kind: 'open' } | { kind: 'bot'; difficulty: Difficulty 
 export type Prefs = {
   difficulty: Difficulty; bots: number; map: string | null; seats: SeatPref[] | null; lastBuy: ShopItem | null;
   settings: GameSettings; color: number | null; flySpeed: number;
+  /** Shop v2: the tab it opens on, and the last visit's buys (R re-buys them). */
+  shopTab: ShopTab | null; lastLoadout: Loadout | null;
+  /** The potion seller's last visit (its own R re-buy). */
+  potionLoadout: Loadout | null;
 };
+const SHOP_TABS: ShopTab[] = ['weapons', 'building', 'gear', 'support'];
 
 const DIFFS: Difficulty[] = ['easy', 'medium', 'hard', 'pro'];
-const defaults = (): Prefs => ({ difficulty: 'medium', bots: 1, map: null, seats: null, lastBuy: null, settings: clampSettings(null), color: null, flySpeed: FLY_SPEED.def });
+const defaults = (): Prefs => ({ difficulty: 'medium', bots: 1, map: null, seats: null, lastBuy: null, settings: clampSettings(null), color: null, flySpeed: FLY_SPEED.def, shopTab: null, lastLoadout: null, potionLoadout: null });
 
 type KV = Pick<Storage, 'getItem' | 'setItem'>;
 const store = (): KV | null => {
@@ -47,7 +53,19 @@ export function sanitizePrefs(raw: unknown): Prefs {
     settings: clampSettings(r.settings),
     color: isColor(r.color) ? r.color : null,
     flySpeed: typeof r.flySpeed === 'number' && r.flySpeed >= FLY_SPEED.min && r.flySpeed <= FLY_SPEED.max ? r.flySpeed : d.flySpeed,
+    shopTab: SHOP_TABS.includes(r.shopTab as ShopTab) ? (r.shopTab as ShopTab) : null,
+    lastLoadout: loadoutOf(r.lastLoadout),
+    potionLoadout: loadoutOf(r.potionLoadout),
   };
+}
+
+function loadoutOf(raw: unknown): Loadout | null {
+  return Array.isArray(raw) && raw.length <= 40
+    ? raw.flatMap((x): Loadout => {
+      const o = x && typeof x === 'object' ? (x as Record<string, unknown>) : {};
+      return typeof o.item === 'string' && o.item.length <= 32 && Number.isInteger(o.n) && (o.n as number) >= 1 && (o.n as number) <= 99 ? [{ item: o.item as ShopItem, n: o.n as number }] : [];
+    })
+    : null;
 }
 
 export function loadPrefs(kv = store()): Prefs {

@@ -1,10 +1,10 @@
 import { CHARGE, ECONOMY, FLASH, GENERATOR_MAX_LEVEL, GRAPPLE, GRENADE, HEAD, SMOKE, LIFECYCLE, MEDKIT, PIECES, POTIONS, SHIELD_MAX, TRAP, TURRET, WEAPONS } from '../sim/constants';
 import { elimView } from './elimBanner';
 import { startHudLayout } from './ui/hudLayout';
-import { ammoPerBox, ammoPrice, ammoTarget, generatorSpec, genUpgradePrice, isHomeOnly, lockItem, lockPrice, lockedGunOf } from '../sim/economy';
+import { ammoPerBox, ammoPrice, ammoTarget, generatorSpec, genUpgradePrice, lockItem, lockPrice, lockedGunOf } from '../sim/economy';
 import { grappleRange, type CenterIsland, type IslandLayout } from '../sim/map';
-import { HOTBAR_SIZE, POTION_KINDS, canAdd, countOf, isGunItem, isHotbarItem, isPieceItem, isPotionItem } from '../sim/hotbar';
-import type { BotBrainInfo, GunKind, HotbarItem, Inventory, MatchEvent, PieceKind, PlayerState, ShopItem, Snapshot, VaultAction, WeaponKind } from '../sim/types';
+import { HOTBAR_SIZE, countOf, isGunItem, isPieceItem, isPotionItem } from '../sim/hotbar';
+import type { BotBrainInfo, HotbarItem, Inventory, MatchEvent, PieceKind, PlayerState, ShopItem, Snapshot, VaultAction, WeaponKind } from '../sim/types';
 import { dist2D } from '../sim/vec';
 import { PIECE_ORDER } from './input';
 import { STAMINA } from '../sim/movement';
@@ -12,10 +12,12 @@ import { islandColor, islandName } from './colors';
 import { endState } from './endState';
 import { insideBunker } from '../sim/bots/nav';
 import { ICONS, LOCK_ICON, iconGroup, type IconKind } from './icons';
+import { ShopView, type ShopViewDeps } from './shop/shopView';
+import { HOME_CATALOG, POTION_CATALOG } from './shop/shopModel';
 import { chipState } from './chipState';
 import { dragOutcome } from './hotbarDrag';
 import { ITEM_NAMES as SHORT, VaultPanel } from './vaultPanel';
-import { bankAboveLoadout, funds, vaultSpec } from '../sim/vault';
+import { bankAboveLoadout, vaultSpec } from '../sim/vault';
 import { SEALED_OUTSIDE_TEXT } from './qol/alerts';
 import { FEED_FADE_MS, FEED_LIFE_MS, FeedList, feedEntries, feedText, type FeedEntry, type FeedMarker } from './qol/killFeed';
 
@@ -62,14 +64,6 @@ export function priceOf(item: ShopItem, genLevel = 1, me?: PlayerState | null): 
   if (item === 'flash') return FLASH.price;
   if (isPotionItem(item)) return POTIONS[item].price;
   return CHARGE.price;
-}
-
-/** Tiny name under each shop icon. */
-function shortOf(item: ShopItem): string {
-  if (item === 'genUpgrade') return 'Generator';
-  if (item === 'ammo') return 'Ammo';
-  const g = lockedGunOf(item);
-  return g ? `Lock ${SHORT[g]}` : SHORT[item as HotbarItem] ?? item;
 }
 
 /** This map's hook reach for the shop text (set with the map). */
@@ -204,8 +198,8 @@ export type HudContext = {
   viewId?: number | null;
 };
 export type HudActions = {
-  /** `bulk`: Shift+click (buy several of a building piece). */
-  buy(item: ShopItem, bulk?: boolean): void; vault(a: VaultAction): void; closePanel(): void; backToMenu(): void;
+  /** `bulk`: Shift+click (buy several of a building piece); a number buys that many (shop BUY ×N, R re-buy). */
+  buy(item: ShopItem, bulk?: boolean | number): void; vault(a: VaultAction): void; closePanel(): void; backToMenu(): void;
   /** Hotbar slot clicked. */
   select(slot: number): void;
   /** Hotbar slot dragged onto another. */
@@ -257,8 +251,6 @@ export class Hud {
   private hotbarActiveAt = 0;
   /** "KILL name" under the crosshair when the viewed player gets a kill. */
   private killConfirm = el('div', 'kill-confirm');
-  /** Shop card under the pointer/focus: its info-bar text refreshes live. */
-  private shopHover: HTMLElement | null = null;
   private buffs = el('div', 'buffs');
   private speedBuff = el('div', 'buff speed');
   private drinkBox = el('div', 'heal drink');
@@ -1152,13 +1144,7 @@ export class Hud {
       this.panel.dataset.testid = 'panel-mirror';
     }
     if (m.panel === 'vault') return;
-    const info = this.panel.querySelector<HTMLElement>('.shop-info');
-    for (const b of Array.from(this.panel.querySelectorAll<HTMLElement>('.shop-item'))) {
-      const on = b.dataset.item === m.hover;
-      b.classList.toggle('hover', on);
-      if (on && info) { setText(info, b.dataset.name ?? ''); info.classList.add('on'); }
-    }
-    if (!m.hover) info?.classList.remove('on');
+    this.shopViewOf(m.panel).mirrorHover(m.hover);
   }
 
   /** The home shop, or a potion seller's counter (`potions`). */
@@ -1167,7 +1153,41 @@ export class Hud {
     this.panelKind = kind;
     this.panel.className = 'panel open';
     this.panel.dataset.kind = kind;
-    this.renderShop(true);
+    this.openShopV2(kind);
+  }
+
+  /** Shop v2 deps, shared by both counters. */
+  private shopDeps: ShopViewDeps = {
+    buy: (item, n) => this.act.buy(item, n),
+    close: () => this.act.closePanel(),
+    deny: (tile, poor) => { this.flash(tile, 'deny'); if (poor) this.flash(this.cash, 'deny'); },
+    hover: (item) => { this.hoverItem = item; },
+    name: (item) => LABEL[item] ?? labelOf(item),
+    details: (item, price) => detailsOf(item, price, this.snap?.genLevels?.[(this.panelMe ?? this.me)?.island ?? 0] ?? 1, (this.panelMe ?? this.me)!),
+    price: (item) => priceOf(item, this.snap?.genLevels?.[(this.panelMe ?? this.me)?.island ?? 0] ?? 1, this.panelMe ?? this.me),
+  };
+  /** The home shop (v2, shop/shopView.ts): tabs, featured card, detail panel, hotkeys. */
+  private shopV2 = new ShopView(this.shopDeps, HOME_CATALOG);
+  /** A potion seller's counter: the same panel on one page. */
+  private potionV2 = new ShopView(this.shopDeps, POTION_CATALOG);
+  private shopViewOf(kind: 'shop' | 'potions') { return kind === 'shop' ? this.shopV2 : this.potionV2; }
+
+  private shopKeys = (e: KeyboardEvent) => {
+    if ((this.panelKind === 'shop' || this.panelKind === 'potions') && !this.mirroring) this.shopViewOf(this.panelKind).key(e);
+  };
+
+  private openShopV2(kind: 'shop' | 'potions') {
+    const me = this.panelMe ?? this.me;
+    this.panel.replaceChildren();
+    const view = this.shopViewOf(kind);
+    view.open(this.panel, this.panelHead(view.catalog.title));
+    this.panel.tabIndex = -1;
+    if (!this.mirroring) {
+      // On the window, not the panel: the shop keys work wherever focus is (a tab switch replaces the focused tile).
+      window.addEventListener('keydown', this.shopKeys);
+      this.panel.focus({ preventScroll: true });
+    }
+    if (me) this.renderShop();
   }
 
   openVault() {
@@ -1180,6 +1200,9 @@ export class Hud {
 
   closePanel() {
     this.vaultPanel.cancelDrag();
+    if (this.panelKind === 'shop' || this.panelKind === 'potions') this.shopViewOf(this.panelKind).close();
+    window.removeEventListener('keydown', this.shopKeys);
+    window.removeEventListener('keydown', this.vaultKeys);
     this.panelKind = null;
     this.hoverItem = null;
     delete this.panel.dataset.testid;
@@ -1188,154 +1211,46 @@ export class Hud {
     this.panel.replaceChildren();
   }
 
-  private header(title: string) {
-    const h = el('div', 'panel-head');
-    const close = el('button', 'close', 'Close  (Esc)');
-    close.onclick = () => this.act.closePanel();
-    h.append(el('div', 'panel-title', title), close);
-    return h;
+  /** Panel head in the shop style (shop / potion seller / vault): title, cash + vault pills, DONE (Esc). */
+  private panelHead(title: string) {
+    const head = el('div', 'panel-head');
+    const pills = el('div', 'sh-pills');
+    const cash = el('div', 'sh-pill sh-cash', 'Cash ');
+    cash.append(el('b'));
+    cash.dataset.testid = 'shop-cash';
+    const vault = el('div', 'sh-pill sh-vault', 'Vault ');
+    vault.append(el('b'));
+    const done = el('button', 'close', 'Done');
+    done.type = 'button';
+    done.dataset.testid = 'shop-done';
+    done.append(el('kbd', '', 'Esc'));
+    done.onclick = () => this.act.closePanel();
+    pills.append(cash, vault, done);
+    head.append(el('div', 'panel-title', title), pills);
+    return head;
   }
 
-  private renderShop(rebuild = false) {
+  private renderShop() {
     const me = this.panelMe ?? this.me;
-    if (!me) return;
-    if (rebuild || !this.panel.querySelector('.shop-grid')) {
-      const grid = el('div', 'shop-grid');
-      const info = el('div', 'shop-info', 'Hover an item for details');
-      info.dataset.testid = 'shop-info';
-      const section = (title: string, items: ShopItem[]) => {
-        const row = el('div', 'shop-row');
-        row.setAttribute('role', 'group');
-        row.setAttribute('aria-label', title);
-        for (const item of items) {
-          // Icon + price only; the name is the tooltip (and the accessible label).
-          const b = el('button', 'shop-item');
-          b.type = 'button';
-          b.dataset.item = item;
-          b.dataset.testid = `buy-${item}`;
-          b.dataset.name = labelOf(item);
-          const gun = lockedGunOf(item);
-          const kind: IconKind = gun ?? (item as IconKind);
-          b.dataset.group = iconGroup(kind);
-          if (gun) b.classList.add('lock-card');
-          const icon = el('span', 'sicon');
-          icon.innerHTML = ICONS[kind];
-          const lock = el('span', 'ilock');
-          lock.innerHTML = LOCK_ICON;
-          b.append(icon, el('span', 'iname', shortOf(item)), el('span', 'iprice', `$${priceOf(item)}`), el('span', 'ibadge'), el('span', 'istatus'), lock);
-          b.onclick = (e) => {
-            if (b.getAttribute('aria-disabled') !== 'true') { this.act.buy(item, e.shiftKey); return; }
-            // Can't buy: shake the card; can't afford: also flash the cash readout top-left.
-            this.flash(b, 'deny');
-            if (b.classList.contains('poor')) this.flash(this.cash, 'deny');
-          };
-          // The name/details show in the panel's info bar (never clipped by the panel edge).
-          const show = () => { this.shopHover = b; setText(info, b.dataset.name ?? ''); info.classList.add('on'); this.hoverItem = item; };
-          const hide = () => { if (this.shopHover === b) this.shopHover = null; info.classList.remove('on'); if (this.hoverItem === item) this.hoverItem = null; };
-          b.onmouseenter = show; b.onfocus = show; b.onmouseleave = hide; b.onblur = hide;
-          row.append(b);
-        }
-        grid.append(el('div', 'shop-section', title), row);
-      };
-      if (this.panelKind === 'potions') {
-        section('Potions', [...POTION_KINDS]);
-        section('Gear', ['grapple']);
-      } else {
-        section('Weapons', [...GUNS, 'ammo']);
-        section('Building', PIECE_ORDER);
-        section('Gear', ['grenade', 'smoke', 'flash', 'charge', 'trap', 'turret', 'medkit', 'grapple']);
-        // Lock cards only show up once you own (or have locked) that gun.
-        section('Upgrades', ['genUpgrade', ...GUNS.map(lockItem)]);
-      }
-      // No "Carrying $X" line: the cash is always top-left (it flashes on a buy or a can't-afford click).
-      this.shopHover = null;
-      this.panel.replaceChildren(this.header(this.panelKind === 'potions' ? 'Potion seller' : 'Shop'), grid, info);
-      // Focus the panel (not a card, so no tooltip pops up): Tab or an arrow key then walks the cards.
-      this.panel.tabIndex = -1;
-      if (!this.mirroring) {
-        this.panel.onkeydown = (e) => this.shopArrows(e);
-        this.panel.focus({ preventScroll: true });
-      }
-    }
-    const panelCash = this.panel.querySelector('.panel-cash') as HTMLElement | null;
-    if (panelCash) setText(panelCash, this.practice ? 'Practice: everything is free' : `Carrying $${me.inv.cash} · vault $${Math.floor(me.vault.cash)}`);
+    if (!me || (this.panelKind !== 'shop' && this.panelKind !== 'potions')) return;
     const genLevel = this.snap?.genLevels?.[me.island] ?? 1;
     // Any island's shop NPC sells to you, but upgrades and locks only at your own.
     const atHome = this.practice || (!!this.map[me.island] && dist2D(this.map[me.island].shop, me.pos) <= ECONOMY.interactRadius);
-    for (const b of Array.from(this.panel.querySelectorAll<HTMLButtonElement>('.shop-item'))) {
-      const item = b.dataset.item as ShopItem;
-      const price = priceOf(item, genLevel, me);
-      const poor = funds(me) < price;
-      const lockGun = lockedGunOf(item);
-      let status = '';
-      let badge = '';
-      setText(b.querySelector('.iprice') as HTMLElement, this.practice ? 'Free' : `$${price}`);
-      b.classList.toggle('show-lock', !!lockGun || ((GUNS as readonly string[]).includes(item) && me.locked.includes(item as GunKind)));
-      if (item === 'genUpgrade') {
-        const next = Math.min(GENERATOR_MAX_LEVEL, genLevel + 1), spec = generatorSpec(next);
-        b.dataset.name = genLevel >= GENERATOR_MAX_LEVEL ? `Generator Lv${genLevel} (max)` : `Generator ↑ Lv${next}: $${+(spec.rate * this.genMult).toFixed(2)}/s, holds $${spec.cap}`;
-        if (genLevel >= GENERATOR_MAX_LEVEL) status = 'Max';
-        else badge = `Lv${next}`;
-      } else if (lockGun) {
-        const locked = me.locked.includes(lockGun);
-        b.hidden = !locked && !me.inv.weapons[lockGun];
-        if (locked) status = 'Locked';
-      } else if ((GUNS as readonly string[]).includes(item) && me.inv.weapons[item as WeaponKind]) status = 'Owned';
-      else if (isHotbarItem(item) && countOf(me.inv, item) === 0 && !canAdd(me.hotbar, item)) status = 'Hotbar full';
-      else if (item === 'ammo') {
-        const gun = ammoTarget(me);
-        if (!gun) status = 'Equip a gun';
-        else badge = `+${ammoPerBox(gun)}`;
-      }
-      if (!status && isHotbarItem(item) && !isGunItem(item)) {
-        const n = countOf(me.inv, item);
-        if (n > 0) badge = `×${n}`;
-      }
-      if (!atHome && isHomeOnly(item) && status !== 'Max' && status !== 'Locked') status = 'Home shop';
-      const blocked = poor || status !== '';
-      if (b.getAttribute('aria-disabled') !== String(blocked)) b.setAttribute('aria-disabled', String(blocked));
-      b.classList.toggle('poor', poor && !status);
-      b.classList.toggle('blocked', status !== '');
-      b.dataset.status = status === 'Hotbar full' ? 'full' : status ? 'other' : '';
-      setText(b.querySelector('.istatus') as HTMLElement, status);
-      setText(b.querySelector('.ibadge') as HTMLElement, badge);
-      b.dataset.st = status;
-      // Info-bar text: what it does + why it can't be bought right now.
-      const why = status === 'Home shop' ? ' · only at your home shop' : status && status !== 'Max' ? ` · ${status}` : poor ? ` · need $${price - funds(me)} more` : '';
-      const details = detailsOf(item, price, genLevel, me) + why;
-      if (b.dataset.name !== details) b.dataset.name = details;
-      if (this.shopHover === b) setText(this.panel.querySelector('.shop-info') as HTMLElement, details);
-      const label = `${labelOf(item)}, $${price}${status ? `, ${status}` : poor ? ', not enough cash' : ''}${badge ? `, ${badge}` : ''}`;
-      if (b.getAttribute('aria-label') !== label) b.setAttribute('aria-label', label);
-    }
-  }
-
-  /** Arrow keys move focus between shop cards (Enter/Space buys, Tab also works). */
-  private shopArrows(e: KeyboardEvent) {
-    const dir = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
-    if (!dir) return;
-    const cards = Array.from(this.panel.querySelectorAll<HTMLButtonElement>('.shop-item')).filter((c) => !c.hidden);
-    const at = cards.indexOf(document.activeElement as HTMLButtonElement);
-    e.preventDefault();
-    if (at < 0) { cards[0]?.focus(); return; }
-    let next = at + dir;
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      // Same column in the next/previous row: nearest card by x on a different line.
-      const r = cards[at].getBoundingClientRect();
-      const rows = cards.filter((c) => (dir > 0 ? c.getBoundingClientRect().top > r.top + 4 : c.getBoundingClientRect().top < r.top - 4));
-      const lineTop = dir > 0 ? Math.min(...rows.map((c) => c.getBoundingClientRect().top)) : Math.max(...rows.map((c) => c.getBoundingClientRect().top));
-      const line = rows.filter((c) => Math.abs(c.getBoundingClientRect().top - lineTop) < 4);
-      const best = line.sort((a, b) => Math.abs(a.getBoundingClientRect().left - r.left) - Math.abs(b.getBoundingClientRect().left - r.left))[0];
-      next = best ? cards.indexOf(best) : at;
-    }
-    cards[Math.max(0, Math.min(cards.length - 1, next))].focus();
+    this.shopViewOf(this.panelKind).refresh(me, { genLevel, atHome, practice: this.practice, price: (item) => priceOf(item, genLevel, me), genMult: this.genMult, hookRange, mirror: this.mirroring });
   }
 
   private renderVault() {
     const me = this.panelMe ?? this.me;
     if (!me) return;
-    this.vaultPanel.render(this.header('Vault'), me);
+    this.vaultPanel.render(this.panelHead('Vault'), me);
+    this.panel.tabIndex = -1;
+    if (!this.mirroring) {
+      window.addEventListener('keydown', this.vaultKeys);
+      this.panel.focus({ preventScroll: true });
+    }
   }
+
+  private vaultKeys = (e: KeyboardEvent) => { if (this.panelKind === 'vault' && !this.mirroring) this.vaultPanel.key(e); };
 
   private refreshVault() {
     const me = this.panelMe ?? this.me;

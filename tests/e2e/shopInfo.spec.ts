@@ -16,6 +16,7 @@ test('shop item details show in the info bar, fully inside the panel', async ({ 
   });
   await page.waitForTimeout(800);
   await page.keyboard.press('e');
+  await page.getByTestId('shop-tab-support').click();
   const card = page.getByTestId('buy-genUpgrade');
   await expect(card).toBeVisible({ timeout: 10_000 });
   await card.hover();

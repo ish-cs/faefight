@@ -2,7 +2,10 @@ import { countOf, HOTBAR_SIZE } from '../sim/hotbar';
 import type { HotbarItem, Loadout, PlayerState, VaultAction } from '../sim/types';
 import { VAULT_LEVELS, VAULT_MAX_LEVEL } from '../sim/constants';
 import { bankAboveLoadout, emptyLoadout, funds, isUnit as isUnitKind, itemUnits, LOADOUT_MAX_KEEP, loadoutMax, vaultLevel, vaultSpec, vaultUpgradePrice } from '../sim/vault';
-import { ICONS, iconGroup } from './icons';
+import { iconGroup } from './icons';
+import { shopArt } from './shopArt';
+import { RARITY_LABEL, rarityOf, rarityOfPrice } from './shop/shopModel';
+import { statRow } from './shop/shopView';
 import { bumpLoadout, cellCount, keepCashAction, loadoutKinds, moveAction, moveCount, vaultCells, type MoveMods } from './vaultUi';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] => {
@@ -21,10 +24,13 @@ type Side = 'carried' | 'stored';
 type Drag = { kind: HotbarItem; from: Side; cell: HTMLElement; x0: number; y0: number; shift: boolean; one: boolean; moved: boolean; ghost: HTMLElement | null };
 
 export const VAULT_HINT = 'Click to move · Shift-click: move 1';
+/** Footer key hint (the same chip style as the shop's). */
+const KEY_HINT = '<b>1</b>–<b>9</b> bank that slot · click move · <b>Shift</b> 1 · drag · hold <b>E</b> bank extras';
 export const DEATH_HINT = 'What you carry drops when you die';
 
 /**
- * The vault panel, built to read in a few seconds: one big cash control (bank / take) with the death rule, the two
+ * The vault panel, in the shop's panel style (ui/shop.css: hazard edge, orange brackets, flat dark tiles with item
+ * renders and a rarity edge, an upgrade card with real stats like the shop's detail panel). Built to read in a few seconds: one big cash control (bank / take) with the death rule, the two
  * grids ("On you" / "In vault": click a stack, Shift-click one, or drag), one level line with the upgrade, and the
  * respawn refill as a single toggle with its editor folded away. Exact amounts, keep-$ and quick-bank sit behind
  * "More". Renders into the HUD's panel element; every change goes out as a VaultAction (moves need you at your
@@ -50,8 +56,13 @@ export class VaultPanel {
   private editBtn = el('button', 'vault-link');
   private loadoutKeep = el('input', 'cash-input');
   private loadoutBuy = el('input');
-  private levelText = el('div', 'vault-level-text');
-  private upgradeBtn = el('button', 'btn small vault-upgrade');
+  private levelText = el('div', 'sh-name vault-level-text');
+  private upgradeBtn = el('button', 'sh-buy vault-upgrade');
+  private card = el('div', 'sh-detail vault-card');
+  private cardKicker = el('div', 'sh-kicker');
+  private cardStats = el('div', 'sh-stats');
+  private cardDesc = el('div', 'sh-desc');
+  private wrap: HTMLElement | null = null;
   private drag: Drag | null = null;
   private wheelAcc = 0;
   private sig = '';
@@ -110,17 +121,23 @@ export class VaultPanel {
     };
     cols.append(col(this.carriedTitle, this.carriedGrid, 'carried'), col(this.storedTitle, this.storedGrid, 'stored'));
 
-    // ---- level: one line + upgrade ----
-    const level = el('div', 'vault-level');
+    // ---- level: the upgrade card (like the shop's detail panel) ----
     this.levelText.dataset.testid = 'vault-level';
+    this.card.dataset.testid = 'vault-card';
     this.upgradeBtn.type = 'button';
     this.upgradeBtn.dataset.testid = 'vault-upgrade';
     this.upgradeBtn.onclick = () => { if (this.upgradeBtn.getAttribute('aria-disabled') !== 'true') this.send({ upgrade: true }); };
     for (const n of [this.upgradeBtn, this.levelText]) {
-      n.addEventListener('mouseenter', () => { setText(this.info, n.title); this.info.classList.add('on'); });
-      n.addEventListener('mouseleave', () => { setText(this.info, VAULT_HINT); this.info.classList.remove('on'); });
+      n.addEventListener('mouseenter', () => { this.setInfo(n.title); this.info.classList.add('on'); });
+      n.addEventListener('mouseleave', () => { this.setInfo(VAULT_HINT); this.info.classList.remove('on'); });
     }
-    level.append(this.levelText, this.upgradeBtn);
+    const hero = el('div', 'sh-hero');
+    const art = shopArt('vault');
+    if (art) hero.append(art);
+    else console.error('[vault] no art for the vault card');
+    const buyRow = el('div', 'sh-buyrow');
+    buyRow.append(this.upgradeBtn);
+    this.card.replaceChildren(this.cardKicker, this.levelText, hero, this.cardStats, this.cardDesc, buyRow);
 
     // ---- respawn refill: one switch; the editor is folded away ----
     const lo = el('div', 'vault-loadout');
@@ -175,10 +192,22 @@ export class VaultPanel {
     this.moreBtn.onclick = () => this.showMore(this.more.hidden);
     this.showMore(false);
 
-    const foot = el('div', 'vault-foot');
+    const foot = el('div', 'sh-foot vault-foot');
     this.info.dataset.testid = 'vault-info';
-    foot.append(this.info, this.moreBtn);
-    this.root.replaceChildren(header, money, cols, level, lo, this.more, foot);
+    this.setInfo(VAULT_HINT);
+    const hint = el('div', 'sh-hint');
+    hint.innerHTML = KEY_HINT;
+    foot.append(hint, this.info, this.moreBtn);
+    const main = el('div', 'vault-main');
+    main.append(money, cols, lo, this.more);
+    const body = el('div', 'sh-body');
+    body.append(main, this.card);
+    const shHead = el('div', 'sh-head');
+    shHead.append(header);
+    const wrap = el('div', 'shop2 vault2');
+    wrap.append(el('div', 'sh-brackets'), shHead, body, foot);
+    this.wrap = wrap;
+    this.root.replaceChildren(wrap);
     this.root.oncontextmenu = (e) => e.preventDefault(); // Ctrl-click on a Mac is a right click
     this.refresh(me, true);
   }
@@ -217,7 +246,7 @@ export class VaultPanel {
     }
     this.saved = null;
     if (refillOn(l)) this.editLoadout(l);
-    else { this.loadoutOn.checked = false; setText(this.info, 'Nothing on you to refill: add items with +'); this.info.classList.add('on'); }
+    else { this.loadoutOn.checked = false; this.setInfo('Nothing on you to refill: add items with +'); this.info.classList.add('on'); }
     this.showEdit(true);
   }
 
@@ -237,9 +266,18 @@ export class VaultPanel {
     setText(this.takeBtn, `Take $${banked}`);
     this.takeBtn.disabled = banked < 1;
     const perMin = Math.floor(Math.min(me.vault.cash, spec.base) * spec.rate);
-    setText(this.levelText, `Vault Lv${lv} · ${perMin > 0 ? `earns +$${perMin}/min` : `banked $ earns ${Math.round(spec.rate * 100)}%/min`}`);
+    setText(this.levelText, `Vault Lv${lv}`);
+    setText(this.cardDesc, perMin > 0 ? `Your banked cash earns +$${perMin}/min now. Safe from death; shops spend it too.` : `Banked cash earns ${Math.round(spec.rate * 100)}%/min. Safe from death; shops spend it too.`);
+    const pill = (sel: string, t: string) => { const b = this.wrap?.querySelector(sel); if (b instanceof HTMLElement) setText(b, t); };
+    pill('.sh-cash b', `$${carriedCash}`);
+    pill('.sh-vault b', `$${banked}`);
     this.levelText.title = `Interest: ${Math.round(spec.rate * 100)}%/min on up to $${spec.base} banked · holds ${spec.storage} items · refills ${spec.kinds} kinds${spec.remote ? ' · H banks from anywhere on your island' : ''}`;
     const price = vaultUpgradePrice(lv);
+    const rar = price === null ? 'legendary' : rarityOfPrice(price);
+    if (this.card.dataset.rarity !== rar) this.card.dataset.rarity = rar;
+    setText(this.cardKicker, price === null ? `${RARITY_LABEL[rar]} · Vault · Max level` : `${RARITY_LABEL[rar]} · Upgrade · Lv${lv} → Lv${lv + 1}`);
+    this.renderStats(lv);
+    this.upgradeBtn.classList.toggle('poor', price !== null && funds(me) < price);
     if (price === null) {
       setText(this.upgradeBtn, `Lv${VAULT_MAX_LEVEL} · max`);
       this.upgradeBtn.setAttribute('aria-disabled', 'true');
@@ -253,7 +291,7 @@ export class VaultPanel {
     const carried: HTMLElement[] = [];
     for (let i = 0; i < HOTBAR_SIZE; i++) {
       const k = me.hotbar[i];
-      carried.push(k && countOf(me.inv, k) > 0 ? this.cell(k, 'carried', me, `vault-hot-${i}`) : this.emptyCell());
+      carried.push(k && countOf(me.inv, k) > 0 ? this.cell(k, 'carried', me, `vault-hot-${i}`, i) : this.emptyCell());
     }
     this.carriedGrid.replaceChildren(...carried);
     const stored = vaultCells(me.vault).map((c) => this.cell(c.kind, 'stored', me, `vault-store-${c.kind}`));
@@ -264,22 +302,58 @@ export class VaultPanel {
     this.renderLoadout(me);
   }
 
+  /** The upgrade card's stat bars: this level → the next (bars scaled against the top level). */
+  private renderStats(lv: number) {
+    const now = VAULT_LEVELS[lv - 1], next = VAULT_LEVELS[Math.min(VAULT_MAX_LEVEL, lv + 1) - 1], top = VAULT_LEVELS[VAULT_MAX_LEVEL - 1];
+    const arrow = (a: string | number, b: string | number) => (a === b ? `${a}` : `${a} → ${b}`);
+    const pct = (r: number) => `${Math.round(r * 100)}%`;
+    const f = (v: number, max: number) => Math.max(0.04, Math.min(1, v / max));
+    // Solid = this level, lighter = what the next level adds (scaled against the top level).
+    const rows = [
+      { label: 'Interest', k0: f(now.rate, top.rate), k: f(next.rate, top.rate), text: `${arrow(pct(now.rate), pct(next.rate))}/min` },
+      { label: 'Earns on', k0: f(now.base, top.base), k: f(next.base, top.base), text: `$${arrow(now.base, next.base)}` },
+      { label: 'Holds', k0: f(now.storage, top.storage), k: f(next.storage, top.storage), text: arrow(now.storage, next.storage) },
+      { label: 'Refills', k0: f(now.kinds, top.kinds), k: f(next.kinds, top.kinds), text: `${arrow(now.kinds, next.kinds)} kinds` },
+    ];
+    const key = rows.map((r) => r.text).join('|');
+    if (this.cardStats.dataset.key === key) return;
+    this.cardStats.dataset.key = key;
+    this.cardStats.replaceChildren(...rows.map(statRow));
+  }
+
+  /** Keys while the vault is open: 1–9 banks that hotbar slot's stack (Shift: just one), like clicking it. */
+  key(e: KeyboardEvent): boolean {
+    const me = this.me;
+    if (!me || !this.wrap || e.repeat || e.target instanceof HTMLInputElement) return false;
+    const digit = /^Digit([1-9])$/.exec(e.code) ?? /^Numpad([1-9])$/.exec(e.code);
+    if (!digit) return false;
+    e.preventDefault();
+    const slot = Number(digit[1]) - 1;
+    const kind = me.hotbar[slot];
+    const cell = this.carriedGrid.children[slot] as HTMLElement | undefined;
+    if (!kind || countOf(me.inv, kind) <= 0) { if (cell) flashDeny(cell); return true; }
+    const d = { kind, from: 'carried' as const };
+    const n = e.shiftKey ? this.count(d, { shift: false, one: true, drag: true }, true) : this.count(d, { shift: false, one: false, drag: false });
+    this.sendMove(kind, n, 'carried');
+    return true;
+  }
+
   private emptyCell() {
     const c = el('div', 'vcell empty');
     return c;
   }
 
-  private cell(kind: HotbarItem, side: Side, me: PlayerState, id: string): HTMLElement {
+  private cell(kind: HotbarItem, side: Side, me: PlayerState, id: string, slot = -1): HTMLElement {
     const inv = side === 'carried' ? me.inv : me.vault;
     const c = el('div', 'vcell');
     c.dataset.kind = kind;
     c.dataset.side = side;
     c.dataset.testid = id;
     c.dataset.group = iconGroup(kind);
+    c.dataset.rarity = rarityOf(kind);
     c.dataset.count = String(countOf(inv, kind));
-    const icon = el('span', 'sicon');
-    icon.innerHTML = ICONS[kind];
-    c.append(icon, el('span', 'vcount', cellCount(kind, inv)));
+    c.append(artOf(kind), el('span', 'vcount', cellCount(kind, inv)));
+    if (slot >= 0) c.append(el('span', 'sh-key', String(slot + 1)));
     const name = ITEM_NAMES[kind] ?? kind;
     c.setAttribute('aria-label', `${name} ${cellCount(kind, inv)} (${side === 'carried' ? 'carried' : 'in vault'})`);
     this.tip(c, `${name} ${cellCount(kind, inv)} · click to ${side === 'carried' ? 'bank' : 'take'} · Shift-click: 1`);
@@ -307,7 +381,7 @@ export class VaultPanel {
     return this.amount.value !== '' && Number.isFinite(v) && v > 0 ? v : 0;
   }
 
-  private count(d: Drag, m: Pick<MoveMods, 'shift' | 'one' | 'drag'>, ignoreExact = false): number {
+  private count(d: Pick<Drag, 'kind' | 'from'>, m: Pick<MoveMods, 'shift' | 'one' | 'drag'>, ignoreExact = false): number {
     const me = this.me;
     if (!me) return 0;
     const have = countOf(d.from === 'carried' ? me.inv : me.vault, d.kind);
@@ -322,8 +396,8 @@ export class VaultPanel {
       d.moved = true;
       d.ghost = el('div', 'vcell vghost');
       d.ghost.dataset.group = iconGroup(d.kind);
-      d.ghost.innerHTML = ICONS[d.kind];
-      d.ghost.append(el('span', 'vcount'));
+      d.ghost.dataset.rarity = rarityOf(d.kind);
+      d.ghost.append(artOf(d.kind), el('span', 'vcount'));
       document.body.append(d.ghost);
       d.cell.classList.add('dragging');
     }
@@ -355,9 +429,16 @@ export class VaultPanel {
     // Click: the whole stack (or the exact amount under More); Shift / Ctrl / Alt-click: just one.
     if (!d.moved) n = shift || one ? this.count(d, { shift: false, one: true, drag: true }, true) : this.count(d, { shift: false, one: false, drag: false });
     else if (target === to) n = this.count(d, { shift, one, drag: true });
-    const a = moveAction(d.kind, n, d.from, d.from === 'carried' ? me.inv : me.vault);
-    if (a?.deposit && itemUnits(me.vault) + (isUnitKind(d.kind) ? 1 : n) > vaultSpec(me).storage) {
-      setText(this.info, `Vault full: Lv${vaultLevel(me)} holds ${vaultSpec(me).storage} items (upgrade for more)`);
+    this.sendMove(d.kind, n, d.from);
+  }
+
+  /** Move `n` of `kind` off side `from` (refused with a note when the vault is full). */
+  private sendMove(kind: HotbarItem, n: number, from: Side) {
+    const me = this.me;
+    if (!me) return;
+    const a = moveAction(kind, n, from, from === 'carried' ? me.inv : me.vault);
+    if (a?.deposit && itemUnits(me.vault) + (isUnitKind(kind) ? 1 : n) > vaultSpec(me).storage) {
+      this.setInfo(`Vault full: Lv${vaultLevel(me)} holds ${vaultSpec(me).storage} items (upgrade for more)`);
       this.info.classList.add('on');
       return;
     }
@@ -384,7 +465,7 @@ export class VaultPanel {
     const v = Math.max(0, Math.min(max, this.exact() + step));
     this.amount.value = v ? String(v) : '';
     this.showMore(true); // the amount box shows what a click will move now
-    setText(this.info, v ? `Moves ${v} per click or drag (scroll to change, clear the box for the whole stack)` : VAULT_HINT);
+    this.setInfo(v ? `Moves ${v} per click or drag (scroll to change, clear the box for the whole stack)` : VAULT_HINT);
     this.info.classList.toggle('on', true);
   }
 
@@ -417,8 +498,7 @@ export class VaultPanel {
       const n = this.draft.items[kind] ?? 0;
       const r = el('div', `vl-item${n > 0 ? ' on' : ''}`);
       r.dataset.group = iconGroup(kind);
-      const icon = el('span', 'sicon');
-      icon.innerHTML = ICONS[kind];
+      const icon = artOf(kind);
       const step = (t: string, d: number, id: string) => {
         const b = el('button', 'vl-step', t);
         b.type = 'button';
@@ -426,7 +506,7 @@ export class VaultPanel {
         b.onclick = (e) => {
           const next = bumpLoadout(this.draft, kind, d * (e.shiftKey ? 5 : 1), maxKinds);
           if (next) this.editLoadout(next);
-          else if (d > 0 && n === 0) { setText(this.info, `Lv${vaultLevel(me)} refills ${maxKinds} kinds: remove one first (or upgrade the vault)`); this.info.classList.add('on'); }
+          else if (d > 0 && n === 0) { this.setInfo(`Lv${vaultLevel(me)} refills ${maxKinds} kinds: remove one first (or upgrade the vault)`); this.info.classList.add('on'); }
         };
         return b;
       };
@@ -440,10 +520,16 @@ export class VaultPanel {
     this.loadoutBox.replaceChildren(...rows);
   }
 
+  /** The footer tip line: truncated with "…" when long, so the full text is also its tooltip. */
+  private setInfo(t: string) {
+    setText(this.info, t);
+    if (this.info.title !== t) this.info.title = t;
+  }
+
   private tip(node: HTMLElement, text: string) {
     node.title = text;
-    node.addEventListener('mouseenter', () => { setText(this.info, text); this.info.classList.add('on'); });
-    node.addEventListener('mouseleave', () => { setText(this.info, VAULT_HINT); this.info.classList.remove('on'); });
+    node.addEventListener('mouseenter', () => { this.setInfo(text); this.info.classList.add('on'); });
+    node.addEventListener('mouseleave', () => { this.setInfo(VAULT_HINT); this.info.classList.remove('on'); });
   }
 }
 
@@ -454,6 +540,20 @@ export const ITEM_NAMES: Record<HotbarItem, string> = {
   grenade: 'Grenade', charge: 'Charge', medkit: 'Medkit', trap: 'Trap', turret: 'Turret', smoke: 'Smoke', flash: 'Flash',
   shieldSmall: 'Shield S', shieldBig: 'Shield L', healPotion: 'Heal', speedPotion: 'Speed', grapple: 'Hook',
 };
+
+/** An item's baked render (shopArt atlas) in the `.sicon` box the vault styles size. */
+function artOf(kind: HotbarItem): HTMLElement {
+  const box = el('span', 'sicon');
+  const art = shopArt(kind);
+  if (art) box.append(art);
+  else console.error(`[vault] no art for ${kind}`);
+  return box;
+}
+
+/** A refused key: shake the cell (the shop's deny shake, hud.ts HUD_FX). */
+function flashDeny(node: HTMLElement) {
+  node.animate([{ transform: 'none' }, { transform: 'translateX(-5px)' }, { transform: 'translateX(5px)' }, { transform: 'translateX(-3px)' }, { transform: 'translateX(2px)' }, { transform: 'none' }], { duration: 380, easing: 'ease-out' });
+}
 
 /** The refill does something on respawn: items to top up or cash to hand back. */
 const refillOn = (l: Loadout) => l.keep > 0 || Object.values(l.items).some((n) => (n ?? 0) > 0);
