@@ -240,6 +240,25 @@ export const UP_PARAMS: Readonly<Record<string, number>> = Object.freeze({
   'cognition.policy.easy': 0, 'cognition.policy.medium': 0, 'cognition.policy.hard': 0, 'cognition.policy.pro': 0,
   'cognition.policySec.easy': 8, 'cognition.policySec.medium': 8, 'cognition.policySec.hard': 8,
   'cognition.policySec.pro': 8,
+  // Turrets (TURRET, NET 62) pinned at their ship-time defaults (9c12659a): the user plays the game as it is now, turrets
+  // included, so the stand-in buys, places and counters them like the bots did at ship time (a turret-blind proxy
+  // would be easier than the user); later turret tuning doesn't move it.
+  'turret.carry.easy': 1, 'turret.carry.medium': 1, 'turret.carry.hard': 1, 'turret.carry.pro': 1,
+  'turret.rich.easy': 400, 'turret.rich.medium': 500, 'turret.rich.hard': 700, 'turret.rich.pro': 650,
+  'turret.odds.easy': 0.35, 'turret.odds.medium': 0.5, 'turret.odds.hard': 0.75, 'turret.odds.pro': 1,
+  'turret.place.easy': 0, 'turret.place.medium': 1, 'turret.place.hard': 2, 'turret.place.pro': 3,
+  'turret.renewHp.easy': 0, 'turret.renewHp.medium': 0, 'turret.renewHp.hard': 0, 'turret.renewHp.pro': 60,
+  'turret.setScore': 0.5, 'turret.threatened.easy': 0, 'turret.threatened.medium': 0, 'turret.threatened.hard': 0,
+  'turret.threatened.pro': 1, 'turret.counter.easy': 0, 'turret.counter.medium': 1, 'turret.counter.hard': 2,
+  'turret.counter.pro': 2, 'turret.easyShoot': 0.35, 'turret.engageM.easy': 30, 'turret.engageM.medium': 32,
+  'turret.engageM.hard': 90, 'turret.engageM.pro': 90, 'turret.routeRisk': 80, 'turret.giveUpSec': 30,
+  'turret.guardM.easy': 30, 'turret.guardM.medium': 45, 'turret.guardM.hard': 90, 'turret.guardM.pro': 90,
+  'turret.sealThrough.easy': 1, 'turret.sealThrough.medium': 0.5, 'turret.sealThrough.hard': 1,
+  'turret.sealThrough.pro': 1, 'turret.boom.easy': 1, 'turret.boom.medium': 2, 'turret.boom.hard': 3,
+  'turret.boom.pro': 3, 'turret.sneak.easy': 0, 'turret.sneak.medium': 0.3, 'turret.sneak.hard': 0.7,
+  'turret.sneak.pro': 1, 'turret.endLeft': 4, 'turret.endBuy.easy': 1, 'turret.endBuy.medium': 0.5,
+  'turret.endBuy.hard': 0, 'turret.endBuy.pro': 0, 'turret.endPush.easy': 0, 'turret.endPush.medium': 0.5,
+  'turret.endPush.hard': 1, 'turret.endPush.pro': 1,
 });
 
 /**
