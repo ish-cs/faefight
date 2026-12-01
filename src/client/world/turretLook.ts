@@ -72,3 +72,52 @@ export class YawTrack {
   }
 }
 const HIST = 6;
+
+/**
+ * Health bar over a turret (world/turrets.ts): shown only once it has been damaged (hit, not just the slow decay; the
+ * user's call: a full-health turret shows nothing), full alpha out to BAR_NEAR m, faded out by BAR_FAR m.
+ */
+export const BAR_NEAR = 30, BAR_FAR = 45;
+/** Bar alpha at `d` m from the camera (smooth fade between BAR_NEAR and BAR_FAR). */
+export function barAlpha(d: number): number {
+  if (!(d < BAR_FAR)) return 0;
+  if (d <= BAR_NEAR) return 1;
+  const k = (d - BAR_NEAR) / (BAR_FAR - BAR_NEAR);
+  return 1 - k * k * (3 - 2 * k);
+}
+/** Filled part of the bar (0..1) at `hp`. */
+export const hpFrac = (hp: number): number => Math.min(1, Math.max(0, hp / TURRET.hp));
+/** Hit flash (0..1) `ms` real milliseconds after the hit. */
+export function barFlash(ms: number): number {
+  if (!(ms >= 0) || ms >= BAR_FLASH_MS) return 0;
+  return 1 - ms / BAR_FLASH_MS;
+}
+export const BAR_FLASH_MS = 220;
+
+type Hurt = { hp: number; t: number; hurt: boolean; hitMs: number };
+/**
+ * Which turrets have been hit, from their snapshot hp: a drop beyond the decay since the last sample (plus 1 for the
+ * snapshot's rounding up) is a hit. A first sighting counts as unhurt; time going back (replay seek) or hp going up
+ * resets the turret.
+ */
+export class TurretHurt {
+  private m = new Map<number, Hurt>();
+  update(list: readonly Pick<TurretNet, 'id' | 'hp'>[], time: number, ms: number): void {
+    for (const t of list) {
+      const h = this.m.get(t.id);
+      if (!h) { this.m.set(t.id, { hp: t.hp, t: time, hurt: false, hitMs: -Infinity }); continue; }
+      if (time < h.t - 1e-6 || t.hp > h.hp) { h.hp = t.hp; h.t = time; h.hurt = false; h.hitMs = -Infinity; continue; }
+      const decay = (TURRET.decayPerMin / 60) * (time - h.t);
+      if (h.hp - t.hp > decay + 1 + 1e-6) { h.hurt = true; h.hitMs = ms; }
+      h.hp = t.hp; h.t = time;
+    }
+    if (this.m.size > list.length) {
+      const live = new Set(list.map((t) => t.id));
+      for (const id of this.m.keys()) if (!live.has(id)) this.m.delete(id);
+    }
+  }
+  /** Has it been hit (bar shown)? */
+  hurt(id: number): boolean { return this.m.get(id)?.hurt ?? false; }
+  /** Real time (ms) of its last hit, -Infinity if none. */
+  hitMs(id: number): number { return this.m.get(id)?.hitMs ?? -Infinity; }
+}

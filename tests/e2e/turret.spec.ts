@@ -17,7 +17,7 @@ type V = { x: number; y: number; z: number };
 type Player = { id: number; island: number; hp: number; shield: number; alive: boolean; pos: V; hotbar: (string | null)[]; inv: { turrets?: number; cash: number } };
 type Turret = { id: number; owner: number; pos: V; yaw: number; hp: number; tgt: number; fired: number; arm: number };
 type Snap = { time: number; players: Player[]; turrets?: Turret[] };
-type Info = { drawn: number; shots: number; ghost: (V & { ok: boolean }) | null; ring: number | null };
+type Info = { drawn: number; shots: number; bars: number; ghost: (V & { ok: boolean }) | null; ring: number | null };
 
 const SHOTS = !!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.TURRET_SHOTS;
 const shot = (page: Page, name: string) => page.screenshot({ path: SHOTS ? `docs/screens/turret-${name}.png` : `test-results/turret-${name}.png` });
@@ -102,6 +102,8 @@ test('buy a sentry turret, set it on my island (not theirs); it shoots the enemy
   await page.waitForTimeout(2500);
   expect((await me()).hp).toBe(hp0);
   expect((await snap()).turrets![0].tgt).toBe(-1);
+  // Full health (only decay so far): no health bar.
+  expect((await info()).bars).toBe(0);
 
   // Watch from behind it while the bot walks up in front (kept there, out of its spawn protection): lock, shots, damage.
   await dbg(page, 'teleport', tu.pos.x - 4, tu.pos.z + 1.5);
@@ -123,5 +125,16 @@ test('buy a sentry turret, set it on my island (not theirs); it shoots the enemy
   const after = (await snap()).players.find((p) => p.id === bot0.id)!;
   expect(after.hp + after.shield < botHp || !after.alive).toBe(true);
   expect((await me()).hp).toBe(hp0);
+
+  // Damaged (a hostile grenade 3.2 m off: ~120 of its 200 hp): its health bar shows over it.
+  await dbg(page, 'teleport', tu.pos.x - 6, tu.pos.z + 2);
+  await look(page, -Math.PI / 2 - 0.3, -0.1);
+  const hpBefore = (await snap()).turrets!.find((x) => x.id === tu.id)!.hp;
+  await dbg(page, 'explode', 'grenade', tu.pos.x + 3.2, tu.pos.z, 0, bot0.id);
+  await expect.poll(async () => (await snap()).turrets?.find((x) => x.id === tu.id)?.hp ?? 0, { timeout: 3000 }).toBeLessThan(hpBefore - 50);
+  expect((await snap()).turrets?.find((x) => x.id === tu.id)?.hp ?? 0).toBeGreaterThan(0);
+  await expect.poll(async () => (await info()).bars, { timeout: 3000 }).toBe(1);
+  await page.waitForTimeout(400);
+  await shot(page, 'healthbar');
   expect(errors).toEqual([]);
 });

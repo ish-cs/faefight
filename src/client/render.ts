@@ -750,7 +750,7 @@ export class Renderer {
     this.storm.frame(dt, this.camera, this.world.sky.quality, simT);
     this.beacons.frame(dt, settings.get().gameplay.islandBeacons);
     this.traps.frame(simT);
-    this.turrets.frame(simT, this.world.pieceFx.particles, this.humanId);
+    this.turrets.frame(simT, this.world.pieceFx.particles, this.humanId, this.camera);
     this.smoke.frame(snap?.smokes, this.smokeNow, this.camera.position);
     this.smokeFog = smokeDepth(snap?.smokes, this.camera.position, this.smokeNow);
     this.barriers?.frame(simT, this.world.pieceFx.particles);
