@@ -45,6 +45,7 @@ import { GameSettingsPanel, formatSetting } from './gameSettingsUi';
 import { sanitizeSettings } from '../net/sanitize';
 import type { GameSettings } from '../sim/settings';
 import type { FromWorker, ToWorker } from './protocol';
+import { PieceRestore } from './samePieces';
 import { HostSession, JOIN_ERRORS, JoinError, joinRoom, type SpectateResult } from './session';
 import { ENDGAME_ALREADY, ENDGAME_HOST_ONLY, ENDGAME_NOT_IN_MATCH, ENDGAME_OVER, ENDGAME_STARTED, FLY_SPEED, FLY_USAGE, flySpeedIs, flySpeedSet, HELP_TEXT, HOST_ONLY, MONEY_HOST_ONLY, MONEY_NOT_IN_MATCH, MONEY_USAGE, moneyGiven, NOT_IN_PRACTICE, NOT_IN_REPLAY, parseCommand, PLAYAS_HOST_ONLY, PLAYAS_NOT_IN_MATCH, playAsTarget, playingAs, unknownCommand, type Command } from './commands';
 import { currentDevice, currentIsChromium, isMobileDevice, showComputerOnly } from './device';
@@ -261,6 +262,7 @@ function workerBackend(setupFor: (w: Worker) => { setup: MatchSetup; humanId: nu
     viewOf: (id) => session?.viewOf(id) ?? null,
     sendView: session ? (v) => session.setLocalView(v) : undefined,
     connect(sink) {
+      const pieceRestore = new PieceRestore(); // the worker leaves unchanged piece lists out (samePieces.ts)
       worker.onerror = (e) => { console.error('[worker] crashed', e.message); errors?.report('worker', e.message, `at ${e.filename}:${e.lineno}:${e.colno}`); sink.fatal('Simulation crashed', e.message); };
       worker.onmessage = (e: MessageEvent<FromWorker>) => {
         const m = e.data;
@@ -268,6 +270,7 @@ function workerBackend(setupFor: (w: Worker) => { setup: MatchSetup; humanId: nu
           sink.map(m.map, m.humanId, m.humanIsland);
           session?.onMap(m.map, m.islands);
         } else if (m.type === 'snapshot') {
+          pieceRestore.apply(m);
           simTime = m.snap.time;
           sink.snapshot(m.snap);
           session?.onSnapshot(m.snap);
@@ -432,6 +435,7 @@ function remoteBackend(firstLink: Link, start: Extract<HostMsg, { t: 'start' }>,
             const h: Hosting = { worker: w, session: null, humanId: start.playerId, simTime: 0, unpeek: () => {} };
             h.unpeek = peekWhenHidden(w, () => h.simTime);
             hosting = h;
+            const hostPieces = new PieceRestore(); // the worker leaves unchanged piece lists out (samePieces.ts)
             const ready = new Promise<HostWorker>((resolve, reject) => {
               w.onerror = (e) => { console.error('[worker] crashed', e.message); reject(new Error(e.message)); };
               w.onmessage = (e: MessageEvent<FromWorker>) => {
@@ -439,6 +443,7 @@ function remoteBackend(firstLink: Link, start: Extract<HostMsg, { t: 'start' }>,
                 if (disposed) return;
                 if (m.type === 'restored') resolve(w);
                 else if (m.type === 'snapshot') {
+                  hostPieces.apply(m);
                   h.simTime = m.snap.time; sink.snapshot(m.snap); h.session?.onSnapshot(m.snap);
                   // Brain digests for the bot we follow and the bots friends follow (as workerBackend does).
                   const ids = [...new Set([...(hostFollow !== null ? [hostFollow] : []), ...(h.session?.brainWants() ?? [])])];

@@ -276,15 +276,25 @@ export class World {
   hazardEvent(e: MatchEvent) { this.hazards?.onEvent(e, this.pieceFx.particles); }
 
   syncPieces(pieces: PieceState[], fires?: FirePatch[]) {
-    this.pieces.sync(pieces);
-    this.pieceFx.sync(pieces);
-    this.debris.syncPieces(pieces);
+    // The very same list as last time (the worker left an unchanged list out: client/samePieces.ts): the piece-keyed
+    // layers have nothing to do; fires and the camera-relative water wakes still update.
+    const same = pieces === this.lastPieces;
+    this.lastPieces = pieces;
+    if (!same) {
+      this.pieces.sync(pieces);
+      this.pieceFx.sync(pieces);
+      this.debris.syncPieces(pieces);
+    }
     this.fire.sync(pieces, fires);
     this.water?.syncPieces(pieces, this.sky.camera.position);
+    if (same) { this.impacts.syncPieces(pieces, this.lastIds); return; }
     const ids = new Set<number>();
     for (const p of pieces) ids.add(p.id);
+    this.lastIds = ids;
     this.impacts.syncPieces(pieces, ids);
   }
+  private lastPieces: PieceState[] | null = null;
+  private lastIds: ReadonlySet<number> = new Set();
 
   /** `shot` / `explosion` events → world surface marks and impact bursts. */
   impactEvent(e: MatchEvent, view: Parameters<ImpactMarks['onEvent']>[1]) { this.impacts.onEvent(e, view); }
