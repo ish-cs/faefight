@@ -1,12 +1,16 @@
 import type { MapDef } from '../../sim/map';
 import type { MatchEvent, PlayerState, Snapshot, StormSnap } from '../../sim/types';
 import { ISLAND_COLORS } from '../colors';
-import { MinimapFog, mapBounds, mapCenters, type FogInput } from './model';
+import type { Baked } from './bake';
+import { MinimapFog, mapBounds, mapCenters, pieceColor, pieceFootprint, pieceHurt, trapShown, type FogInput } from './model';
 
 /**
  * The minimap: a corner map around you (north-up or turning with your view) and a big whole-map view (toggle key).
- * Two 2D canvases. The map itself (islands, bunkers, stations, piers) is drawn once per match into an offscreen
- * canvas; each redraw (MINI_HZ, not every frame) blits it under the moving layers (pieces, storm, players, pings).
+ * Two 2D canvases. The ground is the top-down bake of the real world (bake.ts, once per match after the warm-up), with
+ * a transparent marker layer over it (your home ring, vault, shops, centre stations); until the bake lands (or if it
+ * fails) a flat schematic of the map stands in. Each redraw (MINI_HZ, not every frame) blits those under the live
+ * layers: built pieces in their materials' colours, your traps, generator levels and sealed bunkers, storm, pings,
+ * players (fogged: model.ts).
  */
 import type { MinimapSize } from '../settings/store';
 export type { MinimapSize };
@@ -21,8 +25,8 @@ export const CORNER_RADIUS_M = 75;
 const C = {
   water: 'rgba(5, 15, 22, 0.78)', land: '#3c5a55', landEdge: 'rgba(245, 239, 228, 0.35)', centre: '#4f6b5c',
   home: '#1fc9b6', enemy: '#ff4436', ally: '#1fc9b6', ping: '#ff6a1f', gen: '#ffc62e', vault: '#1fc9b6', shop: '#ff6a1f',
-  potion: '#b98cff', well: '#7fd3ff', supply: '#f5efe4', dock: '#8a6a48', piece: 'rgba(245, 239, 228, 0.6)',
-  storm: 'rgba(130, 60, 200, 0.32)', stormEdge: '#b98cff', next: 'rgba(245, 239, 228, 0.85)', me: '#f5efe4', rim: 'rgba(150, 210, 228, 0.35)',
+  potion: '#b98cff', well: '#7fd3ff', supply: '#f5efe4', dock: '#8a6a48',
+  trap: '#e8e2d4', storm: 'rgba(130, 60, 200, 0.32)', stormEdge: '#b98cff', next: 'rgba(245, 239, 228, 0.85)', me: '#f5efe4', rim: 'rgba(150, 210, 228, 0.35)',
 };
 
 export type MinimapFrame = Omit<FogInput, 'now' | 'players' | 'hidden'> & {
@@ -41,8 +45,17 @@ export class Minimap {
   private bigCanvas = document.createElement('canvas');
   private ctx = this.canvas.getContext('2d')!;
   private bigCtx = this.bigCanvas.getContext('2d')!;
+  private def: MapDef | null = null;
+  /** Schematic stand-in (no bake yet) and the marker layer drawn over the bake: both cover `bounds` at layerK px/m. */
   private layer: HTMLCanvasElement | null = null;
+  private marks: HTMLCanvasElement | null = null;
   private layerK = 1;
+  /** The baked ground: full resolution (big map) and half (corner: drawn ~2.5 px/m, sharper from a near-size source). */
+  private bake: { big: HTMLCanvasElement; small: HTMLCanvasElement; minX: number; minZ: number; w: number; h: number } | null = null;
+  /** Open-sea colour of the bake (its border's median): fills the corner past the baked rect. */
+  private sea = C.water;
+  private quad: number[] = [0, 0, 0, 0, 0, 0, 0, 0];
+  private buckets = new Map<string, number[]>();
   private bounds = { minX: -50, maxX: 50, minZ: -50, maxZ: 50 };
   private home: number | null = null;
   readonly fog = new MinimapFog();
@@ -73,19 +86,45 @@ export class Minimap {
   /** New match map (once per match): bake the static layer. `home`: your island index (outlined), if any. */
   setMap(def: MapDef, home: number | null) {
     this.fog.reset();
+    if (def !== this.def) this.bake = null; // a new map's bake comes later (setBake)
+    this.def = def;
     this.home = home;
     this.bounds = mapBounds(def);
     const b = this.bounds, w = b.maxX - b.minX, h = b.maxZ - b.minZ;
     // ≤ 2048 px a side, ≤ 4 px/m: sharp in the corner, small enough for a 1 km+ 100-player ring.
     this.layerK = Math.min(4, 2048 / Math.max(w, h));
-    const L = document.createElement('canvas');
-    L.width = Math.ceil(w * this.layerK); L.height = Math.ceil(h * this.layerK);
-    const g = L.getContext('2d')!;
-    g.setTransform(this.layerK, 0, 0, this.layerK, -b.minX * this.layerK, -b.minZ * this.layerK);
-    drawStatic(g, def, home);
-    this.layer = L;
+    const layer = (markersOnly: boolean) => {
+      const L = document.createElement('canvas');
+      L.width = Math.ceil(w * this.layerK); L.height = Math.ceil(h * this.layerK);
+      const g = L.getContext('2d')!;
+      g.setTransform(this.layerK, 0, 0, this.layerK, -b.minX * this.layerK, -b.minZ * this.layerK);
+      drawStatic(g, def, home, markersOnly);
+      return L;
+    };
+    this.layer = layer(false);
+    this.marks = layer(true);
     this.last = this.lastBig = -1e9;
   }
+
+  /** The top-down bake of this match's world (bake.ts); null drops back to the schematic. */
+  setBake(b: Baked | null) {
+    if (!b) { this.bake = null; return; }
+    const small = document.createElement('canvas');
+    small.width = Math.max(1, Math.round(b.canvas.width / 2)); small.height = Math.max(1, Math.round(b.canvas.height / 2));
+    const g = small.getContext('2d')!;
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(b.canvas, 0, 0, small.width, small.height);
+    this.bake = { big: b.canvas, small, minX: b.minX, minZ: b.minZ, w: b.maxX - b.minX, h: b.maxZ - b.minZ };
+    this.sea = seaColor(small);
+    this.bakeStats = { ms: b.ms, cpuMs: b.cpuMs, taskMs: b.taskMs };
+    this.last = this.lastBig = -1e9;
+  }
+
+  get baked(): boolean { return !!this.bake; }
+  /** The baked ground at full size (debug / tests). */
+  get bakeCanvas(): HTMLCanvasElement | null { return this.bake?.big ?? null; }
+  /** The last bake's timings (ms, debug / perf test): wall, main thread, longest task. */
+  bakeStats = { ms: 0, cpuMs: 0, taskMs: 0 };
 
   setHome(home: number | null) { this.home = home; }
 
@@ -141,7 +180,7 @@ export class Minimap {
     g.clearRect(0, 0, W, W);
     g.save();
     g.beginPath(); g.arc(R, R, R - 1, 0, Math.PI * 2); g.clip();
-    g.fillStyle = C.water; g.fillRect(0, 0, W, W);
+    g.fillStyle = this.bake ? this.sea : C.water; g.fillRect(0, 0, W, W);
     g.translate(R, R); g.rotate(rot); g.scale(k, k); g.translate(-f.cx, -f.cz);
     this.drawWorld(g, f, k, CORNER_RADIUS_M * 1.5, f.cx, f.cz);
     g.restore();
@@ -177,15 +216,17 @@ export class Minimap {
   /** Everything in world units (the context already maps m → px at `k` px/m). `reach`: skip pieces farther than this from (ox, oz). */
   private drawWorld(g: CanvasRenderingContext2D, f: MinimapFrame, k: number, reach: number, ox: number, oz: number) {
     k /= Math.min(2, window.devicePixelRatio || 1); // sizes below are CSS px: sharp, same size on any screen
-    const b = this.bounds, s = f.snap;
-    if (this.layer) g.drawImage(this.layer, b.minX, b.minZ, this.layer.width / this.layerK, this.layer.height / this.layerK);
-    // Placed pieces (bridges, walls, ramps): coarse squares.
-    g.fillStyle = C.piece;
-    const pw = Math.max(1.2, 1.6 / k);
-    for (const p of s.pieces) {
-      if (Math.abs(p.pos.x - ox) > reach || Math.abs(p.pos.z - oz) > reach) continue;
-      g.fillRect(p.pos.x - pw, p.pos.z - pw, pw * 2, pw * 2);
+    const b = this.bounds, s = f.snap, bk = this.bake;
+    const over = bk ? this.marks : this.layer;
+    if (bk) {
+      // the half-size copy while it still has ≥ 1.25 source px per screen px (the corner), else full size (big map)
+      const src = (k * Math.min(2, window.devicePixelRatio || 1)) <= (bk.small.width / bk.w) * 1.25 ? bk.small : bk.big;
+      g.drawImage(src, bk.minX, bk.minZ, bk.w, bk.h);
     }
+    if (over) g.drawImage(over, b.minX, b.minZ, over.width / this.layerK, over.height / this.layerK);
+    this.drawPieces(g, s, k, reach, ox, oz);
+    this.drawIslands(g, s, k);
+    this.drawTraps(g, f, k);
     if (s.storm) drawStorm(g, s.storm as StormSnap & { zones?: { x: number; z: number; r: number }[] }, k);
     // Pings: an expanding ring where a shot was heard.
     const now = s.time;
@@ -208,7 +249,91 @@ export class Minimap {
     g.globalAlpha = 1;
   }
 
+  /**
+   * Built pieces from above: each footprint turned like the piece, in its material's colour; under half hp faded,
+   * burning orange. One path per colour (a few fills, not one per piece). Destroyed pieces are simply gone.
+   */
+  private drawPieces(g: CanvasRenderingContext2D, s: Snapshot, k: number, reach: number, ox: number, oz: number) {
+    if (!s.pieces.length) return;
+    const B = this.buckets, q = this.quad;
+    for (const a of B.values()) a.length = 0;
+    const minHalf = 0.9 / k; // ≥ ~2 CSS px across, so a 10 cm sheet still reads
+    for (const p of s.pieces) {
+      if (Math.abs(p.pos.x - ox) > reach || Math.abs(p.pos.z - oz) > reach) continue;
+      const key = p.burning ? '#ff7a2e' : pieceHurt(p) ? `${pieceColor(p)}|` : pieceColor(p);
+      let a = B.get(key);
+      if (!a) { a = []; B.set(key, a); }
+      pieceFootprint(p, minHalf, q);
+      for (let i = 0; i < 8; i++) a.push(q[i]);
+    }
+    g.lineWidth = 0.8 / k; g.strokeStyle = 'rgba(0,0,0,0.55)';
+    for (const [key, a] of B) {
+      if (!a.length) continue;
+      const hurt = key.endsWith('|');
+      g.globalAlpha = hurt ? 0.5 : 1;
+      g.fillStyle = hurt ? key.slice(0, -1) : key;
+      g.beginPath();
+      for (let i = 0; i < a.length; i += 8) {
+        g.moveTo(a[i], a[i + 1]); g.lineTo(a[i + 2], a[i + 3]); g.lineTo(a[i + 4], a[i + 5]); g.lineTo(a[i + 6], a[i + 7]); g.closePath();
+      }
+      g.fill(); g.stroke();
+    }
+    g.globalAlpha = 1;
+  }
+
+  /** Per island, live: the generator (bigger with each level) and a sealed bunker (a ring in the island's colour). */
+  private drawIslands(g: CanvasRenderingContext2D, s: Snapshot, k: number) {
+    const def = this.def;
+    if (!def) return;
+    g.lineWidth = 1 / k; g.strokeStyle = 'rgba(0,0,0,0.75)';
+    for (const isl of def.islands) {
+      const lvl = s.genLevels[isl.index] ?? 1;
+      g.fillStyle = C.gen;
+      g.beginPath(); g.arc(isl.generator.x, isl.generator.z, (1.6 + lvl * 0.7) / k, 0, Math.PI * 2); g.fill(); g.stroke();
+      if (s.sealed[isl.index]) {
+        const col = ISLAND_COLORS[(def.colors?.[isl.index] ?? isl.index) % ISLAND_COLORS.length];
+        g.save();
+        g.lineWidth = 2.2 / k; g.strokeStyle = `#${col.toString(16).padStart(6, '0')}`;
+        g.beginPath(); g.arc(isl.bunker.center.x, isl.bunker.center.z, 6 / k + 3, 0, Math.PI * 2); g.stroke();
+        g.restore();
+      }
+    }
+  }
+
+  /** Spike traps you know about (yours and your team's; all of them once you only watch). */
+  private drawTraps(g: CanvasRenderingContext2D, f: MinimapFrame, k: number) {
+    const traps = f.snap.traps;
+    if (!traps?.length) return;
+    const ps = f.snap.players;
+    const viewer = f.viewerId === null ? undefined : ps.find((p) => p.id === f.viewerId);
+    const h = 2.4 / k;
+    g.fillStyle = C.trap; g.lineWidth = 0.8 / k; g.strokeStyle = 'rgba(0,0,0,0.8)';
+    for (const t of traps) {
+      if (!trapShown(t, viewer, ps.find((p) => p.id === t.owner), f.spectator)) continue;
+      g.beginPath(); // a 4-point star
+      g.moveTo(t.pos.x, t.pos.z - h); g.lineTo(t.pos.x + h * 0.3, t.pos.z - h * 0.3); g.lineTo(t.pos.x + h, t.pos.z);
+      g.lineTo(t.pos.x + h * 0.3, t.pos.z + h * 0.3); g.lineTo(t.pos.x, t.pos.z + h); g.lineTo(t.pos.x - h * 0.3, t.pos.z + h * 0.3);
+      g.lineTo(t.pos.x - h, t.pos.z); g.lineTo(t.pos.x - h * 0.3, t.pos.z - h * 0.3); g.closePath();
+      g.fill(); g.stroke();
+    }
+  }
+
   destroy() { this.root.remove(); this.big.remove(); }
+}
+
+/** The bake's sea colour: the median (by brightness) of its water-blue pixels on a coarse grid (`c`: the small copy). */
+function seaColor(c: HTMLCanvasElement): string {
+  const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data, step = 16;
+  const px: number[][] = [];
+  for (let y = 0; y < c.height; y += step) {
+    for (let x = 0; x < c.width; x += step) {
+      const i = (y * c.width + x) * 4;
+      if (d[i + 2] > d[i] + 20 && d[i + 2] >= d[i + 1]) px.push([d[i], d[i + 1], d[i + 2]]);
+    }
+  }
+  px.sort((a, b) => a[0] + a[1] + a[2] - (b[0] + b[1] + b[2]));
+  const m = px[px.length >> 1] ?? [5, 15, 22];
+  return `rgb(${m[0]}, ${m[1]}, ${m[2]})`;
 }
 
 function drawStorm(g: CanvasRenderingContext2D, st: StormSnap & { zones?: { x: number; z: number; r: number }[] }, k: number) {
@@ -238,16 +363,21 @@ function arrow(g: CanvasRenderingContext2D, x: number, y: number, ang: number, s
   g.restore();
 }
 
-/** The map (once per match): islands, centres and their stations, bunkers, piers. World units. */
-function drawStatic(g: CanvasRenderingContext2D, def: MapDef, home: number | null) {
-  for (const d of def.docks ?? []) {
+/**
+ * The map (once per match), world units. Schematic: islands, centres and their stations, bunkers, piers. Markers only
+ * (over the bake, which already shows the ground, bunkers and piers): your home ring and the station / vault / shop icons.
+ */
+function drawStatic(g: CanvasRenderingContext2D, def: MapDef, home: number | null, markersOnly: boolean) {
+  if (!markersOnly) for (const d of def.docks ?? []) {
     g.save(); g.translate(d.center.x, d.center.z); g.rotate(-d.rotY);
     g.fillStyle = C.dock; g.fillRect(-d.half.x, -d.half.z, d.half.x * 2, d.half.z * 2);
     g.restore();
   }
   for (const c of mapCenters(def)) {
-    g.fillStyle = C.centre; g.beginPath(); g.arc(c.center.x, c.center.z, c.radius, 0, Math.PI * 2); g.fill();
-    g.lineWidth = 0.8; g.strokeStyle = C.landEdge; g.stroke();
+    if (!markersOnly) {
+      g.fillStyle = C.centre; g.beginPath(); g.arc(c.center.x, c.center.z, c.radius, 0, Math.PI * 2); g.fill();
+      g.lineWidth = 0.8; g.strokeStyle = C.landEdge; g.stroke();
+    }
     g.lineWidth = 1; g.strokeStyle = C.well; g.beginPath(); g.arc(c.shieldWell.x, c.shieldWell.z, 2.4, 0, Math.PI * 2); g.stroke();
     dot(g, c.goldGen.x, c.goldGen.z, 2.2, C.gen);
     square(g, c.supplyGen.x, c.supplyGen.z, 1.8, C.supply);
@@ -255,16 +385,20 @@ function drawStatic(g: CanvasRenderingContext2D, def: MapDef, home: number | nul
   }
   for (const isl of def.islands) {
     const col = ISLAND_COLORS[(def.colors?.[isl.index] ?? isl.index) % ISLAND_COLORS.length]; // palette index → colour
-    g.fillStyle = C.land; g.beginPath(); g.arc(isl.center.x, isl.center.z, isl.radius, 0, Math.PI * 2); g.fill();
     const mine = isl.index === home;
-    g.lineWidth = mine ? 2.2 : 0.8; g.strokeStyle = mine ? C.home : C.landEdge; g.stroke();
-    // Bunker: a square in the island's colour, turned to its facing.
-    g.save(); g.translate(isl.bunker.center.x, isl.bunker.center.z); g.rotate(-isl.bunker.facingYaw);
-    g.fillStyle = `#${col.toString(16).padStart(6, '0')}`;
-    g.fillRect(-3.2, -3.2, 6.4, 6.4);
-    g.lineWidth = 0.8; g.strokeStyle = 'rgba(0,0,0,0.6)'; g.strokeRect(-3.2, -3.2, 6.4, 6.4);
-    g.restore();
-    dot(g, isl.generator.x, isl.generator.z, 1.7, C.gen);
+    g.beginPath(); g.arc(isl.center.x, isl.center.z, isl.radius, 0, Math.PI * 2);
+    if (!markersOnly) {
+      g.fillStyle = C.land; g.fill();
+      g.lineWidth = mine ? 2.2 : 0.8; g.strokeStyle = mine ? C.home : C.landEdge; g.stroke();
+      // Bunker: a square in the island's colour, turned to its facing.
+      g.save(); g.translate(isl.bunker.center.x, isl.bunker.center.z); g.rotate(-isl.bunker.facingYaw);
+      g.fillStyle = `#${col.toString(16).padStart(6, '0')}`;
+      g.fillRect(-3.2, -3.2, 6.4, 6.4);
+      g.lineWidth = 0.8; g.strokeStyle = 'rgba(0,0,0,0.6)'; g.strokeRect(-3.2, -3.2, 6.4, 6.4);
+      g.restore();
+    } else if (mine) {
+      g.lineWidth = 2.2; g.strokeStyle = C.home; g.stroke();
+    }
     diamond(g, isl.vault.x, isl.vault.z, 1.9, C.vault);
     square(g, isl.shop.x, isl.shop.z, 1.5, C.shop);
   }
