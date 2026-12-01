@@ -51,6 +51,14 @@ export type MatchOptions = { makeBot?: (id: number, difficulty: Difficulty, rng:
 
 const MAX_PITCH = 1.4;
 const SIGHT_RANGE = 120;
+/**
+ * Perceiving a shooter (replay 54c4dd: a rifle hit bots from 120-150 m that could never see the shooter, 314 damage,
+ * none answered; sniping bots from past their sight went unanswered): someone who hit me within ATTACKER_SEC is seen out
+ * to past the longest gun's reach (the tracer and the crack give them away), line of sight and smoke permitting. Tracers
+ * that land on me count too, however far they came from.
+ */
+const ATTACKER_SEC = 3;
+const ATTACKER_SIGHT = Math.max(...Object.values(WEAPONS).map((w) => w.range)) + 10;
 /** How long hits/tracers stay in a bot's short-term memory, and how long the kill feed is. */
 const RECENT_SEC = 4;
 const FEED_SEC = 30;
@@ -995,7 +1003,7 @@ export class Match implements MatchApi {
       if (blind || o.id === self.id || !o.alive || isAlly(o, self)) continue;
       const chest = v3(o.pos.x, o.pos.y + 1.2, o.pos.z);
       const d = dist(eye, chest);
-      if (d > SIGHT_RANGE) continue;
+      if (d > SIGHT_RANGE && !(d <= ATTACKER_SIGHT && this.hits.some((h) => h.target === self.id && h.by === o.id && now - h.t <= ATTACKER_SEC))) continue;
       const hit = this.physics.raycast(eye, norm(sub(chest, eye)), d + 0.5, self.id, true); // sight passes firing slits
       // Smoke between us hides them (head and body alike).
       if (smokes.length && smokeBlocks(smokes, eye, chest, now)) continue;
@@ -1025,7 +1033,7 @@ export class Match implements MatchApi {
       genLevels: [...this.s.genLevels],
       sealed: [...this.sealed],
       hurt: this.hits.filter((h) => h.target === self.id).map(({ t, by, amount }) => ({ t, by, amount })),
-      shots: this.shots.filter((s) => s.by !== self.id && dist(s.from, eye) <= SIGHT_RANGE),
+      shots: this.shots.filter((s) => s.by !== self.id && (dist(s.from, eye) <= SIGHT_RANGE || dist(s.to, eye) <= 4)),
       feed: [...this.feed],
       // Only bags I'd take something from: crate ammo for a gun I own, nothing a full hotbar can't hold, not my own
       // drop while its pickup delay runs (canPickUp).
