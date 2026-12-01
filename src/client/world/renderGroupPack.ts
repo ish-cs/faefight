@@ -26,7 +26,6 @@ type UniformsGroup = { groupNode?: unknown; uniforms?: NodeUniformGPU[] };
 type Builder = {
   material: unknown; uniformGroups: Record<string, UniformsGroup | undefined>; bindings: Record<string, Record<string, unknown>>;
   buildCode(): void; getUniformFromNode(n: Node, type: string, stage: string, name: string | null): unknown;
-  getDataFromNode?(n: Node, stage: string): { uniform?: { name: string } };
 };
 type Frame = { updateNode(n: Node): void };
 type Nodes = { nodeFrame: Frame; updateGroup(b: UniformsGroup): boolean };
@@ -46,7 +45,7 @@ let on = !perfOff('norgpack');
  * material (a body LOD made on a kill) — gets exactly the code the load-time warm-up compiled, not one against a grown
  * set (a new pipeline mid-match: a killcam hitch). Cloned materials share their source's signature, so they share its set.
  */
-type PackState = { known: Map<Node, string>; perSignature: Map<string, [Node, string][]> };
+type PackState = { known: Map<Node, string>; rank: Map<Node, number>; perSignature: Map<string, [Node, string][]> };
 
 /**
  * CSMShadowNode.setup() → _setupFade() / _setupStandard() create the cascade-selection nodes (shadowFar, camera.near and
@@ -71,7 +70,7 @@ function eligible(n: Node): boolean {
   return n.isUniformNode === true && n.groupNode === renderGroup && n.updateType !== 'object';
 }
 
-function pack(b: Builder, { known, perSignature }: PackState) {
+function pack(b: Builder, { known, rank, perSignature }: PackState) {
   const g = b.uniformGroups.render;
   if (!g?.uniforms || g.groupNode !== renderGroup) return; // no render-group uniforms: nothing to share
   const stage = b.bindings.vertex?.render ? 'vertex' : b.bindings.fragment?.render ? 'fragment' : null;
@@ -83,24 +82,29 @@ function pack(b: Builder, { known, perSignature }: PackState) {
     have.add(n);
     if (known.size < CAP && !known.has(n) && eligible(n)) {
       const t = n.getInputType(b);
-      if (!NOT_PLAIN.has(t)) known.set(n, t);
+      if (!NOT_PLAIN.has(t)) { known.set(n, t); rank.set(n, rank.size); }
     }
   }
   const sig = g.uniforms.map((u) => u.nodeUniform.node.id).sort((x, y) => x - y).join(',');
   let set = perSignature.get(sig);
   if (!set) perSignature.set(sig, set = [...known]);
-  // Canonical order → the same WGSL on every page load. The order `known` was filled in follows build / node-creation
-  // order, which varies between loads (async preloads, light setup); unnamed uniforms are then named by position
-  // (nodeUniformN), so the struct text changed from load to load (~180 of ~420 shaders) and every load missed the
-  // browser's / driver's shader caches: cold compiles held the warm-up 10-30 s. Injected fields are never read by the
-  // shader, so sorted by type (then by any fixed name) they make identical text whichever node fills which slot.
-  const named = (n: Node) => n.name || b.getDataFromNode?.(n, stage).uniform?.name || '';
-  const add = set.filter(([n]) => !have.has(n)).map(([n, t]) => [n, t, named(n)] as const)
-    .sort((x, y) => (x[1] < y[1] ? -1 : x[1] > y[1] ? 1 : x[2] < y[2] ? -1 : x[2] > y[2] ? 1 : 0));
-  for (const [n, t] of add) {
+  for (const [n, t] of set) {
+    if (have.has(n)) continue;
     b.getUniformFromNode(n, t, stage, n.name || null);
     renderGroupPackStats.injected++;
   }
+  // Canonical field order → the same WGSL on every page load. three lays the 'render' struct out in node.id order
+  // (Bindings sorts the shared group by id), but ids follow node-creation order, which varies between loads (lightUniforms,
+  // cloth, grass uniforms are made before or after hundreds of others depending on async loading). The struct text then
+  // changed from load to load (~180 of ~420 shaders), every load missed the browser's / driver's shader caches and cold
+  // compiles held the warm-up 10-30 s. First-seen order is fixed by the warm-up's build order, so fields go in that order
+  // (unseen ones after, by id), set now for the code and kept by three's later sort for the buffer layout and share key.
+  const byRank = (x: NodeUniformGPU, y: NodeUniformGPU) => {
+    const a = x.nodeUniform.node, c = y.nodeUniform.node;
+    return (rank.get(a) ?? CAP + a.id) - (rank.get(c) ?? CAP + c.id);
+  };
+  g.uniforms.sort(byRank);
+  Object.defineProperty(g.uniforms, 'sort', { value: (_cmp?: unknown) => Array.prototype.sort.call(g.uniforms!, byRank), configurable: true });
   renderGroupPackStats.known = known.size;
 }
 
@@ -113,7 +117,7 @@ export function installRenderGroupPack(gpu: THREE.WebGPURenderer) {
     console.warn('[renderGroupPack] three internals changed (no backend.createNodeBuilder / _nodes.updateGroup / contextNode): packing disabled');
     return;
   }
-  const state: PackState = { known: new Map(), perSignature: new Map() };
+  const state: PackState = { known: new Map(), rank: new Map(), perSignature: new Map() };
   const create = backend.createNodeBuilder.bind(backend);
   backend.createNodeBuilder = (o, r) => {
     const b = create(o, r);

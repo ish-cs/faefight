@@ -7,13 +7,20 @@ type N = { id: number; name?: string; groupNode: unknown; isUniformNode: boolean
 const node = (id: number, groupNode: unknown = renderGroup, type = 'float', updateType = 'none'): N =>
   ({ id, groupNode, isUniformNode: true, updateType, getInputType: () => type });
 
+const laidOut: N[][] = [];
+
 /** Minimal stand-in for three's WGSLNodeBuilder: a 'render' uniforms group and getUniformFromNode adding to it. */
 function fakeBuilder(nodes: N[], built: N[][], mat?: object) {
   const group = { groupNode: renderGroup, uniforms: nodes.map((n) => ({ nodeUniform: { node: n } })) as U[] };
   return {
     material: mat ?? {}, uniformGroups: { render: group } as Record<string, typeof group>, bindings: { vertex: { render: [group] }, fragment: {} },
     getUniformFromNode(n: N) { group.uniforms.push({ nodeUniform: { node: n } }); },
-    buildCode() { built.push(group.uniforms.map((u) => u.nodeUniform.node)); },
+    buildCode() {
+      built.push(group.uniforms.map((u) => u.nodeUniform.node));
+      // three's Bindings.getSharedBindGroup then sorts the shared group by node.id (buffer layout + share key)
+      group.uniforms.sort((a, b) => a.nodeUniform.node.id - b.nodeUniform.node.id);
+      laidOut.push(group.uniforms.map((u) => u.nodeUniform.node));
+    },
   };
 }
 
@@ -53,6 +60,20 @@ describe('renderGroupPack', () => {
     build([sun, fog]);
     expect(build([cam], {}).map((n) => n.id)).toEqual([1]);
     expect(build([cam, sun]).map((n) => n.id).sort()).toEqual([1, 2, 3]);
+  });
+
+  it('lays fields out in first-seen order, kept through three\'s sort by node.id: same build order → same WGSL whatever the ids', async () => {
+    const layout = async (ids: number[]) => {
+      const { build } = await fakeGpu();
+      const ns = ids.map((id) => node(id));
+      for (const n of ns) build([n]);
+      const code = build([node(100)]).map((n) => ns.indexOf(n));
+      return { code, buffer: laidOut.at(-1)!.map((n) => ns.indexOf(n)) };
+    };
+    const a = await layout([5, 3, 9, 7]), b = await layout([2, 8, 4, 6]);
+    expect(a.code).toEqual([0, 1, 2, 3, -1]);
+    expect(a.buffer).toEqual(a.code);
+    expect(b).toEqual(a);
   });
 
   it('never injects object-group, object-update, texture or buffer uniforms', async () => {
