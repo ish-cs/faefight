@@ -21,6 +21,7 @@ test('shop v2: tabs, tile states, hotkeys, quick strip, BUY ×N, re-buy, opens o
   await page.getByTestId('play-easy').click();
   await expect(page.getByTestId('cash')).toHaveText(/\$\d+/, { timeout: 60_000 });
   await expect.poll(() => page.evaluate(() => (window as unknown as { __faefight: { input: { enabled: boolean } } }).__faefight.input.enabled), { timeout: 60_000 }).toBe(true);
+  await expect(page.getByTestId('loading')).toHaveCount(0, { timeout: 60_000 });
   const humanId = await dbg<number>(page, 'humanId');
   const me = async () => (await dbg<Snap>(page, 'snapshot')).players.find((p) => p.id === humanId)!;
   const home = (await dbg<Isl[]>(page, 'map'))[(await me()).island];
