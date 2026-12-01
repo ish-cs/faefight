@@ -404,11 +404,11 @@ export class Nav {
    * unfinished until `until`, so it gets the deck it lacks (or I walk off the other end).
    */
   distrust(a: number, b: number, until: number) {
-    this.distrusted.set(pairKey(a, b), until);
+    (this.distrusted ??= new Map()).set(pairKey(a, b), until);
     this.cache.clear();
     this.bridges.clear();
   }
-  private distrusted = new Map<number, number>();
+  private distrusted: Map<number, number> | undefined = new Map<number, number>();
 
   /** Player islands, then the center island (if any). */
   get nodes(): NavNode[] { return this.nodeList; }
@@ -423,7 +423,8 @@ export class Nav {
     const hit = this.cache.get(key);
     if (hit && this.view.now - hit.at < this.ttl) return hit.f;
     const nodes = this.nodeList;
-    const strict = (this.distrusted.get(pairKey(l.from, l.to)) ?? -Infinity) > this.view.now;
+    // (`?.`: a Nav restored from a checkpoint written before distrust has no map yet.)
+    const strict = (this.distrusted?.get(pairKey(l.from, l.to)) ?? -Infinity) > this.view.now;
     let f: Frontier | null = null;
     for (let s = landEdge(nodes[l.from]) - 2; s <= l.length; s += SCAN_STEP) {
       const p = laneAt(l, s);
