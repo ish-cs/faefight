@@ -47,11 +47,24 @@ Outcome (filled at game end): placement, win, elimination time, game length.
 
 ### 2.3 Throughput (headless, 1 process, rows + replay recording on)
 
-FILL_BENCH
+Measured 2026-12-01, hard bots, first 300 s of a match, one process (`gen.ts bench`):
+
+| | 1v1 ms/tick | 4p ms/tick | 8p ms/tick | 8p sim-s per wall-s |
+|---|---:|---:|---:|---:|
+| this Mac (M-series, shared, load 10–19) | 1.58 | 2.84 | 5.57 | 6.0 |
+| GitHub ubuntu-latest (4 vCPU), 1 process | 0.69 | 1.13 | 3.08 | 10.8 |
+| GitHub, 4 processes at once (per process) | – | – | 7.8 | 4.3 (×4 = 17) |
+
+Whole games in the first gen run (4 processes, mixed tiers, full length): 1v1 0.81 ms/tick (189 s sim, 5 s wall),
+4p 1.82 (416 s, 23 s), 8p 4.41 (774 s, 103 s). 100 min on one runner = 504 games (167 / 154 / 183), 1.85 M rows,
+40 MB with replays.
 
 ### 2.4 User replays (local only)
 
-FILL_USER
+`userReplays.ts` on ~/Downloads (2026-12-01): 24 replays, 212 min; players 2:8, 3:1, 4:3, 8:11, 16:1; 20 solo / 4
+host, 2 maps, 6 builds; the user won 10. 80 k (obs, action) pairs at 10 Hz from recorded data. Baselines: turn rate
+p50 0 / p90 49 / p99 488°/s, 69 % of ticks not turning; strafe switches 0.28/s (0.14–0.39); fire held 4 % of alive
+ticks. Only 7 full + 4 partial matches re-sim on today's code (§6).
 
 ## 3. The judge
 
@@ -191,7 +204,20 @@ GAIL-style discriminator: later option, local only (private data).
 
 ## 7. Compute plan
 
-FILL_COMPUTE
+One runner (4 vCPU, 4 processes), measured:
+
+| workload | per runner-day |
+|---|---|
+| bot-game dataset (the gen mix) | ~7 000 games, ~27 M player-rows, ~0.6 GB with replays |
+| 8p sim | ~2.6 M sim-seconds = 78 M ticks; decisions at 0.5 s: 5 M for one learner seat, 42 M if all 8 seats learn |
+| 1v1 sim | ~14 M sim-seconds; 28 M decisions per learner seat |
+
+Hierarchical decisions are cheap (a small MLP); the env ticks between them are the cost, so phase 3 is env-bound.
+The duel PPO used ~20 M steps to plateau; a macro policy at 0.5 s with judge shaping should need far fewer decisions
+(a guess to be measured, not a promise), so 1v1 curricula fit in days on one runner and 8p in about a week.
+Speed-ups if needed: far-bot LOD (bots far from any learner seat decide at a lower rate), skip replay recording during
+RL (record 1 in 20), and fork-and-reuse match starts. Rules: one runner at a time (concurrency group rl-game-gen),
+never scheduled, chains capped at 12 jobs. The Mac does no RL compute (shared machine).
 
 ## 8. Privacy
 

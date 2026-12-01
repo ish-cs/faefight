@@ -16,6 +16,7 @@ import sys
 
 import numpy as np
 import pandas as pd
+from sklearn.isotonic import IsotonicRegression
 from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
 from sklearn.metrics import brier_score_loss, log_loss, roc_auc_score
 from sklearn.model_selection import GroupKFold
@@ -60,14 +61,20 @@ def oof_predict(df, folds=5):
     X, y, groups = df[STATE].to_numpy(float), df['win'].to_numpy(int), df['game'].to_numpy()
     p = np.zeros(len(df))
     for k, (tr, te) in enumerate(GroupKFold(n_splits=folds).split(X, y, groups)):
-        m = HistGradientBoostingClassifier(max_iter=300, learning_rate=0.08, max_leaf_nodes=63, min_samples_leaf=200,
-                                           l2_regularization=1.0, random_state=k)
+        # v0 (leaf 200, 63 leaves) was overconfident at the top (95.8% predicted → 78.5% won): rows of one game are
+        # strongly correlated, so a leaf needs many games' worth of rows.
+        m = HistGradientBoostingClassifier(max_iter=200, learning_rate=0.06, max_leaf_nodes=31, min_samples_leaf=2000,
+                                           l2_regularization=5.0, random_state=k)
         if len(tr) > 1_500_000:  # keep a fold's fit within minutes on a 4-core runner; prediction still covers every row
             tr = np.random.default_rng(k).choice(tr, 1_500_000, replace=False)
         m.fit(X[tr], y[tr])
         p[te] = m.predict_proba(X[te])[:, 1]
         print(f'  fold {k + 1}/{folds} done', flush=True)
-    return p
+    # Isotonic recalibration, still out-of-fold: fold k's predictions are mapped by a curve fit on the other folds.
+    q = np.zeros(len(df))
+    for k, (tr, te) in enumerate(GroupKFold(n_splits=folds).split(X, y, groups)):
+        q[te] = IsotonicRegression(out_of_bounds='clip', y_min=0, y_max=1).fit(p[tr], y[tr]).predict(p[te])
+    return q
 
 
 def calibration(df, p):
