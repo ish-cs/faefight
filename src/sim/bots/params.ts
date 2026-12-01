@@ -98,13 +98,6 @@ export type DriveParams = {
   stallBanSec: number;
   fireRangeMult: number;
   crossFire: Record<Difficulty, number>;
-  /**
-   * Under fire (replay 54c4dd: bots collected or sealed while being shot, 166 damage in 4 s for $500; 18 of 35 fights
-   * the user started got no shot back): how much a chore's worth falls with the share of my health+shield the last
-   * 2.5 s of hits took (a time-to-death read), less how far along the chore is; and how much answering the shooter
-   * (fight) gains when I can hit back. 0 = blind to it.
-   */
-  underFire: Record<Difficulty, number>;
   sealBonus: number;
   sealedHunt: number;
   sealedHome: Record<Difficulty, number>;
@@ -375,6 +368,9 @@ export type GazeParams = { skill: Record<Difficulty, GazeSkill>; engageHoldSec: 
  *   plants its feet for the shot (walking widens the cone), fires longShots-round taps, and its aim error shrinks
  *   toward longAim × the usual cone by longM + 40 m (a far target crawls across the view: easy to hold steady on).
  *   Easy never gets there (longM past any gun's reach).
+ *   Set from 30 m on for Hard/PRO (50 m Medium): 1v1 Hard vs UserProxy x200, the proxy (a Sniper) out-hit Hard ~1.7x
+ *   at 45-60 m across the water; with the steadier hand from 30 m Hard won 72-74% vs 68-70% from 45 m. The turn rate and
+ *   reaction time stay as they were (aim.ts): only how steadily a far, slow-crawling target is held.
  * - minHit: past 40 m, hold fire when my own read of the odds of a hit (aim error and spread against how big they
  *   look) is below this, unless they're hitting me (no wasted rounds giving my position away; replay 54c4dd: bot rifles
  *   hit 4-6% at 60-120 m). Easy doesn't weigh it (0).
@@ -576,7 +572,6 @@ export const DRIVE: DriveParams = {
   fireRangeMult: 2,
   // PRO only (measured: ~80% of 8-PRO FFA hits were drive-by shots across water at ~40 m while bridging/sealing).
   crossFire: D(Infinity, Infinity, Infinity, 25),
-  underFire: D(0.2, 0.5, 0.85, 1),
   sealBonus: 0.35,
   sealedHunt: 0.6,
   // Easy doesn't think that far ahead (it fights sealed like any other time); 1v1 Medium vs Easy 40 seeds: 78% with
@@ -691,9 +686,9 @@ export const GAZE: GazeParams = {
 /** Easy sprays at any range (sprayRange Infinity: not tunable); better players compensate harder and burst at range. */
 export const GUN_SKILL: Record<Difficulty, GunSkill> = {
   easy: { recoilComp: 0.25, burstShots: 30, burstPause: 0.3, sprayRange: Infinity, longM: 300, longShots: 30, longAim: 1, minHit: 0 },
-  medium: { recoilComp: 0.6, burstShots: 6, burstPause: 0.35, sprayRange: 12, longM: 75, longShots: 4, longAim: 0.9, minHit: 0.03 },
-  hard: { recoilComp: 0.85, burstShots: 5, burstPause: 0.3, sprayRange: 14, longM: 45, longShots: 3, longAim: 0.6, minHit: 0.05 },
-  pro: { recoilComp: 0.95, burstShots: 4, burstPause: 0.22, sprayRange: 15, longM: 40, longShots: 2, longAim: 0.6, minHit: 0.06 },
+  medium: { recoilComp: 0.6, burstShots: 6, burstPause: 0.35, sprayRange: 12, longM: 50, longShots: 4, longAim: 0.85, minHit: 0.03 },
+  hard: { recoilComp: 0.85, burstShots: 5, burstPause: 0.3, sprayRange: 14, longM: 30, longShots: 3, longAim: 0.5, minHit: 0.05 },
+  pro: { recoilComp: 0.95, burstShots: 4, burstPause: 0.22, sprayRange: 15, longM: 30, longShots: 2, longAim: 0.45, minHit: 0.06 },
 };
 
 export const HEAL: HealParams = {
@@ -839,7 +834,7 @@ const RANGE_RULES: [string, [number, number]][] = [
   ['drive.sealAway', [0, 0.8]], ['drive.sealAwayTarget', [0, 1.5]], ['drive.emptyHomeSec', [3, 20]],
   ['drive.sealRaceM', [10, 120]], ['drive.windowSlackSec', [0, 6]], ['drive.windowPush', [0, 1.5]],
   ['drive.respawnCautionSec', [0, 30]], ['drive.siegeDist', [4, 12]], ['drive.siegeAfterDeath', [5, 30]],
-  ['drive.siegeScore', [0.3, 1.2]], ['drive.huntSeenSec', [5, 90]], ['drive.strandedSec', [10, 120]], ['drive.stallSec', [5, 25]], ['drive.stallDist', [1, 5]], ['drive.stallBanSec', [5, 60]], ['drive.fireRangeMult', [0.5, 2]], ['drive.crossFire.*', [15, 60]], ['drive.underFire.*', [0, 1.5]],
+  ['drive.siegeScore', [0.3, 1.2]], ['drive.huntSeenSec', [5, 90]], ['drive.strandedSec', [10, 120]], ['drive.stallSec', [5, 25]], ['drive.stallDist', [1, 5]], ['drive.stallBanSec', [5, 60]], ['drive.fireRangeMult', [0.5, 2]], ['drive.crossFire.*', [15, 60]],
   ['drive.sealBonus', [0, 1.2]], ['drive.sealedHunt', [0, 1.5]], ['drive.sealedHome.*', [0, 1.2]], ['drive.sealedCaution.*', [0, 0.5]], ['drive.sealedFocus', [1, 3]], ['drive.kitlessAttack.*', [0, 0.8]], ['drive.hardKit.*', [0, 4]], ['drive.reinforceHp.*', [0, 1000]],
   ['drive.spoilsTarget.*', [0, 1.5]], ['drive.finishTrapped', [0, 2]],
   ['drive.dockShot.*', [0, 1]], ['drive.dockDefend', [0, 0.8]], ['drive.dockMinRange', [4.5, 12]], ['drive.dockRollSec', [0.3, 4]], ['drive.stormLead.*', [0, 40]], ['drive.sdHold.*', [0, 1.5]], ['drive.tipSec', [0, 60]], ['drive.barrierLead.*', [0, 60]], ['drive.shutInRange.*', [0, 40]],

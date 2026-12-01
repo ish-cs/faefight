@@ -54,18 +54,6 @@ const CONTEST_AT = 150;
 /** How often a bot reconsiders what to do, and how long it hesitates after changing plans (human thinking time). */
 const RESCORE_SEC: Record<Difficulty, number> = { easy: 1.6, medium: 1.0, hard: 0.5, pro: 0.3 };
 const HESITATE_SEC: Record<Difficulty, number> = { easy: 1.2, medium: 0.6, hard: 0.15, pro: 0.05 };
-/** Under fire (drive.underFire): hits counted over this window (s), ignored below this pressure, and the weights. */
-const UNDER_FIRE_SEC = 2.5;
-const UNDER_FIRE_MIN = 0.08;
-const UNDER_FIRE_CHORE = 1.0;
-const UNDER_FIRE_RISK_MAX = 1.5;
-/** Seconds assumed for a chore with no better estimate (building, trapping, looting). */
-const UNDER_FIRE_CHORE_SEC = 4;
-/** A push's work at the spot (decks, a generator, the center's gold), and how close to their bunker a seal is "at the door". */
-const UNDER_FIRE_PUSH_SEC = 1.5;
-const SEAL_AT_DOOR_M = 12;
-const UNDER_FIRE_ANSWER = 0.6;
-const CHORES = new Set<Goal>(['collect', 'bank', 'shop', 'fortify', 'trap', 'loot', 'seal', 'bridge', 'raid', 'contest']);
 /** Shot-odds discipline (gunSkill.minHit) from this range on (m). */
 const ODDS_FROM_M = 40;
 /** Planted for a long shot: squeeze only once the walk has slowed to this (m/s; the move spread is mostly gone). */
@@ -2646,11 +2634,10 @@ export class Bot {
     let survival = false;
     // A live strategic intent (intent.ts) biases the goals its macro names; shadow mode adds nothing (bit-identical).
     const plan = this.drivingIntent(now);
-    const pressure = this.firePressure(c);
     for (const g of GOALS) {
       if ((this.goalBan.get(g) ?? -Infinity) > now && !this.stormPrepGoal(g)) continue; // banned for a while (goal watchdog)
       const raw = this.score(g, c);
-      const driven = this.underFire(g, c, this.teamDrive(g, c, this.drive(g, c, raw)), pressure);
+      const driven = this.teamDrive(g, c, this.drive(g, c, raw));
       const base = debt && this.offence(g, c) && !(camp && (g === 'attack' || g === 'seal')) ? Math.min(driven, D.debtCap) : driven;
       const rule = base !== driven ? (debt === 'sealed' ? 'my bunker is sealed: clear it first' : 'my doorway is plugged: clear it first') : undefined;
       if ((g === 'disengage' || g === 'storm' || g === 'cover') && base > 0) survival = true;
@@ -2674,57 +2661,6 @@ export class Bot {
     this.lastScores = scored.sort((a, b) => b.score - a.score).slice(0, 4);
     if (rows) this.probe!.decided(c, rows, best);
     return best;
-  }
-
-  /**
-   * Under fire: the share of my health+shield the last UNDER_FIRE_SEC of enemy hits took (2.5 s / time-to-death at
-   * this rate); 0 when nobody is hitting me.
-   */
-  private firePressure(c: Ctx): number {
-    const { view, me } = c;
-    let dmg = 0;
-    for (const h of view.hurt) if (h.by !== null && h.by !== me.id && view.now - h.t <= UNDER_FIRE_SEC) dmg += h.amount;
-    return dmg > 0 ? Math.min(1.5, dmg / Math.max(20, me.hp + me.shield)) : 0;
-  }
-
-  /**
-   * Being shot moves the goal choice (drive.underFire, judgement by skill): a chore (collecting, banking, shopping,
-   * building, sealing, ...) loses worth with the pressure, less how far along it is (a pickup in reach, the last plug
-   * at the door); answering the shooter gains when they're in sight and in my gun's reach. No pressure: unchanged.
-   */
-  private underFire(g: Goal, c: Ctx, s: number, pressure: number): number {
-    if (s <= 0 || pressure < UNDER_FIRE_MIN) return s;
-    const J = this.P.drive.underFire[this.difficulty];
-    if (!(J > 0)) return s;
-    // Answering it: cover from the shooter (when it's up) gains like shooting back does, so the two keep their order.
-    if (g === 'cover') return s + J * pressure * UNDER_FIRE_ANSWER;
-    if (g === 'fight') {
-      const by = this.mem.lastHurtBy;
-      return by !== null && this.answering(c.view, by) ? s + J * pressure * UNDER_FIRE_ANSWER : s;
-    }
-    if (!CHORES.has(g)) return s;
-    // Risk = time the chore still takes / my time to death at this rate (pressure = UNDER_FIRE_SEC / time to death):
-    // a pickup in reach or the last plug at their door is worth finishing, a walk across the island isn't.
-    const risk = Math.min(UNDER_FIRE_RISK_MAX, this.choreSec(g, c) * pressure / UNDER_FIRE_SEC);
-    return s - J * UNDER_FIRE_CHORE * risk;
-  }
-
-  /**
-   * Rough seconds a chore keeps me exposed from here. Errands at home (collect, bank, shop): the walk at a run plus the
-   * pickup. A push (seal, bridge, raid, the center): only the work at the spot (a plug ~1.5 s a doorway, once at their
-   * bunker); on the way there I shoot back as I go, and a push is how games get won (mixed ×120: weighing the walk to a
-   * seal too cost 13 of 54 decided games).
-   */
-  private choreSec(g: Goal, c: Ctx): number {
-    const me = c.me, run = PLAYER.walk;
-    switch (g) {
-      case 'collect': return dist2D(me.pos, c.home.generator) / run + 0.3;
-      case 'bank': return (vaultSpec(me).remote ? 0 : dist2D(me.pos, c.home.vault) / run) + 0.3;
-      case 'shop': return dist2D(me.pos, c.home.shop) / run + 1;
-      case 'seal': return c.rivalIsl && dist2D(me.pos, c.rivalIsl.bunker.center) < SEAL_AT_DOOR_M ? 1.5 * Math.max(1, c.openDoors.length) : 0;
-      case 'bridge': case 'raid': case 'contest': return UNDER_FIRE_PUSH_SEC;
-      default: return UNDER_FIRE_CHORE_SEC;
-    }
   }
 
   /**
