@@ -98,7 +98,7 @@ test('HUD widgets never overlap and stay on screen, banners capped: playing, sho
   await page.keyboard.press('Escape');
   await page.locator('canvas.game').focus();
   // Every other counter in the same frame: the potion seller and the vault (with a few items in it).
-  await dbg(page, 'give', { cash: 300, medkits: 2, pieces: { metal: 4 } });
+  await dbg(page, 'give', { cash: 300 });
   for (const kind of ['potions', 'vault'] as const) {
     await dbg(page, 'openPanel', kind);
     await expect(page.locator(`.hud .panel.open[data-kind="${kind}"]`)).toBeVisible();

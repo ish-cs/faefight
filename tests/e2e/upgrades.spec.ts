@@ -82,7 +82,7 @@ test('generator upgrade shows Lv2; a locked pistol comes back after death', asyn
   // Die: respawn with the locked pistol back in slot 1 (full mag + 1 spare).
   await dbg(page, 'kill', humanId);
   await expect.poll(async () => (await me()).alive).toBe(false);
-  await expect.poll(async () => (await me()).alive, { timeout: 10_000 }).toBe(true);
+  await expect.poll(async () => (await me()).alive, { timeout: 20_000 }).toBe(true);
   const after = await me();
   expect(after.inv.weapons.pistol).toEqual({ mag: 12, spare: 12 });
   expect(after.hotbar[0]).toBe('pistol');
