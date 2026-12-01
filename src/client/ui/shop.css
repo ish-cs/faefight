@@ -207,3 +207,9 @@
 .hud .panel[data-kind="vault"] .vault2 .vault-foot .shop-info { display: block; flex: 1 1 0; min-width: 0; min-height: 0; margin: 0; padding: 7px 10px; line-height: 16px; border-radius: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; text-align: left; }
 .vault2 .vault-foot .vault-link { flex: none; margin-left: 0; }
 @media (max-width: 1100px) { .vault2 .vault-foot .sh-hint { display: none; } }
+
+/* An open counter (shop / potion seller / vault) is modal and nothing may overlap it: the HUD under it (corners,
+ * hotbar, crosshair, prompts), the practice readout and the hit arrows hide until it closes. Full-screen tints
+ * (storm, low HP, damage flash) and the end screen stay. tests/e2e/hudOverlap "panel cover" checks it. */
+.hud:has(> .panel.open) > :not(.panel, .end-screen, .storm-vignette, .lowhp-vignette, .damage-flash),
+body:has(.hud > .panel.open) :is(.practice, .damage-fx .hit-arrow) { visibility: hidden !important; opacity: 0 !important; pointer-events: none !important; }

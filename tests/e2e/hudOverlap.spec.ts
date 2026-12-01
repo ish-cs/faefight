@@ -62,6 +62,31 @@ const overlaps = (page: Page) => page.evaluate(([sels, overlay, banners, maxH]) 
 }, [WIDGETS, OVERLAY, BANNERS, BANNER_MAX_H] as const);
 
 /**
+ * Nothing on screen overlaps an open panel (shop / potion seller / vault): any visible positioned element outside it
+ * (HUD widget, practice readout, hit arrow, banner…) whose box meets the panel's is a hit. Full-window layers (canvas,
+ * tints, the HUD root) are skipped. User rule: UI elements never overlap.
+ */
+const panelCover = (page: Page) => page.evaluate(() => {
+  const out: { a: string; b: string; ar: number[]; br: number[] }[] = [];
+  const panel = document.querySelector('.hud .panel.open');
+  if (!panel) return out;
+  const P = panel.getBoundingClientRect();
+  const box = (r: DOMRect) => [r.left, r.top, r.width, r.height].map(Math.round);
+  for (const el of document.body.querySelectorAll<HTMLElement>('*')) {
+    if (panel.contains(el) || el.contains(panel)) continue;
+    const pos = getComputedStyle(el).position;
+    if (pos !== 'fixed' && pos !== 'absolute') continue;
+    if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2 || (r.width > innerWidth * 0.9 && r.height > innerHeight * 0.9)) continue;
+    if (Math.min(r.right, P.right) - Math.max(r.left, P.left) > 1 && Math.min(r.bottom, P.bottom) - Math.max(r.top, P.top) > 1) {
+      out.push({ a: `PANEL COVER ${el.tagName.toLowerCase()}.${[...el.classList].join('.')}`, b: `.panel[data-kind=${(panel as HTMLElement).dataset.kind}]`, ar: box(r), br: box(P) });
+    }
+  }
+  return out;
+});
+
+/**
  * Inside an open panel: the footer's parts never overlap each other (the vault's long tip line vs its MORE button), and
  * a line that doesn't fit ends in an ellipsis (block, overflow hidden, text-overflow) with the full text as its tooltip.
  */
@@ -105,7 +130,7 @@ test('HUD widgets never overlap and stay on screen, banners capped: playing, sho
       await setScale(k);
       await page.waitForTimeout(250);
       if (SHOTS && (vp.width === 1024 || vp.width === 1046) && k === SCALES[SCALES.length - 1]) await page.screenshot({ path: `${SHOTS}/overlap-${state}-${vp.width}x${vp.height}-hud${k}.png` });
-      for (const h of [...(await overlaps(page)), ...(await panelText(page))] as Hit[]) {
+      for (const h of [...(await overlaps(page)), ...(await panelText(page)), ...(await panelCover(page))] as Hit[]) {
         bad.push(`${state} @${vp.width}x${vp.height} hud ${k}: ${h.a} [${h.ar}] × ${h.b} [${h.br}]`);
       }
     }
@@ -184,5 +209,35 @@ test('HUD widgets never overlap and stay on screen, banners capped: playing, sho
 
   mkdirSync('test-results', { recursive: true });
   writeFileSync('test-results/hud-overlap.json', JSON.stringify(bad, null, 1));
+  expect(bad, bad.join('\n')).toEqual([]);
+});
+
+test('practice range: the practice readout and the rest of the HUD never overlap an open shop, potion seller or vault', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize(VIEWPORTS[0]);
+  await page.goto('/?debug=1');
+  await page.getByTestId('play-practice-range').click();
+  await expect(page.getByTestId('cash')).toHaveText('$∞', { timeout: 60_000 });
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __faefight?: { input: { enabled: boolean } } }).__faefight?.input.enabled), { timeout: 60_000 }).toBe(true);
+  await expect(page.getByTestId('loading')).toHaveCount(0, { timeout: 60_000 });
+  await expect(page.getByTestId('practice-panel')).toBeVisible();
+  const bad: string[] = [];
+  for (const kind of ['shop', 'potions', 'vault'] as const) {
+    await dbg(page, 'openPanel', kind);
+    await expect(page.locator(`.hud .panel.open[data-kind="${kind}"]`)).toBeVisible();
+    await expect(page.getByTestId('practice-panel')).toBeHidden();
+    for (const vp of [...VIEWPORTS, { width: 1600, height: 900 }]) {
+      await page.setViewportSize(vp);
+      await page.waitForTimeout(250);
+      for (const h of await panelCover(page)) bad.push(`practice ${kind} @${vp.width}x${vp.height}: ${h.a} [${h.ar}] × ${h.b} [${h.br}]`);
+    }
+    await page.setViewportSize(VIEWPORTS[0]);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.hud .panel.open')).toHaveCount(0);
+    // Closed again: the readout and the HUD come back.
+    await expect(page.getByTestId('practice-panel')).toBeVisible();
+    await expect(page.locator('.hud .hotbar')).toBeVisible();
+    await page.locator('canvas.game').focus();
+  }
   expect(bad, bad.join('\n')).toEqual([]);
 });
