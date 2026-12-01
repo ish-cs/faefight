@@ -769,9 +769,10 @@ export class Nav {
 
   /**
    * Hanging over an edge (nothing under my centre, held up by the rim) or falling: the way back onto something
-   * solid, or null when I'm fine.
+   * solid, or null when I'm fine. prefer (standing, stuck): of the ways back, the one closest to it rather than the
+   * nearest (the nearest can be blocked: projudge mixed seed 98, a PRO wedged 8 min on the centre's rim by its bridge).
    */
-  rescue(sprint: boolean): Vec3 | null {
+  rescue(sprint: boolean, prefer: Vec3 | null = null): Vec3 | null {
     const me = this.view.self;
     const under = this.view.groundAt(me.pos.x, me.pos.z);
     const airborne = Math.abs(me.vel.y) > 0.05;
@@ -788,7 +789,8 @@ export class Nav {
       }
       for (const r of [0.3, 0.6, 0.9, 1.2]) {
         if (this.view.groundAt(me.pos.x + d.x * r, me.pos.z + d.z * r) === null) continue;
-        if (r < bestD) { bestD = r; best = d; }
+        const k = prefer ? -(d.x * prefer.x + d.z * prefer.z) : r;
+        if (k < bestD) { bestD = k; best = d; }
         break;
       }
     }

@@ -18,6 +18,17 @@ import { rivalScore, type Memory, type RivalFacts, type Sighting } from './mind'
 import { hpHealsHeld } from './heal';
 import { islandAt } from './nav';
 import type { Traits } from './personality';
+import { canAdd, countOf } from '../hotbar';
+
+/**
+ * The centre's free pieces I can actually take (center.ts collectSupply: a kind I hold already, or a hotbar slot for
+ * it). A full hotbar with a sandbag slot can't take steel: counting it held a Hard 6 min at the supply station with
+ * $1000 gold 7 m away (projudge mixed seed 100).
+ */
+export function supplyTake(me: PlayerState, cv: { bags: number; steel: number }): { bags: number; steel: number } {
+  const can = (k: 'sandbags' | 'steel') => countOf(me.inv, k) > 0 || canAdd(me.hotbar, k);
+  return { bags: cv.bags > 0 && can('sandbags') ? cv.bags : 0, steel: cv.steel > 0 && can('steel') ? cv.steel : 0 };
+}
 import { BUILD_TUNING as BT } from './build';
 import { intentLine } from './intent';
 import type { BotParams } from './params';
@@ -429,8 +440,8 @@ function explain(g: Goal, I: Internals, c: Ctx): Explained {
       if (!cv) return zero('no centre island');
       if (!c.centerReach) return zero('no way to the centre');
       if (view.suddenDeath) return zero('sudden death');
-      const room = me.hotbar.includes(null) || me.hotbar.includes('sandbags');
-      const sup = cv.bags + cv.steel > 0 && room ? 0.12 + 0.05 * cv.steel : 0;
+      const take = supplyTake(me, cv);
+      const sup = take.bags + take.steel > 0 ? 0.12 + 0.05 * take.steel : 0;
       if (cv.gold < (I.centerMinded ? 150 : 375) && !sup) return zero(`only $${Math.round(cv.gold)} gold in the middle`);
       const far = dist2D(me.pos, cv.island.center) / 150;
       const rich = Math.min(0.3, (me.inv.cash + me.vault.cash) / 3000);
