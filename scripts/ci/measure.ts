@@ -60,6 +60,231 @@ export function proxyModelJson(): unknown {
   return JSON.parse(raw);
 }
 
+/**
+ * UserProxy's frozen params (*-userproxy scenarios). The proxy stands in for the user, whose skill doesn't change when
+ * bot code does, so it never plays on the measured ref's defaults (else a shared aim gain lifts the proxy too and the
+ * tier-vs-user gate can't credit it). Every numeric leaf of main's DEFAULT_BOT_PARAMS at 19967179 (2026-12-01),
+ * pinned. Main's defaults rather than PRE_STRENGTH_PARAMS: those spread the live defaults (aim, gaze, gunSkill still
+ * drift) and never buy a sniper or long gun, while the proxy model plays a long-range Sniper.
+ * A branch that adds a knob adds it here at the value that plays as main did (tests/scripts/userProxyPin.test.ts
+ * fails until it does; measure refuses a ref with unpinned knobs). Code changes (perception, aim.ts) still reach it.
+ */
+export const UP_PARAMS: Readonly<Record<string, number>> = Object.freeze({
+  'drive.offenseAt.easy': Infinity, 'drive.offenseAt.medium': 330, 'drive.offenseAt.hard': 300,
+  'drive.offenseAt.pro': 180, 'drive.offenseCash.easy': Infinity, 'drive.offenseCash.medium': 75,
+  'drive.offenseCash.hard': 180, 'drive.offenseCash.pro': 75, 'drive.push.easy': 0, 'drive.push.medium': 0.25,
+  'drive.push.hard': 0.25, 'drive.push.pro': 0.2, 'drive.shopForPush': 0.75, 'drive.plinkRange': 30,
+  'drive.maxRange.easy': Infinity, 'drive.maxRange.medium': 20, 'drive.maxRange.hard': 20, 'drive.maxRange.pro': 24,
+  'drive.sprintGap': 8, 'drive.reengageSec': 20, 'drive.reengageHp': 0.3, 'drive.guardFreshSec': 4,
+  'drive.collectCarried': 200, 'drive.steelRich': 550, 'drive.sealAway': 0.6, 'drive.sealAwayTarget': 1,
+  'drive.emptyHomeSec': 8, 'drive.sealRaceM': 60, 'drive.windowSlackSec': 2, 'drive.windowPush': 0.6,
+  'drive.respawnCautionSec': 8, 'drive.siegeDist': 6.5, 'drive.siegeAfterDeath': 16, 'drive.siegeScore': 0.75,
+  'drive.huntSeenSec': 30, 'drive.strandedSec': 90, 'drive.stallSec': 10, 'drive.stallDist': 2.5,
+  'drive.stallBanSec': 20, 'drive.fireRangeMult': 2, 'drive.crossFire.easy': Infinity,
+  'drive.crossFire.medium': Infinity, 'drive.crossFire.hard': Infinity, 'drive.crossFire.pro': 25,
+  'drive.sealBonus': 0.35, 'drive.sealedHunt': 0.6, 'drive.sealedHome.easy': 0, 'drive.sealedHome.medium': 0.4,
+  'drive.sealedHome.hard': 0.4, 'drive.sealedHome.pro': 0.4, 'drive.sealedCaution.easy': 0,
+  'drive.sealedCaution.medium': 0.1, 'drive.sealedCaution.hard': 0.2, 'drive.sealedCaution.pro': 0.25,
+  'drive.sealedFocus': 1.6, 'drive.kitlessAttack.easy': 0, 'drive.kitlessAttack.medium': 0.25,
+  'drive.kitlessAttack.hard': 0.25, 'drive.kitlessAttack.pro': 0.25, 'drive.hardKit.easy': 0, 'drive.hardKit.medium': 0,
+  'drive.hardKit.hard': 1, 'drive.hardKit.pro': 1, 'drive.reinforceHp.easy': 0, 'drive.reinforceHp.medium': 400,
+  'drive.reinforceHp.hard': 400, 'drive.reinforceHp.pro': 400, 'drive.spoilsTarget.easy': 0,
+  'drive.spoilsTarget.medium': 0, 'drive.spoilsTarget.hard': 0.5, 'drive.spoilsTarget.pro': 0.5,
+  'drive.finishTrapped': 0.8, 'drive.dockShot.easy': 0.15, 'drive.dockShot.medium': 0.45, 'drive.dockShot.hard': 0.65,
+  'drive.dockShot.pro': 0.85, 'drive.dockDefend': 0.3, 'drive.dockMinRange': 6, 'drive.dockRollSec': 1,
+  'drive.stormLead.easy': 0, 'drive.stormLead.medium': 8, 'drive.stormLead.hard': 12, 'drive.stormLead.pro': 15,
+  'drive.sdHold.easy': 0, 'drive.sdHold.medium': 0.6, 'drive.sdHold.hard': 0.6, 'drive.sdHold.pro': 0.6,
+  'drive.tipSec': 8, 'drive.barrierLead.easy': 0, 'drive.barrierLead.medium': 12, 'drive.barrierLead.hard': 20,
+  'drive.barrierLead.pro': 25, 'drive.shutInRange.easy': 0, 'drive.shutInRange.medium': 14, 'drive.shutInRange.hard': 10,
+  'drive.shutInRange.pro': 8, 'drive.slitShoot.easy': 0, 'drive.slitShoot.medium': 0.5, 'drive.slitShoot.hard': 1,
+  'drive.slitShoot.pro': 1, 'drive.slitSearchM': 14, 'drive.slitMaxAngle': 0.8, 'drive.slitOut.easy': 0,
+  'drive.slitOut.medium': 0, 'drive.slitOut.hard': 1, 'drive.slitOut.pro': 1, 'drive.slitOutReserve': 4,
+  'buildSkill.easy.coverChance': 0.25, 'buildSkill.easy.coverDelay': 1.4, 'buildSkill.easy.gap': 1.6,
+  'buildSkill.easy.misplace': 0.35, 'buildSkill.easy.fort': 0.3, 'buildSkill.easy.peekHide': 2,
+  'buildSkill.easy.peekOut': 1.6, 'buildSkill.easy.pieceSec': 1.2, 'buildSkill.easy.ramp': 0,
+  'buildSkill.easy.rampChain': 0, 'buildSkill.easy.reinforce': 0, 'buildSkill.medium.coverChance': 0.55,
+  'buildSkill.medium.coverDelay': 0.8, 'buildSkill.medium.gap': 0.8, 'buildSkill.medium.misplace': 0.12,
+  'buildSkill.medium.fort': 0.55, 'buildSkill.medium.peekHide': 1.4, 'buildSkill.medium.peekOut': 1.3,
+  'buildSkill.medium.pieceSec': 0.7, 'buildSkill.medium.ramp': 0, 'buildSkill.medium.rampChain': 0,
+  'buildSkill.medium.reinforce': 0, 'buildSkill.hard.coverChance': 0.7, 'buildSkill.hard.coverDelay': 0.5,
+  'buildSkill.hard.gap': 0.3, 'buildSkill.hard.misplace': 0.03, 'buildSkill.hard.fort': 0.85,
+  'buildSkill.hard.peekHide': 1, 'buildSkill.hard.peekOut': 1.2, 'buildSkill.hard.pieceSec': 0.45,
+  'buildSkill.hard.ramp': 0, 'buildSkill.hard.rampChain': 0, 'buildSkill.hard.reinforce': 0.65,
+  'buildSkill.pro.coverChance': 0.95, 'buildSkill.pro.coverDelay': 0.22, 'buildSkill.pro.gap': 0.05,
+  'buildSkill.pro.misplace': 0, 'buildSkill.pro.fort': 1, 'buildSkill.pro.peekHide': 0.6, 'buildSkill.pro.peekOut': 0.9,
+  'buildSkill.pro.pieceSec': 0.3, 'buildSkill.pro.ramp': 0, 'buildSkill.pro.rampChain': 1, 'buildSkill.pro.reinforce': 1,
+  'buildTuning.ownBunkerCheck': 8, 'buildTuning.clearanceMargin': 0.3, 'buildTuning.doorKeepOut': 2.6,
+  'buildTuning.fortReserve': 200, 'buildTuning.fortEarlyBuilder': 0.7, 'buildTuning.fortMinRivals': 2,
+  'buildTuning.fortSealedRule.easy': 1, 'buildTuning.fortSealedRule.medium': 1, 'buildTuning.fortSealedRule.hard': 0.3,
+  'buildTuning.fortSealedRule.pro': 0.3, 'buildTuning.coverCarry.easy': 1, 'buildTuning.coverCarry.medium': 1,
+  'buildTuning.coverCarry.hard': 2, 'buildTuning.coverCarry.pro': 2, 'buildTuning.metalCoverAt': 500,
+  'buildTuning.rampAt': 300, 'buildTuning.scaffoldsPerBridgeWall': 4, 'buildTuning.bridgeWallFrom': 8,
+  'buildTuning.bridgeWallEvery': 7.5, 'buildTuning.coverNearSpot': 3, 'buildTuning.coverForgetSec': 6,
+  'buildTuning.coverMaxPieces': 3, 'buildTuning.coverRetrySec': 5, 'buildTuning.coverDist.0': 1.3,
+  'buildTuning.coverDist.1': 1.6, 'buildTuning.coverDist.2': 1.05, 'buildTuning.highGroundRange.0': 5,
+  'buildTuning.highGroundRange.1': 35, 'buildTuning.highGroundAfter': 1.2, 'buildTuning.perchSec': 12,
+  'buildTuning.slotBackoffSec': 30, 'buildTuning.pushLead': 30, 'buildTuning.bridgeRetrySec': 0.5,
+  'buildTuning.bridgeStuckSec': 4, 'buildTuning.bridgeHoldSec': 20, 'buildTuning.laneBanSec': 90,
+  'buildTuning.freeSlots': 2, 'buildTuning.coverScore': 1.05, 'buildTuning.fortifyScore': 0.5,
+  'buildTuning.crackedAt': 0.45, 'buildTuning.holdSec': 4, 'buildTuning.coverOffset': 0.45, 'buildTuning.peekStep': 0.7,
+  'buildTuning.rampCarry.easy': 0, 'buildTuning.rampCarry.medium': 0, 'buildTuning.rampCarry.hard': 1,
+  'buildTuning.rampCarry.pro': 2, 'buildTuning.metalCarry.easy': 0, 'buildTuning.metalCarry.medium': 0,
+  'buildTuning.metalCarry.hard': 1, 'buildTuning.metalCarry.pro': 1, 'buildTuning.rampUpTo': 1.2,
+  'buildTuning.rampFirst.easy': 0, 'buildTuning.rampFirst.medium': 0, 'buildTuning.rampFirst.hard': 0,
+  'buildTuning.rampFirst.pro': 0, 'buildTuning.kitCoverM': 80, 'hook.buyAt.easy': 1200, 'hook.buyAt.medium': 450,
+  'hook.buyAt.hard': 350, 'hook.buyAt.pro': 300, 'hook.crossBuyAt.easy': Infinity, 'hook.crossBuyAt.medium': 160,
+  'hook.crossBuyAt.hard': 600, 'hook.crossBuyAt.pro': 110, 'hook.crossMax': 25.5, 'hook.crossInset': 2.5,
+  'hook.escapeHp': 45, 'hook.escapeNear': 20, 'hook.escapeMin': 12, 'hook.yankMin': 8, 'hook.yankMax': 30,
+  'hook.yankHigh': 2.5, 'hook.yankFalloff': 1.2, 'hook.yankRate': 0.6, 'hook.keepForTravel': 1, 'hook.releaseDist': 4,
+  'trap.carry.easy': 0, 'trap.carry.medium': 1, 'trap.carry.hard': 2, 'trap.carry.pro': 3, 'trap.rich': 350,
+  'trap.setScore': 0.45, 'trap.avoidPad': 0.35, 'trap.shootRange': 9, 'aim.feel.easy.spring': 8,
+  'aim.feel.easy.damping': 0.95, 'aim.feel.easy.maxAccel': 70, 'aim.feel.easy.driftHz': 2, 'aim.feel.easy.holdSec': 0.5,
+  'aim.feel.medium.spring': 12, 'aim.feel.medium.damping': 0.85, 'aim.feel.medium.maxAccel': 120,
+  'aim.feel.medium.driftHz': 2.5, 'aim.feel.medium.holdSec': 0.6, 'aim.feel.hard.spring': 22,
+  'aim.feel.hard.damping': 0.75, 'aim.feel.hard.maxAccel': 220, 'aim.feel.hard.driftHz': 3, 'aim.feel.hard.holdSec': 0.7,
+  'aim.feel.pro.spring': 32, 'aim.feel.pro.damping': 0.7, 'aim.feel.pro.maxAccel': 320, 'aim.feel.pro.driftHz': 3,
+  'aim.feel.pro.holdSec': 0.8, 'aim.commitSec': 0.6, 'aim.switchRatio': 0.6, 'aim.hurtSec': 3,
+  'gaze.skill.easy.firstLookSec': 0.6, 'gaze.skill.easy.glanceRate': 0.06, 'gaze.skill.easy.glanceSec': 1.1,
+  'gaze.skill.easy.threatShare': 0.2, 'gaze.skill.easy.driftDeg': 12, 'gaze.skill.easy.turnRate': 4,
+  'gaze.skill.easy.engageLeadM': 0, 'gaze.skill.medium.firstLookSec': 1, 'gaze.skill.medium.glanceRate': 0.045,
+  'gaze.skill.medium.glanceSec': 0.9, 'gaze.skill.medium.threatShare': 0.5, 'gaze.skill.medium.driftDeg': 8,
+  'gaze.skill.medium.turnRate': 5, 'gaze.skill.medium.engageLeadM': 20, 'gaze.skill.hard.firstLookSec': 0.7,
+  'gaze.skill.hard.glanceRate': 0.035, 'gaze.skill.hard.glanceSec': 0.8, 'gaze.skill.hard.threatShare': 0.65,
+  'gaze.skill.hard.driftDeg': 6, 'gaze.skill.hard.turnRate': 6, 'gaze.skill.hard.engageLeadM': 15,
+  'gaze.skill.pro.firstLookSec': 0.5, 'gaze.skill.pro.glanceRate': 0.03, 'gaze.skill.pro.glanceSec': 0.7,
+  'gaze.skill.pro.threatShare': 0.8, 'gaze.skill.pro.driftDeg': 4, 'gaze.skill.pro.turnRate': 7,
+  'gaze.skill.pro.engageLeadM': 15, 'gaze.engageHoldSec': 1.2, 'gaze.threatSec': 4, 'gaze.aimedAtDeg': 12,
+  'gaze.aimedAtM': 60, 'gaze.resightSec': 10, 'gaze.firstLookM': 50, 'gunSkill.easy.recoilComp': 0.25,
+  'gunSkill.easy.burstShots': 30, 'gunSkill.easy.burstPause': 0.3, 'gunSkill.easy.sprayRange': Infinity,
+  'gunSkill.medium.recoilComp': 0.6, 'gunSkill.medium.burstShots': 6, 'gunSkill.medium.burstPause': 0.35,
+  'gunSkill.medium.sprayRange': 12, 'gunSkill.hard.recoilComp': 0.85, 'gunSkill.hard.burstShots': 5,
+  'gunSkill.hard.burstPause': 0.3, 'gunSkill.hard.sprayRange': 14, 'gunSkill.pro.recoilComp': 0.95,
+  'gunSkill.pro.burstShots': 4, 'gunSkill.pro.burstPause': 0.22, 'gunSkill.pro.sprayRange': 15, 'team.focus': 0.45,
+  'team.groupPush': 0.3, 'team.assistM': 75, 'team.assistSec': 6, 'team.assistScore': 0.9, 'team.regroupM': 12,
+  'team.regroupScore': 1.1, 'team.defendMin': 3, 'team.defendBias': 0.45, 'team.follow': 0.9, 'team.assistLowHp': 0.4,
+  'team.focusFire': 1.4, 'team.waitM': 25, 'team.waitSec': 8, 'weapon.holdSec': 0.6, 'weapon.rocketHoldSec': 2.5,
+  'weapon.threatM': 12, 'weapon.hurtSec': 1, 'weapon.shotgunHyst': 2, 'heal.stock.easy': 0, 'heal.stock.medium': 1,
+  'heal.stock.hard': 1, 'heal.stock.pro': 2, 'heal.stockAt.easy': 1200, 'heal.stockAt.medium': 350,
+  'heal.stockAt.hard': 220, 'heal.stockAt.pro': 200, 'heal.stockPer': 350, 'heal.stockMax': 3, 'heal.safeHp.easy': 30,
+  'heal.safeHp.medium': 55, 'heal.safeHp.hard': 65, 'heal.safeHp.pro': 70, 'heal.quietSec': 2.5, 'heal.midFight.easy': 0,
+  'heal.midFight.medium': 1, 'heal.midFight.hard': 1, 'heal.midFight.pro': 1, 'heal.fightHp.easy': 25,
+  'heal.fightHp.medium': 35, 'heal.fightHp.hard': 40, 'heal.fightHp.pro': 35, 'heal.burst': 35, 'heal.burstHp': 20,
+  'heal.pressHp': 35, 'heal.openDist': 35, 'heal.reloadWeight.easy': 0, 'heal.reloadWeight.medium': 0.3,
+  'heal.reloadWeight.hard': 0.5, 'heal.reloadWeight.pro': 1, 'heal.reloadSlack': 0.3, 'heal.coverFirst.easy': 0,
+  'heal.coverFirst.medium': 0, 'heal.coverFirst.hard': 0, 'heal.coverFirst.pro': 0.5, 'heal.hideSec': 2.5,
+  'heal.reHealSec': 8, 'heal.pressLead': 25, 'heal.punishHp': 40, 'heal.hideM': 4, 'heal.detourM': 18,
+  'heal.restock.easy': 0, 'heal.restock.medium': 0, 'heal.restock.hard': 0, 'heal.restock.pro': 1, 'heal.slotValue': 0.5,
+  'heal.fightShield.easy': -1, 'heal.fightShield.medium': -1, 'heal.fightShield.hard': 25, 'heal.fightShield.pro': 25,
+  'heal.keep.pistol': 0.25, 'heal.keep.trap': 0.3, 'heal.keep.ramp': 0.35, 'heal.keep.speedPotion': 0.15,
+  'heal.keep.grapple': 0.8, 'heal.keep.sandbags': 0.4, 'heal.keep.grenade': 0.6, 'vault.medkits.easy': 0,
+  'vault.medkits.medium': 1, 'vault.medkits.hard': 2, 'vault.medkits.pro': 2, 'vault.scaffolds.easy': 0,
+  'vault.scaffolds.medium': 0, 'vault.scaffolds.hard': 0, 'vault.scaffolds.pro': 0, 'vault.keep.easy': 0,
+  'vault.keep.medium': 0, 'vault.keep.hard': 40, 'vault.keep.pro': 40, 'vault.buy.easy': 0, 'vault.buy.medium': 0,
+  'vault.buy.hard': 1, 'vault.buy.pro': 1, 'vault.carry.easy': 400, 'vault.carry.medium': 400, 'vault.carry.hard': 25,
+  'vault.carry.pro': 25, 'vault.bankMin': 80, 'vault.upgradeAt.easy': Infinity, 'vault.upgradeAt.medium': 500,
+  'vault.upgradeAt.hard': 200, 'vault.upgradeAt.pro': 100, 'vault.upgradeScore': 0.75, 'vault.upgradeNear': 0.3,
+  'vault.healSlot': 1, 'strength.rifleAt.easy': Infinity, 'strength.rifleAt.medium': Infinity,
+  'strength.rifleAt.hard': Infinity, 'strength.rifleAt.pro': Infinity, 'strength.longGun.easy': 0,
+  'strength.longGun.medium': 0, 'strength.longGun.hard': 0, 'strength.longGun.pro': 0, 'strength.outranged.easy': 0,
+  'strength.outranged.medium': 0, 'strength.outranged.hard': 0.9, 'strength.outranged.pro': 1, 'strength.outrangedM': 30,
+  'strength.outrangedSec': 2.5, 'strength.outrangedMemSec': 90, 'strength.bankAway.easy': 0,
+  'strength.bankAway.medium': 0, 'strength.bankAway.hard': 0, 'strength.bankAway.pro': 0, 'strength.richCarry': 700,
+  'strength.endgameSeal.easy': 0, 'strength.endgameSeal.medium': 0, 'strength.endgameSeal.hard': 0,
+  'strength.endgameSeal.pro': 0, 'strength.endgameLeft': 3, 'strength.leaderFocus.easy': 0,
+  'strength.leaderFocus.medium': 0, 'strength.leaderFocus.hard': 0, 'strength.leaderFocus.pro': 0,
+  'util.carrySmoke.easy': 0, 'util.carrySmoke.medium': 1, 'util.carrySmoke.hard': 1, 'util.carrySmoke.pro': 2,
+  'util.carryFlash.easy': 0, 'util.carryFlash.medium': 1, 'util.carryFlash.hard': 1, 'util.carryFlash.pro': 1,
+  'util.buyAt.easy': 300, 'util.buyAt.medium': 180, 'util.buyAt.hard': 140, 'util.buyAt.pro': 120,
+  'util.smokeRetreat.easy': 0.35, 'util.smokeRetreat.medium': 0.6, 'util.smokeRetreat.hard': 0.85,
+  'util.smokeRetreat.pro': 1, 'util.smokeCross.easy': 0.15, 'util.smokeCross.medium': 0.4, 'util.smokeCross.hard': 0.7,
+  'util.smokeCross.pro': 0.9, 'util.flashPush.easy': 0, 'util.flashPush.medium': 0.4, 'util.flashPush.hard': 0.7,
+  'util.flashPush.pro': 0.9, 'util.avoidSmoke.easy': 0, 'util.avoidSmoke.medium': 0.5, 'util.avoidSmoke.hard': 1,
+  'util.avoidSmoke.pro': 1, 'util.blindBack.easy': 0.5, 'util.blindBack.medium': 0.8, 'util.blindBack.hard': 1,
+  'util.blindBack.pro': 1, 'util.lobPitch.easy': 0.7, 'util.lobPitch.medium': 0.85, 'util.lobPitch.hard': 0.95,
+  'util.lobPitch.pro': 1.05, 'util.retreatM': 16, 'util.flashMin': 6, 'util.flashMax': 18, 'util.seenSec': 3,
+  'util.gapSec': 4, 'util.rollSec': 3, 'util.capN': 2, 'util.capSec': 30, 'util.seaSmoke.easy': 0,
+  'util.seaSmoke.medium': 0, 'util.seaSmoke.hard': 0, 'util.seaSmoke.pro': 0, 'util.nadeSafeM': 5,
+  'sniper.taste.easy': 1.05, 'sniper.taste.medium': 0.9, 'sniper.taste.hard': 0.7, 'sniper.taste.pro': 0.6,
+  'sniper.buyAt.easy': 1350, 'sniper.buyAt.medium': 1250, 'sniper.buyAt.hard': 1100, 'sniper.buyAt.pro': 1050,
+  'sniper.longM': 70, 'sniper.useM': 40, 'sniper.hystM': 8, 'sniper.steadySec.easy': 0.9, 'sniper.steadySec.medium': 0.7,
+  'sniper.steadySec.hard': 0.7, 'sniper.steadySec.pro': 0.55, 'sniper.scopeAim.easy': 0.8, 'sniper.scopeAim.medium': 0.6,
+  'sniper.scopeAim.hard': 0.5, 'sniper.scopeAim.pro': 0.4, 'sniper.settleDeg.easy': 9, 'sniper.settleDeg.medium': 1.5,
+  'sniper.settleDeg.hard': 0.5, 'sniper.settleDeg.pro': 0.25, 'sniper.crossShots.easy': 0, 'sniper.crossShots.medium': 0,
+  'sniper.crossShots.hard': 1, 'sniper.crossShots.pro': 1, 'sniper.glint.easy': 0, 'sniper.glint.medium': 0,
+  'sniper.glint.hard': 0.8, 'sniper.glint.pro': 0.9, 'sniper.restock.easy': 0, 'sniper.restock.medium': 0,
+  'sniper.restock.hard': 1, 'sniper.restock.pro': 1, 'discipline.homeFirst.easy': 0, 'discipline.homeFirst.medium': 0,
+  'discipline.homeFirst.hard': 0, 'discipline.homeFirst.pro': 1, 'discipline.debtCap': 0.4,
+  'discipline.debtDefend': 0.95, 'discipline.debtSec.easy': Infinity, 'discipline.debtSec.medium': Infinity,
+  'discipline.debtSec.hard': Infinity, 'discipline.debtSec.pro': 45, 'discipline.chargeShop.easy': 0,
+  'discipline.chargeShop.medium': 0, 'discipline.chargeShop.hard': 0, 'discipline.chargeShop.pro': 1.1,
+  'discipline.bankTripAt': 500, 'discipline.bankRisk.easy': 0, 'discipline.bankRisk.medium': 0,
+  'discipline.bankRisk.hard': 0, 'discipline.bankRisk.pro': 0.9, 'discipline.sticky.easy': 0.1,
+  'discipline.sticky.medium': 0.1, 'discipline.sticky.hard': 0.1, 'discipline.sticky.pro': 0.1,
+  'discipline.commitSec.easy': 0, 'discipline.commitSec.medium': 0, 'discipline.commitSec.hard': 0,
+  'discipline.commitSec.pro': 0, 'discipline.commitBonus': 0.25, 'discipline.sealAbortSec.easy': 0,
+  'discipline.sealAbortSec.medium': 0, 'discipline.sealAbortSec.hard': 0, 'discipline.sealAbortSec.pro': 0,
+  'discipline.bridgeShort.easy': Infinity, 'discipline.bridgeShort.medium': Infinity,
+  'discipline.bridgeShort.hard': Infinity, 'discipline.bridgeShort.pro': Infinity, 'discipline.cheapKit.easy': 0,
+  'discipline.cheapKit.medium': 0, 'discipline.cheapKit.hard': 0, 'discipline.cheapKit.pro': 1,
+  'discipline.kitShop.easy': 0, 'discipline.kitShop.medium': 0, 'discipline.kitShop.hard': 0,
+  'discipline.kitShop.pro': 0.95, 'cognition.live.easy': 0, 'cognition.live.medium': 0, 'cognition.live.hard': 0,
+  'cognition.live.pro': 0, 'cognition.commitSec.easy': 8, 'cognition.commitSec.medium': 6, 'cognition.commitSec.hard': 4,
+  'cognition.commitSec.pro': 3, 'cognition.bias.push.bridge': 0.1, 'cognition.bias.push.attack': 0.1,
+  'cognition.bias.push.seal': 0.1, 'cognition.bias.sealNow.seal': 0.35, 'cognition.bias.sealNow.attack': 0.2,
+  'cognition.bias.sealNow.bridge': 0.15, 'cognition.bias.bankThenPush.bank': 0.3,
+  'cognition.bias.bankThenPush.shop': 0.1, 'cognition.bias.disengageHeal.heal': 0.3,
+  'cognition.bias.disengageHeal.disengage': 0.2, 'cognition.bias.flank.bridge': 0.2, 'cognition.bias.flank.attack': 0.1,
+  'cognition.bias.rotate.storm': 0.3, 'cognition.bias.rotate.contest': 0.1, 'cognition.bias.regear.shop': 0.3,
+  'cognition.bias.hold.defend': 0.15, 'cognition.bias.hunt.attack': 0.3, 'cognition.bias.hunt.bridge': 0.15,
+  'cognition.bias.hunt.fight': 0.1, 'cognition.bias.thirdParty.attack': 0.2, 'cognition.bias.thirdParty.fight': 0.1,
+  'cognition.policy.easy': 0, 'cognition.policy.medium': 0, 'cognition.policy.hard': 0, 'cognition.policy.pro': 0,
+  'cognition.policySec.easy': 8, 'cognition.policySec.medium': 8, 'cognition.policySec.hard': 8,
+  'cognition.policySec.pro': 8,
+  // Turrets (TURRET, NET 62) pinned at their ship-time defaults (9c12659a): the user plays the game as it is now, turrets
+  // included, so the stand-in buys, places and counters them like the bots did at ship time (a turret-blind proxy
+  // would be easier than the user); later turret tuning doesn't move it.
+  'turret.carry.easy': 1, 'turret.carry.medium': 1, 'turret.carry.hard': 1, 'turret.carry.pro': 1,
+  'turret.rich.easy': 400, 'turret.rich.medium': 500, 'turret.rich.hard': 700, 'turret.rich.pro': 650,
+  'turret.odds.easy': 0.35, 'turret.odds.medium': 0.5, 'turret.odds.hard': 0.75, 'turret.odds.pro': 1,
+  'turret.place.easy': 0, 'turret.place.medium': 1, 'turret.place.hard': 2, 'turret.place.pro': 3,
+  'turret.renewHp.easy': 0, 'turret.renewHp.medium': 0, 'turret.renewHp.hard': 0, 'turret.renewHp.pro': 60,
+  'turret.setScore': 0.5, 'turret.threatened.easy': 0, 'turret.threatened.medium': 0, 'turret.threatened.hard': 0,
+  'turret.threatened.pro': 1, 'turret.counter.easy': 0, 'turret.counter.medium': 1, 'turret.counter.hard': 2,
+  'turret.counter.pro': 2, 'turret.easyShoot': 0.35, 'turret.engageM.easy': 30, 'turret.engageM.medium': 32,
+  'turret.engageM.hard': 90, 'turret.engageM.pro': 90, 'turret.routeRisk': 80, 'turret.giveUpSec': 30,
+  'turret.guardM.easy': 30, 'turret.guardM.medium': 45, 'turret.guardM.hard': 90, 'turret.guardM.pro': 90,
+  'turret.sealThrough.easy': 1, 'turret.sealThrough.medium': 0.5, 'turret.sealThrough.hard': 1,
+  'turret.sealThrough.pro': 1, 'turret.boom.easy': 1, 'turret.boom.medium': 2, 'turret.boom.hard': 3,
+  'turret.boom.pro': 3, 'turret.sneak.easy': 0, 'turret.sneak.medium': 0.3, 'turret.sneak.hard': 0.7,
+  'turret.sneak.pro': 1, 'turret.endLeft': 4, 'turret.endBuy.easy': 1, 'turret.endBuy.medium': 0.5,
+  'turret.endBuy.hard': 0, 'turret.endBuy.pro': 0, 'turret.endPush.easy': 0, 'turret.endPush.medium': 0.5,
+  'turret.endPush.hard': 1, 'turret.endPush.pro': 1,
+});
+
+/**
+ * `base` (a ref's DEFAULT_BOT_PARAMS) with every pinned leaf set to UP_PARAMS. missing: pinned keys the ref doesn't
+ * have (an older ref); unpinned: the ref's numeric leaves the pin doesn't cover (they'd follow the ref's defaults).
+ */
+export function pinnedProxyParams(base: unknown, pin: Readonly<Record<string, number>> = UP_PARAMS): { params: unknown; missing: string[]; unpinned: string[] } {
+  const params = structuredClone(base) as Record<string, unknown>;
+  const missing: string[] = [];
+  for (const [path, v] of Object.entries(pin)) {
+    const keys = path.split('.');
+    let o: Record<string, unknown> | undefined = params;
+    for (const k of keys.slice(0, -1)) o = o && typeof o[k] === 'object' && o[k] ? (o[k] as Record<string, unknown>) : undefined;
+    const last = keys[keys.length - 1];
+    if (!o || typeof o[last] !== 'number') { missing.push(path); continue; }
+    o[last] = v;
+  }
+  const unpinned: string[] = [];
+  const walk = (o: unknown, p: string) => {
+    if (typeof o === 'number') { if (!(p in pin)) unpinned.push(p); return; }
+    if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) walk(v, p ? `${p}.${k}` : k);
+  };
+  walk(params, '');
+  return { params, missing, unpinned };
+}
+
 function seatsFor(scenario: Scenario, seed: number): { diffs: Difficulty[]; maxSec: number } {
   switch (scenario) {
     case '1v1-hard': return { diffs: ['hard', 'hard'], maxSec: 25 * 60 };
@@ -274,14 +499,23 @@ async function runOne(scenario: Scenario, seed0: number, paramsPath: string | nu
   const sniper = () => ({ archetype: 'Sniper', traits: { ...pers.PRESETS.Sniper } });
   // *-userproxy: the fitted UserProxy model.
   type UP = { isUserProxyModel: (v: unknown) => boolean; proxyPersonality: (m: unknown) => unknown; goalBiasFor: (m: unknown) => unknown };
-  let proxy: { model: { difficulty: Exclude<Difficulty, 'userproxy'> }; up: UP } | null = null;
+  let proxy: { model: { difficulty: Exclude<Difficulty, 'userproxy'> }; up: UP; params: unknown } | null = null;
   if (pSeat >= 0 && !standIn) {
     // Variable specifier: userProxy.ts exists only on refs from bot-cognition P0 on.
     const upModule = '../../src/sim/bots/userProxy';
     const up = await import(/* @vite-ignore */ upModule) as UP;
     const model = proxyModelJson();
     if (!up.isUserProxyModel(model)) throw new Error('measure: the UserProxy model is malformed');
-    proxy = { model: model as { difficulty: Exclude<Difficulty, 'userproxy'> }, up };
+    // The proxy plays on UP_PARAMS (frozen), never the ref's defaults or the --params under test.
+    const pm = await import('../../src/sim/bots/params').catch(() => null) as { DEFAULT_BOT_PARAMS?: unknown } | null;
+    let upParams: unknown;
+    if (pm?.DEFAULT_BOT_PARAMS) {
+      const pin = pinnedProxyParams(pm.DEFAULT_BOT_PARAMS);
+      if (pin.unpinned.length) throw new Error(`measure: UserProxy params: knobs not in UP_PARAMS (would follow this ref's defaults): ${pin.unpinned.join(', ')}. Pin them at main's behaviour in scripts/ci/measure.ts and dispatch from that commit.`);
+      if (pin.missing.length && seed0 === 1) console.error(`measure: UserProxy: this ref lacks ${pin.missing.length} pinned knobs (older ref): ${pin.missing.slice(0, 8).join(', ')}…`);
+      upParams = pin.params;
+    }
+    proxy = { model: model as { difficulty: Exclude<Difficulty, 'userproxy'> }, up, params: upParams };
   }
   const proxyTier = (): Exclude<Difficulty, 'userproxy'> => (proxy ? proxy.model.difficulty : 'pro');
   const m = await Match.create(
@@ -292,8 +526,7 @@ async function runOne(scenario: Scenario, seed0: number, paramsPath: string | nu
         brains[id - 1] = b; return b as never;
       }
       if (id - 1 === pSeat && proxy) {
-        // The proxy plays on its own params (defaults), never the --params under test.
-        const b = new BotCtor(id, proxy.model.difficulty, rng, proxy.up.proxyPersonality(proxy.model)) as Brain & { goalBias?: unknown };
+        const b = new BotCtor(id, proxy.model.difficulty, rng, proxy.up.proxyPersonality(proxy.model), ...(proxy.params ? [proxy.params] : [])) as Brain & { goalBias?: unknown };
         b.goalBias = proxy.up.goalBiasFor(proxy.model);
         brains[id - 1] = b; return b as never;
       }
