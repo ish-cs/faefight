@@ -22,6 +22,7 @@ import { buildGroundAO } from './groundAO';
 import { perfOff } from './perfFlags';
 import { Scatter } from './scatter';
 import { backdropFrame, buildIslandsSteps, detailIslandSet, islandMask } from './islands';
+import type { ClusterLod } from './clusterLod';
 import { runSteps, runStepsAsync } from './steps';
 import { PieceFx } from './pieceFx';
 import { PieceLayer } from './pieces';
@@ -103,6 +104,8 @@ export class World {
   /** setMap spread over tasks (~30 ms each), so a 1.5 s build (6 s on a throttled CPU) doesn't freeze the page. */
   /** Island the local player starts on: on a big ring map only it and its neighbours get full decoration. */
   detailFocus = 0;
+  /** Many-cluster maps: swaps far clusters' static detail for stand-ins (clusterLod.ts); null otherwise. */
+  clusterLod: ClusterLod | null = null;
 
   setMapAsync(def: MapDef, teamColors: number[], onStep?: () => void): Promise<void> {
     return runStepsAsync(this.setMapSteps(def, teamColors), 30, onStep);
@@ -124,7 +127,7 @@ export class World {
     lampSpots.length = 0; // the harbor street lamps below register their light pools
     yield;
     // islands, props and scatter join the scene together once all three are built (nothing half-built is drawn)
-    const { root, collidables } = yield* buildIslandsSteps(def, teamColors, this.scatter, noClusters ? undefined : this.props, detail);
+    const { root, collidables, clusterLod } = yield* buildIslandsSteps(def, teamColors, this.scatter, noClusters ? undefined : this.props, detail);
     this.props.build();
     yield;
     this.scatter.build();
@@ -133,6 +136,7 @@ export class World {
     this.scene.add(this.scatter.root);
     this.scene.add(root);
     this.islands = root;
+    this.clusterLod = clusterLod ?? null;
     this.bundleOn = true;
     this.islandHulls = collidables;
     this.collidables.push(...collidables);
@@ -216,6 +220,7 @@ export class World {
       this.islands.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
       this.islands.removeFromParent();
       this.islands = null;
+      this.clusterLod = null;
       this.islandHulls = [];
     }
     if (this.water) { this.water.mesh.geometry.dispose(); this.water.mesh.removeFromParent(); this.water = null; this.waterEnv = null; }
@@ -333,6 +338,7 @@ export class World {
     impostors.step(this.gpu, this.scene.environment); // one queued impostor bake per frame (load/reveal frames)
     lods.setQuality(this.sky.quality);
     lods.update(this.sky.camera.position);
+    this.clusterLod?.update(this.sky.camera.position); // many-cluster maps: far clusters → stand-ins
     this.pieceFx.update(now);
     this.gameProps?.update(dt);
     this.impacts.setQuality(this.sky.quality);
