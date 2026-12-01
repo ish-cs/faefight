@@ -268,6 +268,7 @@ export class Renderer {
     // Past 10 players (cluster maps): enemies beyond FAR_PLAYER_M are stand-in figures (characters/avatar.ts farM).
     this.characters.farM = def.islands.length > 10 ? FAR_PLAYER_M : Infinity;
     this.npcs.farM = def.islands.length > 10 ? CLUSTER_LOD_HIDE : Infinity; // shop keepers on far clusters: hidden
+    this.lootView.farM = def.islands.length > 10 ? FAR_PLAYER_M : Infinity; // dropped bags past the stand-in range: hidden
     this.humanId = humanId;
     setIslandPalette(def.colors);
     this.world.detailFocus = Math.max(0, Math.min(def.islands.length - 1, humanId - 1));
