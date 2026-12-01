@@ -1552,6 +1552,16 @@ export class Bot {
     return n >= 0 && n === this.nav.nodeAt(b);
   }
 
+  /**
+   * I can walk from a up to b: both stand on (or on a bridge or pier off) islands joined by finished bridges. In open
+   * water there is no ground to judge by, so that counts as reachable.
+   */
+  private walkTo(a: Vec3, b: Vec3): boolean {
+    const sa = this.nav.standNodes(a), sb = this.nav.standNodes(b);
+    if (!sa.length || !sb.length) return true;
+    return sa.some((s) => sb.some((t) => s === t || this.nav.hop(s, t) !== null));
+  }
+
   /** Teams: an enemy in my face (same island, or within engage range) keeps me in my own fight instead of helping. */
   private ownFight(c: Ctx): boolean {
     return !!c.enemy && (c.enemyDist < ENGAGE_RANGE || this.sameGround(c.me.pos, c.enemy.pos));
@@ -2158,9 +2168,9 @@ export class Bot {
         if (!sameIsland && c.enemyDist > ENGAGE_RANGE) return view.suddenDeath && !gun ? SD_FISTS_ATTACK + 0.05 : 0.2;
         // Sudden death with no ammo left anywhere to buy it: fists are all there is.
         const sealedFoe = !view.suddenDeath && view.sealed[c.enemy.island] ? this.P.drive.sealedHunt : 0;
-        // Bare fists reach only someone I can walk up to: across a gap (two bridges that never met) a punch-up never
-        // lands (ffa8-mixed seed 207: two Easy bots out of ammo stood 5 m apart over the water for 737 s).
-        return (gun || (c.enemyDist < 8 && sameIsland) || view.suddenDeath ? 0.85 : 0.35) + 0.25 * t.aggression + (gun ? sealedFoe : 0);
+        // Bare fists reach only someone I can walk up to (a bridge, the centre or a deck counts): across a gap (two
+        // bridges that never met) a punch-up never lands (ffa8-mixed seed 207: two Easy bots out of ammo stood 5 m apart over the water for 737 s).
+        return (gun || (c.enemyDist < 8 && (sameIsland || this.walkTo(me.pos, c.enemy.pos))) || view.suddenDeath ? 0.85 : 0.35) + 0.25 * t.aggression + (gun ? sealedFoe : 0);
       }
       case 'disengage': {
         if (!c.enemy && view.now - this.mem.lastHurtAt > 1.5) return 0;
