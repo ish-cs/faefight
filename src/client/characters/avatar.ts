@@ -16,7 +16,7 @@ import { BODY_LOD, HAND_BONE, loadCharacters, makeBody, type Body, type Characte
 import { buildMuzzleFlash, buildWeapon } from './weapons';
 import { buildHeld, heldKind, type HeldKind } from './throwables';
 import { Ragdoll } from './ragdoll';
-import { revealShell } from './revealOutline';
+import { revealDebug, revealOn, revealShell, revealWarm } from './revealOutline';
 import { deathKick, ragdollBudget, RP, RP_COUNT } from './ragdollSim';
 
 const AIM_HOLD_S = 0.6; // keep the aim pose this long after a shot
@@ -341,7 +341,7 @@ export class Avatar {
     }
   }
 
-  /** Sudden-death reveal: outline this body through walls (revealOutline.ts). No-op when unchanged. */
+  /** Sudden-death reveal: this body's mask twin on (revealOutline.ts: an outline through walls). No-op when unchanged. */
   reveal(on: boolean) {
     if (this.revealOn === on) return;
     this.revealOn = on;
@@ -370,7 +370,7 @@ export class Avatar {
       m.frustumCulled = true;
     }
     // Built up front (hidden) so the loading warm-up compiles the outline shader, not the first sudden-death frame.
-    for (const m of body.lods) this.shells.push(revealShell(m as THREE.SkinnedMesh, color));
+    for (const m of body.lods) this.shells.push(revealShell(m as THREE.SkinnedMesh));
 
     this.mixer = new THREE.AnimationMixer(model);
     for (const [name, clip] of assets.clips) this.actions.set(name, this.mixer.clipAction(clip));
@@ -864,6 +864,7 @@ export class CharacterSystem {
     }
     const simNow = simTime + Math.min(0.1, (now - this.snapAt) / 1000);
     const myTeam = players.find((p) => p.id === humanId)?.team;
+    revealOn.value = (reveal?.size && !revealDebug.off) || revealWarm.on ? 1 : 0;
     for (const p of players) {
       // Not perceivable (interest management): keep the avatar, just don't show it — rebuilding a skinned
       // model each time someone steps round a corner is a frame hitch.

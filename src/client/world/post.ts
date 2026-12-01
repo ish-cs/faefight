@@ -9,6 +9,7 @@ import { taau } from 'three/addons/tsl/display/TAAUNode.js';
 import { fsr1 } from 'three/addons/tsl/display/FSR1Node.js';
 import { perfOff } from './perfFlags';
 import { aoTapDepth } from './aoDepth';
+import { revealPass } from '../characters/revealOutline';
 
 export type PostOptions = {
   samples: number; bloom: boolean; ao: false | { resolution: number; samples: number }; flare?: boolean;
@@ -173,7 +174,7 @@ export const grade = {
  */
 export function buildPipeline(
   gpu: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera, o: PostOptions, ambientOcclusion?: THREE.Node<'float'>,
-): { pipe: THREE.RenderPipeline; scenePass: THREE.PassNode; aoPass: { resolutionScale: number } | null; bloomPass: { setResolutionScale(s: number): unknown } | null } {
+): { pipe: THREE.RenderPipeline; scenePass: THREE.PassNode; revealMask: THREE.PassNode; aoPass: { resolutionScale: number } | null; bloomPass: { setResolutionScale(s: number): unknown } | null } {
   const pipe = new THREE.RenderPipeline(gpu);
   pipe.outputColorTransform = false; // tone map + sRGB ourselves so the grade runs in display space
 
@@ -278,10 +279,14 @@ export function buildPipeline(
   const vig = float(1).sub(grade.vignette.mul(smoothstep(0.06, 0.5, dot(v, v))));
   c = c.mul(vig);
   if (flare) c = c.add(flare);
+  // Sudden-death reveal outline (characters/revealOutline.ts): drawn over the graded frame, after the vignette.
+  const reveal = revealPass(scene, camera, scenePass.getTextureNode('depth'));
+  if (o.upscale) reveal.mask.setResolutionScale(o.upscale.scale);
+  c = reveal.composite(c);
   // Triangular ±1 LSB dither before the 8-bit canvas: breaks the banding in smooth sky gradients (sunset). Two
   // interleaved-gradient-noise taps at different pixel offsets, no texture, no extra pass.
   const px = screenCoordinate.xy;
   if (!perfOff('nodither')) c = c.add(interleavedGradientNoise(px).add(interleavedGradientNoise(px.add(vec2(47, 113)))).sub(1).mul(grade.dither));
   pipe.outputNode = c;
-  return { pipe, scenePass, aoPass, bloomPass }; // the scene pass: the warm-up compiles world materials for its exact target/MRT
+  return { pipe, scenePass, revealMask: reveal.mask, aoPass, bloomPass }; // the scene pass: the warm-up compiles world materials for its exact target/MRT
 }

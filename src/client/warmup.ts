@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import type { Renderer } from './render';
+import { revealWarm } from './characters/revealOutline';
 
 /** What the warm-up needs from the game's frame loop (main.ts). */
 export type WarmLoop = {
@@ -77,8 +78,10 @@ export async function warmUp(r: Renderer, loop: WarmLoop, fpv: Viewmodel, onStep
   onStep(0.7, 'Warming up the GPU');
   try {
     fpv.warmUp(WARM_FRAMES);
+    revealWarm.on = true; // the sudden-death outline's mask pass (characters/revealOutline.ts)
     await loop.frames(WARM_FRAMES, force);
   } finally {
+    revealWarm.on = false;
     r.scene.remove(props);
     for (const o of forced) o.visible = false;
     for (const o of culled) o.frustumCulled = true;
