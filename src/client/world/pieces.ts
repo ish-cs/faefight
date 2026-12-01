@@ -580,6 +580,8 @@ type KindLayer = {
 
 /** What the damage FX need to know about a live piece. */
 export type PieceInfo = { kind: PieceKind; index: number; x: number; y: number; z: number; rotY: number; color: number };
+/** PieceLayer's own record: the info plus the hp its instance was last written with. */
+type PieceRec = PieceInfo & { hp: number };
 export type VisualHit = { point: THREE.Vector3; normal: THREE.Vector3; slot: Slot };
 export type { Slot as PieceSlot };
 
@@ -600,7 +602,7 @@ export class PieceLayer {
   private pickers = new Map<PieceKind, THREE.Mesh[]>();
   private mats = new Map<string, THREE.MeshStandardNodeMaterial>();
   private proxyMat = new THREE.MeshBasicNodeMaterial();
-  private byId = new Map<number, PieceInfo>();
+  private byId = new Map<number, PieceRec>();
   private shakes = new Map<number, { t0: number; amp: number }>();
   /** Neighbour edge masks (visual only), updated incrementally on every sync. */
   readonly graph = new ConnectGraph();
@@ -705,51 +707,102 @@ export class PieceLayer {
 
   charOf(id: number) { return this.char.get(id) ?? 0; }
 
+  /**
+   * Stable instance slots: a piece keeps its index while it lives; a removed piece's slot gets the kind's last instance
+   * (swap-remove). Only new, moved, re-masked or damaged pieces are rewritten, and a kind's buffers are re-uploaded
+   * only when something in it changed (100 players: thousands of pieces, a handful change per snapshot).
+   */
   sync(pieces: PieceState[]) {
-    for (const id of this.char.keys()) if (!pieces.some((p) => p.id === id)) this.char.delete(id);
-    this.graph.update(pieces);
-    const byKind = new Map<PieceKind, PieceState[]>();
-    for (const p of pieces) {
-      let a = byKind.get(p.kind);
-      if (!a) { a = []; byKind.set(p.kind, a); }
-      a.push(p);
+    const cur = new Map<number, PieceState>();
+    for (const p of pieces) cur.set(p.id, p);
+    for (const id of this.char.keys()) if (!cur.has(id)) this.char.delete(id);
+    const remasked = this.graph.update(pieces);
+    const dirty = new Set<PieceKind>();
+    for (const [id, r] of this.byId) {
+      const p = cur.get(id);
+      if (p && p.kind === r.kind) continue;
+      this.freeSlot(r);
+      dirty.add(r.kind);
     }
-    this.byId.clear();
-    for (const kind of KINDS) {
-      const list = byKind.get(kind) ?? [];
-      let L = this.kinds.get(kind)!;
-      if (list.length > L.cap) { this.alloc(kind, Math.max(list.length, L.cap * 2)); L = this.kinds.get(kind)!; }
-      const maxHp = PIECES[kind].hp;
-      for (let i = 0; i < list.length; i++) {
-        const p = list[i];
-        _p.set(p.pos.x, p.pos.y, p.pos.z);
-        _q.setFromAxisAngle(_up, p.rotY);
-        _m.compose(_p, _q, _s);
-        for (const im of L.meshes) im.setMatrixAt(i, _m);
-        L.proxy.setMatrixAt(i, _m);
-        const seed = ((p.id * 0.6180339) % 1) * 10;
-        L.dmg.setXYZW(i, Math.min(1, Math.max(0, 1 - p.hp / maxHp)), seed, Math.sin(p.rotY), Math.cos(p.rotY));
-        const c = Math.cos(p.rotY), sn = Math.sin(p.rotY);
-        let runX = p.pos.x * c - p.pos.z * sn;
-        if (kind === 'metal') runX = Math.round(runX / CORR_PITCH) * CORR_PITCH; // keep texture ribs on the geometry ribs
-        L.conn.setXYZW(i, runX, p.pos.y, p.pos.x * sn + p.pos.z * c, this.graph.mask(p.id));
-        this.tint(p.id, kind, _c);
-        for (const im of L.meshes) im.setColorAt(i, _c);
-        this.byId.set(p.id, { kind, index: i, x: p.pos.x, y: p.pos.y, z: p.pos.z, rotY: p.rotY, color: _c.getHex() });
+    // capacity first: growing reallocates the kind's buffers, so its live pieces are written again from scratch
+    const want = new Map<PieceKind, number>();
+    for (const p of pieces) if (!this.byId.has(p.id)) want.set(p.kind, (want.get(p.kind) ?? 0) + 1);
+    for (const [kind, n] of want) {
+      const L = this.kinds.get(kind)!, slots = this.slotsOf(kind), total = slots.length + n;
+      if (total <= L.cap) continue;
+      this.alloc(kind, Math.max(total, L.cap * 2));
+      for (const id of slots) this.byId.delete(id);
+      slots.length = 0;
+    }
+    for (const p of pieces) {
+      const r = this.byId.get(p.id);
+      if (r && r.x === p.pos.x && r.y === p.pos.y && r.z === p.pos.z && r.rotY === p.rotY && r.hp === p.hp && !remasked.has(p.id)) continue;
+      const L = this.kinds.get(p.kind)!;
+      let rec = r;
+      if (!rec) {
+        const slots = this.slotsOf(p.kind);
+        rec = { kind: p.kind, index: slots.length, x: 0, y: 0, z: 0, rotY: 0, color: 0, hp: 0 };
+        slots.push(p.id);
+        this.byId.set(p.id, rec);
       }
+      rec.x = p.pos.x; rec.y = p.pos.y; rec.z = p.pos.z; rec.rotY = p.rotY; rec.hp = p.hp;
+      this.writeSlot(L, p.id, rec);
+      dirty.add(p.kind);
+    }
+    for (const kind of dirty) {
+      const L = this.kinds.get(kind)!, n = this.slotsOf(kind).length;
       for (const im of L.meshes) {
-        im.count = list.length;
+        im.count = n;
         im.instanceMatrix.needsUpdate = true;
         if (im.instanceColor) im.instanceColor.needsUpdate = true;
         im.boundingSphere = null; // recomputed lazily for culling
       }
-      L.proxy.count = list.length;
+      L.proxy.count = n;
       L.proxy.instanceMatrix.needsUpdate = true;
       L.proxy.boundingSphere = null;
       L.dmg.needsUpdate = true;
       L.conn.needsUpdate = true;
     }
     for (const id of this.shakes.keys()) if (!this.byId.has(id)) this.shakes.delete(id);
+  }
+
+  private slots = new Map<PieceKind, number[]>();
+  private slotsOf(kind: PieceKind) {
+    let a = this.slots.get(kind);
+    if (!a) { a = []; this.slots.set(kind, a); }
+    return a;
+  }
+
+  /** Drop a piece's slot: the kind's last instance moves into it. */
+  private freeSlot(r: PieceRec) {
+    this.byId.delete(this.slotsOf(r.kind)[r.index]);
+    const slots = this.slotsOf(r.kind), last = slots.length - 1;
+    if (r.index !== last) {
+      const id = slots[last], m = this.byId.get(id)!;
+      slots[r.index] = id;
+      m.index = r.index;
+      this.writeSlot(this.kinds.get(r.kind)!, id, m);
+    }
+    slots.pop();
+  }
+
+  /** Write one instance (matrix, damage, run/edge mask, tint) from its record. */
+  private writeSlot(L: KindLayer, id: number, r: PieceRec) {
+    const i = r.index, kind = r.kind;
+    _p.set(r.x, r.y, r.z);
+    _q.setFromAxisAngle(_up, r.rotY);
+    _m.compose(_p, _q, _s);
+    for (const im of L.meshes) im.setMatrixAt(i, _m);
+    L.proxy.setMatrixAt(i, _m);
+    const seed = ((id * 0.6180339) % 1) * 10;
+    const c = Math.cos(r.rotY), sn = Math.sin(r.rotY);
+    L.dmg.setXYZW(i, Math.min(1, Math.max(0, 1 - r.hp / PIECES[kind].hp)), seed, sn, c);
+    let runX = r.x * c - r.z * sn;
+    if (kind === 'metal') runX = Math.round(runX / CORR_PITCH) * CORR_PITCH; // keep texture ribs on the geometry ribs
+    L.conn.setXYZW(i, runX, r.y, r.x * sn + r.z * c, this.graph.mask(id));
+    this.tint(id, kind, _c);
+    for (const im of L.meshes) im.setColorAt(i, _c);
+    r.color = _c.getHex();
   }
 
   info(id: number): PieceInfo | undefined { return this.byId.get(id); }
