@@ -324,6 +324,8 @@ export class Physics {
   }
 
   get barrierCount(): number { return this.barriers.size; }
+  /** Pier sections still standing (they are the only static colliders that go away mid-match). */
+  get dockCount(): number { return this.docks.size; }
 
   /** A pier section broke: open water there from now on. Unknown / already gone ids are ignored (idempotent). */
   removeDock(id: number): void {

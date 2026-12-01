@@ -163,6 +163,10 @@ export const islandNoBuildZones = (isl: IslandLayout): NoBuildZone[] => {
 /** Oriented box (Y rotation) vs zone: Y intervals, then 2D separating axes. */
 export function boxesOverlap(center: Vec3, half: Vec3, rotY: number, z: NoBuildZone): boolean {
   if (Math.abs(center.y - z.center.y) >= half.y + z.half.y) return false;
+  // Bounding circles apart: can't overlap (exact early out; 100-player maps check ~300 zones per placement try).
+  const cx = z.center.x - center.x, cz = z.center.z - center.z;
+  const reach = Math.sqrt(half.x * half.x + half.z * half.z) + Math.sqrt(z.half.x * z.half.x + z.half.z * z.half.z) + 1e-6;
+  if (cx * cx + cz * cz > reach * reach) return false;
   const axes = (r: number) => [rotateY(v3(1, 0, 0), r), rotateY(v3(0, 0, 1), r)];
   const [ax, az] = axes(rotY), [bx, bz] = axes(z.rotY);
   const dx = z.center.x - center.x, dz = z.center.z - center.z;
