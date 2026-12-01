@@ -90,6 +90,7 @@ import { PowerState, watchBattery } from './power';
 import './ui/theme.css';
 import './ui/skin.css';
 import './ui/hud.css';
+import './ui/shop.css';
 import './ui/menus.css';
 
 const app = document.getElementById('app')!;
@@ -1408,8 +1409,9 @@ const camFeel = new CamFeel();
     if (!isAction('interact', e.code) || !vaultHold.pending) return;
     vaultHold.release(() => openPanel('vault'));
   });
-  const buyItem = (item: ShopItem, bulk = false) => {
-    buys.add(item, bulk && isPieceItem(item) ? BULK_PIECES : 1);
+  /** `bulk`: Shift+click (BULK_PIECES of a building piece); a number: buy exactly that many (shop BUY ×N, R re-buy). */
+  const buyItem = (item: ShopItem, bulk: boolean | number = false) => {
+    buys.add(item, typeof bulk === 'number' ? Math.max(1, Math.floor(bulk)) : bulk && isPieceItem(item) ? BULK_PIECES : 1);
     if (qol.lastBuy !== item) { qol.lastBuy = item; savePrefs({ lastBuy: item }); }
   };
   const hud = new Hud(app, {

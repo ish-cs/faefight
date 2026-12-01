@@ -1,0 +1,134 @@
+/* =============================================================================================
+ * Shop v2 (shop/shopView.ts): the game's modal language (hazard top edge, orange corner brackets, condensed display
+ * type) around four tabs, flat dark tiles with a thin rarity top edge + soft glow, a featured big card, a detail panel
+ * and a footer with the hotkey hint, the quick strip and R re-buy. Sized from the window so it always fits
+ * (tiles shrink with both width and height; tests/e2e/hudOverlap + shopV2 check 1024×768 up to 1920×1080).
+ * =========================================================================================== */
+.hud .panel[data-kind="shop"] {
+  --tile: clamp(78px, min(calc((min(96vw, 1260px) - 470px) / 4.2), calc((100vh - 300px) / 3.15)), 188px);
+  --rc: #8a96a3; --rg: rgba(138, 150, 163, 0.15);
+  width: auto; max-width: calc(100vw - 24px); max-height: calc(100vh - 24px); top: 50%; padding: 0; overflow: visible;
+  background: linear-gradient(180deg, rgba(31, 42, 54, 0.97), rgba(24, 34, 45, 0.98)); border: 1px solid #2e3b49; border-radius: 0;
+}
+.hud .panel[data-kind="shop"]::before { height: 9px; background: repeating-linear-gradient(45deg, var(--c-yellow) 0 15px, #141c25 15px 30px); }
+.shop2 { position: relative; display: flex; flex-direction: column; max-height: calc(100vh - 24px); overflow: auto; }
+.shop2 .sh-brackets { position: absolute; inset: -7px; pointer-events: none; --b: 3px; --l: 22px; --bc: var(--c-orange);
+  background:
+    linear-gradient(var(--bc), var(--bc)) top left / var(--l) var(--b), linear-gradient(var(--bc), var(--bc)) top left / var(--b) var(--l),
+    linear-gradient(var(--bc), var(--bc)) top right / var(--l) var(--b), linear-gradient(var(--bc), var(--bc)) top right / var(--b) var(--l),
+    linear-gradient(var(--bc), var(--bc)) bottom left / var(--l) var(--b), linear-gradient(var(--bc), var(--bc)) bottom left / var(--b) var(--l),
+    linear-gradient(var(--bc), var(--bc)) bottom right / var(--l) var(--b), linear-gradient(var(--bc), var(--bc)) bottom right / var(--b) var(--l);
+  background-repeat: no-repeat; }
+
+/* ---- head: SHOP · cash · vault · DONE ---- */
+.shop2 .sh-head { padding: 24px 28px 0; }
+.shop2 .panel-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin: 0; }
+.shop2 .panel-title { font-family: var(--ff-stencil); font-weight: 900; font-size: clamp(36px, 5vh, 54px); line-height: 0.85; letter-spacing: 0.04em; text-transform: uppercase; color: var(--c-text); }
+.shop2 .sh-pills { display: flex; gap: 8px; align-items: stretch; }
+.shop2 .sh-pill { display: flex; align-items: center; gap: 8px; padding: 6px 14px; background: #0e151d; border: 1px solid #33414f; font-family: var(--ff-display); font-weight: 700; font-size: 18px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--c-text); white-space: nowrap; }
+.shop2 .sh-pill b { color: var(--c-yellow); font-weight: 900; }
+.shop2 .panel-head .close { display: flex; align-items: center; gap: 8px; padding: 6px 14px; background: var(--c-orange); color: #160a02; border: 0; border-radius: 0; font-family: var(--ff-display); font-weight: 900; font-size: 19px; letter-spacing: 0.08em; text-transform: uppercase; cursor: pointer; }
+.shop2 .panel-head .close:hover { background: var(--c-orange-hi, #ff8a45); color: #160a02; }
+.shop2 .panel-head .close kbd { font: 800 11px var(--ff-display); border: 1px solid #160a02; padding: 0 4px; }
+
+/* ---- tabs ---- */
+.shop2 .sh-tabs { display: flex; align-items: stretch; gap: 4px; padding: 14px 28px 0; border-bottom: 1px solid #2e3b49; }
+.shop2 .sh-tab { position: relative; padding: 9px 18px 11px; background: transparent; border: 0; color: #8996a4; cursor: pointer; font-family: var(--ff-display); font-weight: 700; font-size: 18px; letter-spacing: 0.18em; text-transform: uppercase; }
+.shop2 .sh-tab:hover { color: var(--c-text); }
+.shop2 .sh-tab.on { color: #fff; background: #253240; }
+.shop2 .sh-tab.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 3px; background: var(--c-orange); }
+.shop2 .sh-tabhint { margin-left: auto; align-self: center; font-family: var(--ff-display); font-weight: 700; font-size: 12px; letter-spacing: 0.2em; text-transform: uppercase; color: #5d6b7a; white-space: nowrap; }
+
+/* ---- body: tiles + detail ---- */
+.shop2 .sh-body { display: flex; gap: 18px; padding: 18px 28px 12px; align-items: stretch; }
+.shop2 .sh-grid { display: grid; grid-template-columns: repeat(4, var(--tile)); grid-template-rows: repeat(3, var(--tile)); grid-auto-rows: var(--tile); gap: 10px; align-content: start; flex: none; }
+
+.hud .panel[data-kind="shop"] .shop-item.sh-tile {
+  position: relative; width: auto; height: auto; padding: 0; margin: 0; display: block; overflow: hidden; cursor: pointer; text-align: left;
+  background: #0e151d; border: 1px solid #2a3643; border-radius: 0; box-shadow: none; color: var(--c-text); transform: none;
+  transition: border-color var(--dur-2), box-shadow var(--dur-2), filter var(--dur-2);
+}
+.shop2 .sh-tile[data-rarity="common"] { --rc: #8a96a3; --rg: rgba(138, 150, 163, 0.16); }
+.shop2 .sh-tile[data-rarity="rare"], .shop2 .sh-detail[data-rarity="rare"] { --rc: #4aa3e6; --rg: rgba(74, 163, 230, 0.2); }
+.shop2 .sh-tile[data-rarity="epic"], .shop2 .sh-detail[data-rarity="epic"] { --rc: #b07ef0; --rg: rgba(176, 126, 240, 0.22); }
+.shop2 .sh-tile[data-rarity="legendary"], .shop2 .sh-detail[data-rarity="legendary"] { --rc: #f0a530; --rg: rgba(240, 165, 48, 0.22); }
+.shop2 .sh-tile::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 3px; background: var(--rc); z-index: 2; }
+.shop2 .sh-tile.big { grid-column: span 2; grid-row: span 2; }
+.shop2 .sh-glow { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 40%, var(--rg), transparent 66%); pointer-events: none; }
+.shop2 .sh-art { position: absolute; left: 10%; right: 10%; top: 12%; bottom: 30%; display: flex; align-items: center; justify-content: center; filter: drop-shadow(0 6px 8px rgba(0, 0, 0, 0.6)); }
+.shop2 .sh-tile.big .sh-art { top: 14%; bottom: 24%; }
+.shop2 .sh-art > * { width: 100%; height: 100%; }
+.shop2 .sh-rar { position: absolute; top: 9px; left: 9px; z-index: 2; padding: 1px 6px; border: 1px solid var(--rc); background: rgba(11, 16, 22, 0.8); color: var(--rc); font-family: var(--ff-display); font-weight: 700; font-size: 10.5px; letter-spacing: 0.16em; text-transform: uppercase; line-height: 1.35; }
+.shop2 .sh-key { position: absolute; top: 9px; right: 9px; z-index: 2; min-width: 18px; text-align: center; padding: 0 5px; border: 1px solid #3c4b5c; background: #0b1016; color: #c9d3dd; font: 700 11.5px/1.5 var(--ff-display); }
+.shop2 .sh-key:empty { display: none; }
+.hud .panel[data-kind="shop"] .sh-tile .ibadge { position: absolute; top: 33px; right: 9px; left: auto; z-index: 2; padding: 1px 6px; font: 800 11px/1.4 var(--ff-display); letter-spacing: 0.12em; text-transform: uppercase; color: #7fe0c8; background: #16302c; opacity: 1; }
+.hud .panel[data-kind="shop"] .sh-tile .ibadge:empty { display: none; }
+.shop2 .sh-tile[data-mode="lock"] .ibadge { color: #d9c8ff; background: #3a2a66; }
+.hud .panel[data-kind="shop"] .sh-tile .ibadge svg { width: 11px; height: 11px; vertical-align: -1px; margin-right: 4px; }
+.shop2 .sh-foot2 { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; display: flex; flex-direction: column; gap: 1px; padding: 18px 11px 8px; background: linear-gradient(transparent, #0b1016 48%); }
+.hud .panel[data-kind="shop"] .sh-tile .iname { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 700 clamp(13px, calc(var(--tile) / 9), 19px)/1.05 var(--ff-display); letter-spacing: 0.08em; text-transform: uppercase; color: var(--c-text); opacity: 1; }
+.hud .panel[data-kind="shop"] .sh-tile .iprice { font: 900 clamp(14px, calc(var(--tile) / 8.5), 20px)/1.05 var(--ff-display); color: var(--c-yellow); text-transform: uppercase; opacity: 1; }
+.shop2 .sh-tile.big .iname { font-size: clamp(18px, calc(var(--tile) / 6.5), 28px); }
+.shop2 .sh-tile.big .iprice { font-size: clamp(16px, calc(var(--tile) / 7.5), 24px); }
+.shop2 .sh-tile[data-mode="locked"] .iprice { color: #7fe0c8; }
+.hud .panel[data-kind="shop"] .sh-tile .istatus { display: block; position: absolute; top: 33px; left: 9px; right: auto; bottom: auto; z-index: 2; padding: 1px 6px; font: 800 10.5px/1.4 var(--ff-display); letter-spacing: 0.1em; text-transform: uppercase; color: #ffb4a8; background: rgba(90, 20, 14, 0.85); }
+.hud .panel[data-kind="shop"] .sh-tile .istatus:empty { display: none; }
+/* LOCKED: a padlock over the art (the lock badge itself is the chip). */
+.hud .panel[data-kind="shop"] .sh-tile .ilock { display: none; position: absolute; z-index: 2; top: auto; left: auto; right: 10px; bottom: calc(30% + 2px); width: clamp(18px, calc(var(--tile) / 6), 34px); height: clamp(18px, calc(var(--tile) / 6), 34px); padding: 4px; border-radius: 50%; color: #0c2420; background: #7fe0c8; box-shadow: 0 0 0 2px #0e151d; filter: none; }
+.shop2 .sh-tile[data-mode="locked"] .ilock { display: block; }
+.shop2 .sh-tile[data-mode="locked"] .sh-art { filter: grayscale(0.35) brightness(0.8) drop-shadow(0 6px 8px rgba(0, 0, 0, 0.6)); }
+/* Hover / selected: orange edge + glow (no lift: the grid never moves under the pointer). */
+.hud .panel[data-kind="shop"] .sh-tile:hover:not([aria-disabled="true"]), .hud .panel[data-kind="shop"] .sh-tile:focus-visible { background: #121b25; border-color: #3c4b5c; transform: none; outline: none; }
+.shop2 .sh-tile.sel { border: 2px solid var(--c-orange); box-shadow: 0 0 0 1px rgba(255, 106, 31, 0.33), 0 0 24px rgba(255, 106, 31, 0.2); }
+.shop2 .sh-tile[aria-disabled="true"] { cursor: not-allowed; }
+.shop2 .sh-tile.poor .sh-art { opacity: 0.45; filter: grayscale(0.6); }
+.hud .panel[data-kind="shop"] .sh-tile.poor .iprice { color: var(--c-red); opacity: 1; }
+.shop2 .sh-tile.blocked:not([data-mode="locked"]) .sh-art { opacity: 0.5; }
+.panel.mirror .shop2 .sh-tile.hover { outline: 2px solid var(--c-yellow); outline-offset: -2px; }
+.shop2 .sh-note { grid-column: span 2; align-self: center; padding: 12px 14px; border: 1px dashed #3c4b5c; color: #9fb0c2; font: 600 14px/1.4 var(--ff-body); }
+
+/* ---- detail panel ---- */
+.shop2 .sh-detail { --rc: #8a96a3; --rg: rgba(138, 150, 163, 0.16); flex: 1; min-width: 250px; width: clamp(250px, 28vw, 430px); display: flex; flex-direction: column; gap: 10px; padding: 18px; background: #0e151d; border: 1px solid #2a3643; }
+.shop2 .sh-kicker { font: 700 12.5px var(--ff-display); letter-spacing: 0.22em; text-transform: uppercase; color: var(--rc); }
+.shop2 .sh-name { font: 900 clamp(24px, 4.4vh, 42px)/0.95 var(--ff-display); letter-spacing: 0.04em; text-transform: uppercase; color: var(--c-text); }
+.shop2 .sh-hero { position: relative; height: clamp(90px, 22vh, 200px); display: flex; align-items: center; justify-content: center; border: 1px solid #2a3643; background: radial-gradient(ellipse at 50% 45%, var(--rg), #0b1016 72%); }
+.shop2 .sh-hero > * { height: 88%; width: auto; aspect-ratio: 1; filter: drop-shadow(0 8px 10px rgba(0, 0, 0, 0.6)); }
+.shop2 .sh-detail.locked .sh-hero::after { content: "LOCKED ✓"; position: absolute; top: 8px; right: 8px; padding: 2px 8px; font: 800 11px/1.4 var(--ff-display); letter-spacing: 0.14em; color: #7fe0c8; background: #16302c; }
+.shop2 .sh-stats { display: flex; flex-direction: column; gap: 7px; }
+.shop2 .sh-stat { display: flex; align-items: center; gap: 10px; font: 700 12px var(--ff-display); letter-spacing: 0.18em; text-transform: uppercase; color: #9fb0c2; }
+.shop2 .sh-sl { width: 84px; flex: none; }
+.shop2 .sh-bar { flex: 1; height: 7px; background: #1f2a36; overflow: hidden; }
+.shop2 .sh-bar i { display: block; height: 100%; background: var(--c-yellow); transform-origin: 0 50%; }
+.shop2 .sh-stat em { width: 78px; flex: none; text-align: right; font-style: normal; color: var(--c-text); letter-spacing: 0.06em; white-space: nowrap; }
+.shop2 .sh-desc { color: #c3ccd6; font: 500 15px/1.4 var(--ff-body); }
+.hud .panel[data-kind="shop"] .shop2 .shop-info { position: static; transform: none; margin: 0; padding: 0; background: none; border: 0; box-shadow: none; opacity: 1; color: #8996a4; font: 500 12.5px/1.35 var(--ff-body); white-space: normal; }
+.shop2 .sh-buyrow { margin-top: auto; display: flex; gap: 8px; }
+.shop2 .sh-buy { flex: 1; padding: 12px; background: var(--c-orange); color: #160a02; border: 0; cursor: pointer; font: 900 clamp(18px, 3vh, 26px)/1 var(--ff-display); letter-spacing: 0.16em; text-transform: uppercase; }
+.shop2 .sh-buy[aria-disabled="true"] { background: #2a3643; color: #8996a4; cursor: not-allowed; }
+.shop2 .sh-buy.poor { background: #3a1d17; color: #ff9b8f; }
+.shop2 .sh-buyn { padding: 12px 16px; background: #0b1016; border: 1px solid #3c4b5c; color: #c9d3dd; cursor: pointer; font: 700 17px/1 var(--ff-display); letter-spacing: 0.08em; text-transform: uppercase; }
+.shop2 .sh-buyn[hidden] { display: none; }
+.shop2 .sh-buyn[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
+
+/* ---- footer: hotkeys · quick strip · R re-buy ---- */
+.shop2 .sh-foot { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 0 28px 16px; }
+.shop2 .sh-hint { flex: 1 1 280px; color: #6c7a89; font: 700 12px/1.6 var(--ff-display); letter-spacing: 0.16em; text-transform: uppercase; }
+.shop2 .sh-hint b { color: #c9d3dd; border: 1px solid #3c4b5c; padding: 0 5px; font-weight: 700; margin: 0 2px; }
+.shop2 .sh-quick { display: flex; align-items: center; gap: 6px; }
+.shop2 .sh-quick-label { font: 700 11px var(--ff-display); letter-spacing: 0.2em; text-transform: uppercase; color: #6c7a89; }
+.shop2 .sh-qbtn { display: flex; align-items: center; gap: 6px; padding: 3px 10px 3px 4px; background: #0e151d; border: 1px solid #2a3643; color: var(--c-text); cursor: pointer; font: 700 13px var(--ff-display); letter-spacing: 0.08em; text-transform: uppercase; }
+.shop2 .sh-qbtn > :first-child:not(span.sh-qname) { width: 30px; height: 30px; }
+.shop2 .sh-qbtn:hover:not([aria-disabled="true"]) { border-color: var(--c-orange); }
+.shop2 .sh-qprice { color: var(--c-yellow); font-weight: 900; }
+.shop2 .sh-qbtn.poor .sh-qprice { color: var(--c-red); }
+.shop2 .sh-qbtn[aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
+.shop2 .sh-rebuy { padding: 7px 14px; background: #0b1016; border: 1px solid var(--c-yellow); color: var(--c-yellow); cursor: pointer; font: 700 14px var(--ff-display); letter-spacing: 0.14em; text-transform: uppercase; white-space: nowrap; }
+.shop2 .sh-rebuy[aria-disabled="true"] { border-color: #3c4b5c; color: #6c7a89; cursor: default; }
+
+/* Short windows: the detail hero and description give way first. */
+@media (max-height: 760px) {
+  .shop2 .sh-head { padding-top: 18px; }
+  .shop2 .sh-desc { font-size: 13.5px; }
+  .shop2 .sh-hint { display: none; }
+}
+@media (max-width: 1100px) { .shop2 .sh-tabhint { display: none; } }

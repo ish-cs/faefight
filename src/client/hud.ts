@@ -12,6 +12,7 @@ import { islandColor, islandName } from './colors';
 import { endState } from './endState';
 import { insideBunker } from '../sim/bots/nav';
 import { ICONS, LOCK_ICON, iconGroup, type IconKind } from './icons';
+import { ShopView } from './shop/shopView';
 import { chipState } from './chipState';
 import { dragOutcome } from './hotbarDrag';
 import { ITEM_NAMES as SHORT, VaultPanel } from './vaultPanel';
@@ -191,8 +192,8 @@ export type HudContext = {
   viewId?: number | null;
 };
 export type HudActions = {
-  /** `bulk`: Shift+click (buy several of a building piece). */
-  buy(item: ShopItem, bulk?: boolean): void; vault(a: VaultAction): void; closePanel(): void; backToMenu(): void;
+  /** `bulk`: Shift+click (buy several of a building piece); a number buys that many (shop BUY ×N, R re-buy). */
+  buy(item: ShopItem, bulk?: boolean | number): void; vault(a: VaultAction): void; closePanel(): void; backToMenu(): void;
   /** Hotbar slot clicked. */
   select(slot: number): void;
   /** Hotbar slot dragged onto another. */
@@ -1118,6 +1119,7 @@ export class Hud {
       this.panel.dataset.testid = 'panel-mirror';
     }
     if (m.panel === 'vault') return;
+    if (m.panel === 'shop') { this.shopV2.mirrorHover(m.hover); return; }
     const info = this.panel.querySelector<HTMLElement>('.shop-info');
     for (const b of Array.from(this.panel.querySelectorAll<HTMLElement>('.shop-item'))) {
       const on = b.dataset.item === m.hover;
@@ -1133,7 +1135,45 @@ export class Hud {
     this.panelKind = kind;
     this.panel.className = 'panel open';
     this.panel.dataset.kind = kind;
-    this.renderShop(true);
+    if (kind === 'shop') this.openShopV2();
+    else this.renderShop(true);
+  }
+
+  /** The home shop (v2, shop/shopView.ts): tabs, featured card, detail panel, hotkeys. */
+  private shopV2 = new ShopView({
+    buy: (item, n) => this.act.buy(item, n),
+    close: () => this.act.closePanel(),
+    deny: (tile, poor) => { this.flash(tile, 'deny'); if (poor) this.flash(this.cash, 'deny'); },
+    hover: (item) => { this.hoverItem = item; },
+    name: (item) => LABEL[item] ?? labelOf(item),
+    details: (item, price) => detailsOf(item, price, this.snap?.genLevels?.[(this.panelMe ?? this.me)?.island ?? 0] ?? 1, (this.panelMe ?? this.me)!),
+    price: (item) => priceOf(item, this.snap?.genLevels?.[(this.panelMe ?? this.me)?.island ?? 0] ?? 1, this.panelMe ?? this.me),
+  });
+
+  private openShopV2() {
+    const me = this.panelMe ?? this.me;
+    this.panel.replaceChildren();
+    const head = el('div', 'panel-head');
+    const pills = el('div', 'sh-pills');
+    const cash = el('div', 'sh-pill sh-cash', 'Cash ');
+    cash.append(el('b'));
+    cash.dataset.testid = 'shop-cash';
+    const vault = el('div', 'sh-pill sh-vault', 'Vault ');
+    vault.append(el('b'));
+    const done = el('button', 'close', 'Done');
+    done.type = 'button';
+    done.dataset.testid = 'shop-done';
+    done.append(el('kbd', '', 'Esc'));
+    done.onclick = () => this.act.closePanel();
+    pills.append(cash, vault, done);
+    head.append(el('div', 'panel-title', 'Shop'), pills);
+    this.shopV2.open(this.panel, head);
+    this.panel.tabIndex = -1;
+    if (!this.mirroring) {
+      this.panel.onkeydown = (e) => { this.shopV2.key(e); };
+      this.panel.focus({ preventScroll: true });
+    }
+    if (me) this.renderShop();
   }
 
   openVault() {
@@ -1146,6 +1186,7 @@ export class Hud {
 
   closePanel() {
     this.vaultPanel.cancelDrag();
+    if (this.panelKind === 'shop') this.shopV2.close();
     this.panelKind = null;
     this.hoverItem = null;
     delete this.panel.dataset.testid;
@@ -1165,6 +1206,12 @@ export class Hud {
   private renderShop(rebuild = false) {
     const me = this.panelMe ?? this.me;
     if (!me) return;
+    if (this.panelKind === 'shop') {
+      const genLevel = this.snap?.genLevels?.[me.island] ?? 1;
+      const atHome = this.practice || (!!this.map[me.island] && dist2D(this.map[me.island].shop, me.pos) <= ECONOMY.interactRadius);
+      this.shopV2.refresh(me, { genLevel, atHome, practice: this.practice, price: (item) => priceOf(item, genLevel, me), genMult: this.genMult, hookRange, mirror: this.mirroring });
+      return;
+    }
     if (rebuild || !this.panel.querySelector('.shop-grid')) {
       const grid = el('div', 'shop-grid');
       const info = el('div', 'shop-info', 'Hover an item for details');
@@ -1203,16 +1250,9 @@ export class Hud {
         }
         grid.append(el('div', 'shop-section', title), row);
       };
-      if (this.panelKind === 'potions') {
-        section('Potions', [...POTION_KINDS]);
-        section('Gear', ['grapple']);
-      } else {
-        section('Weapons', [...GUNS, 'ammo']);
-        section('Building', PIECE_ORDER);
-        section('Gear', ['grenade', 'smoke', 'flash', 'charge', 'trap', 'medkit', 'grapple']);
-        // Lock cards only show up once you own (or have locked) that gun.
-        section('Upgrades', ['genUpgrade', ...GUNS.map(lockItem)]);
-      }
+      // The potion seller's counter (the home shop is shop/shopView.ts).
+      section('Potions', [...POTION_KINDS]);
+      section('Gear', ['grapple']);
       // No "Carrying $X" line: the cash is always top-left (it flashes on a buy or a can't-afford click).
       this.shopHover = null;
       this.panel.replaceChildren(this.header(this.panelKind === 'potions' ? 'Potion seller' : 'Shop'), grid, info);

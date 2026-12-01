@@ -1,5 +1,6 @@
 import type { Slot } from '../../net/protocol';
 import type { Difficulty, ShopItem } from '../../sim/types';
+import type { Loadout, ShopTab } from '../shop/shopModel';
 import { clampSettings, isColor, type GameSettings } from '../../sim/settings';
 
 /**
@@ -16,10 +17,13 @@ export type SeatPref = { kind: 'open' } | { kind: 'bot'; difficulty: Difficulty 
 export type Prefs = {
   difficulty: Difficulty; bots: number; map: string | null; seats: SeatPref[] | null; lastBuy: ShopItem | null;
   settings: GameSettings; color: number | null;
+  /** Shop v2: the tab it opens on, and the last visit's buys (R re-buys them). */
+  shopTab: ShopTab | null; lastLoadout: Loadout | null;
 };
+const SHOP_TABS: ShopTab[] = ['weapons', 'building', 'gear', 'support'];
 
 const DIFFS: Difficulty[] = ['easy', 'medium', 'hard', 'pro'];
-const defaults = (): Prefs => ({ difficulty: 'medium', bots: 1, map: null, seats: null, lastBuy: null, settings: clampSettings(null), color: null });
+const defaults = (): Prefs => ({ difficulty: 'medium', bots: 1, map: null, seats: null, lastBuy: null, settings: clampSettings(null), color: null, shopTab: null, lastLoadout: null });
 
 type KV = Pick<Storage, 'getItem' | 'setItem'>;
 const store = (): KV | null => {
@@ -45,6 +49,13 @@ export function sanitizePrefs(raw: unknown): Prefs {
     lastBuy: typeof r.lastBuy === 'string' && r.lastBuy.length <= 32 ? (r.lastBuy as ShopItem) : null,
     settings: clampSettings(r.settings),
     color: isColor(r.color) ? r.color : null,
+    shopTab: SHOP_TABS.includes(r.shopTab as ShopTab) ? (r.shopTab as ShopTab) : null,
+    lastLoadout: Array.isArray(r.lastLoadout) && r.lastLoadout.length <= 40
+      ? r.lastLoadout.flatMap((x): Loadout => {
+        const o = x && typeof x === 'object' ? (x as Record<string, unknown>) : {};
+        return typeof o.item === 'string' && o.item.length <= 32 && Number.isInteger(o.n) && (o.n as number) >= 1 && (o.n as number) <= 99 ? [{ item: o.item as ShopItem, n: o.n as number }] : [];
+      })
+      : null,
   };
 }
 

@@ -38,6 +38,7 @@ test('buy a grappling hook, hook a wall, get reeled in', async ({ page }) => {
   await dbg(page, 'teleport', home.shop.x + (dx / d) * 1.5, home.shop.z + (dz / d) * 1.5);
   await expect(page.getByText('E  Shop')).toBeVisible();
   await page.keyboard.press('KeyE');
+  await page.getByTestId('shop-tab-gear').click();
   await page.getByTestId('buy-grapple').click();
   await expect.poll(async () => (await me()).inv.grapples ?? 0).toBe(3);
   await page.keyboard.press('Escape');
