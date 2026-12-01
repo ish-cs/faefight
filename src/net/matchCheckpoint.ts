@@ -475,6 +475,18 @@ export async function loadMatch(bytes: Uint8Array): Promise<Match> {
   if (!(m instanceof Match)) throw new Error('checkpoint: root is not a Match');
   const mi = m as unknown as MatchInternals;
   mi.physics = ph;
+  // Checkpoints from before sentry turrets (FFC1 fixtures, old replay segments) carry none: start with an empty list.
+  const mt = m as unknown as { turrets?: Turrets };
+  if (!mt.turrets) mt.turrets = new Turrets();
+  // ...and bots saved then lack the fields added since (turret memory etc.): take them from a fresh bot's defaults
+  // (a throwaway rng: the match's own stream is untouched). Only for checkpoints from before turrets (FFC1, or FFC2
+  // up to NET 60): a current bot has every field.
+  for (const b of mi.bots.values()) {
+    const bot = b as Record<string, unknown> & Pick<Bot, 'id' | 'difficulty'>;
+    if ('ownTurrets' in bot) continue;
+    const fresh = new Bot(bot.id, bot.difficulty, () => 0.5) as unknown as Record<string, unknown>;
+    for (const k of Object.keys(fresh)) if (!(k in bot)) bot[k] = fresh[k];
+  }
   mi.makeBot = (id: number, difficulty: ConstructorParameters<typeof Bot>[1], rng: () => number) => new Bot(id, difficulty, rng);
   m.rebind(); // combat + fire callbacks, fire's piece-id source
   return m;
