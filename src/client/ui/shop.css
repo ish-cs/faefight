@@ -71,7 +71,7 @@
   font: 900 clamp(14px, calc(var(--tile) / 8.5), 20px)/1.05 var(--ff-display); color: var(--c-yellow); text-transform: uppercase; opacity: 1; }
 .shop2 .sh-tile.big .iname { font-size: clamp(18px, calc(var(--tile) / 6.5), 28px); }
 .shop2 .sh-tile.big .iprice { font-size: clamp(16px, calc(var(--tile) / 7.5), 24px); }
-.shop2 .sh-tile[data-mode="locked"] .iprice { color: #7fe0c8; }
+.hud .panel[data-kind="shop"] .sh-tile[data-mode="locked"] .iprice { color: #7fe0c8; }
 .hud .panel[data-kind="shop"] .sh-tile .istatus { display: block; position: absolute; top: 33px; left: 9px; right: auto; bottom: auto; z-index: 2; padding: 1px 6px; font: 800 10.5px/1.4 var(--ff-display); letter-spacing: 0.1em; text-transform: uppercase; color: #ffb4a8; background: rgba(90, 20, 14, 0.85); }
 .hud .panel[data-kind="shop"] .sh-tile .istatus:empty { display: none; }
 /* LOCKED: a padlock over the art (the lock badge itself is the chip). */
@@ -104,7 +104,7 @@
 .shop2 .sh-bar i { display: block; height: 100%; background: var(--c-yellow); transform-origin: 0 50%; }
 .shop2 .sh-stat em { width: 78px; flex: none; text-align: right; font-style: normal; color: var(--c-text); letter-spacing: 0.06em; white-space: nowrap; }
 .shop2 .sh-desc { flex: none; color: #c3ccd6; font: 500 clamp(13px, 1.8vh, 15px)/1.35 var(--ff-body); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.hud .panel[data-kind="shop"] .shop2 .shop-info { position: static; transform: none; margin: 0; padding: 0; background: none; border: 0; box-shadow: none; opacity: 1; color: #8996a4; font: 500 12.5px/1.35 var(--ff-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; }
+.hud .panel[data-kind="shop"] .shop2 .shop-info { position: static; transform: none; margin: 0; padding: 0; background: none; border: 0; box-shadow: none; opacity: 1; color: #8996a4; font: 500 12.5px/1.35 var(--ff-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; text-align: left; }
 .shop2 .sh-buyrow { margin-top: auto; display: flex; gap: 8px; flex: none; }
 .shop2 .sh-buy { flex: 1; padding: clamp(8px, 1.5vh, 12px); background: var(--c-orange); color: #160a02; border: 0; cursor: pointer; font: 900 clamp(18px, 3vh, 26px)/1 var(--ff-display); letter-spacing: 0.16em; text-transform: uppercase; }
 .shop2 .sh-buy[aria-disabled="true"] { background: #2a3643; color: #8996a4; cursor: not-allowed; }
