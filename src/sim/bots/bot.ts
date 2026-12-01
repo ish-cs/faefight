@@ -41,6 +41,7 @@ import { Gaze } from './gaze';
 import { policyPick, policyReady } from './policy';
 import { decide, eventsKey, goalBias, isStrategicIntent, stillValid, type CommandFacts, type StrategicIntent } from './intent';
 import { BrainProbe, debugBrain, noteSwitch, type BrainDigest, type GoalSwitch, type ScoreRow } from './introspect';
+import { supplyTakeable } from '../center';
 
 export type Goal =
   | 'collect' | 'shop' | 'bank' | 'bridge' | 'attack' | 'seal' | 'defend' | 'guard' | 'cut' | 'loot' | 'raid'
@@ -51,6 +52,8 @@ const GOALS: Goal[] = [
 ];
 /** Center gold worth a trip, and how far a bot will go out of its way for it. */
 const CONTEST_AT = 150;
+/** Center supply pieces I could take now (supplyTakeable). */
+const supplyCount = (me: PlayerState, cv: { bags: number; steel: number }) => { const t = supplyTakeable(me, cv); return t.bags + t.steel; };
 
 /** How often a bot reconsiders what to do, and how long it hesitates after changing plans (human thinking time). */
 const RESCORE_SEC: Record<Difficulty, number> = { easy: 1.6, medium: 1.0, hard: 0.5, pro: 0.3 };
@@ -982,7 +985,7 @@ export class Bot {
     if (me.stamina < 30) this.winded = true; else if (me.stamina > 70) this.winded = false;
     const cv = view.center;
     const interact = view.map.some((isl) => view.generators[isl.index] >= 1 && dist2D(me.pos, isl.generator) <= USE_RANGE) ||
-      (!!cv && ((cv.gold >= 1 && dist2D(me.pos, cv.island.goldGen) <= USE_RANGE) || (cv.bags + cv.steel > 0 && dist2D(me.pos, cv.island.supplyGen) <= USE_RANGE)));
+      (!!cv && ((cv.gold >= 1 && dist2D(me.pos, cv.island.goldGen) <= USE_RANGE) || (supplyCount(me, cv) > 0 && dist2D(me.pos, cv.island.supplyGen) <= USE_RANGE)));
     // A box for my dry sniper (plans.dryGun): draw it at the counter first; the box goes into the gun in hand.
     // (The shop act comes once per buy gap: the draw holds RESTOCK_DRAW_SEC, else weaponSlot puts the empty gun away.)
     const sn = me.inv.weapons.sniper;
@@ -2314,8 +2317,8 @@ export class Bot {
       case 'contest': {
         const cv = view.center;
         if (!cv || !c.centerReach || view.suddenDeath) return 0;
-        const room = me.hotbar.includes(null) || me.hotbar.includes('sandbags');
-        const supplies = cv.bags + cv.steel > 0 && room ? 0.12 + 0.05 * cv.steel : 0;
+        const take = supplyTakeable(me, cv);
+        const supplies = take.bags + take.steel > 0 ? 0.12 + 0.05 * take.steel : 0;
         // Cut off on the center (no way home but the water): its gold is the one thing here that pays, any amount.
         const marooned = this.strandedSince !== null && this.nav.nodeAt(me.pos) === this.nav.centerNode;
         if (!marooned && cv.gold < (this.centerMinded ? CONTEST_AT : 2.5 * CONTEST_AT) && !supplies) return 0;
@@ -2880,8 +2883,7 @@ export class Bot {
   private doContest(c: Ctx): Act {
     const cv = c.view.center;
     if (!cv) return IDLE;
-    const room = c.me.hotbar.includes(null) || c.me.hotbar.includes('sandbags');
-    const supplyFirst = cv.bags + cv.steel > 0 && room && (cv.gold < CONTEST_AT ||
+    const supplyFirst = supplyCount(c.me, cv) > 0 && (cv.gold < CONTEST_AT ||
       dist2D(c.me.pos, cv.island.supplyGen) < dist2D(c.me.pos, cv.island.goldGen));
     // Cut off here: wait at the gold station (it pays as it fills) rather than standing about.
     if (cv.gold < 1 && !supplyFirst && this.strandedSince === null) { this.nextScoreAt = c.view.now; return IDLE; }

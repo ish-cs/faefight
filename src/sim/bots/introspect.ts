@@ -23,6 +23,7 @@ import { intentLine } from './intent';
 import type { BotParams } from './params';
 import { GUNS, ownsGun, plugFor, plugSpot, sealKit, type Needs, type ShopStyle } from './plans';
 import type { AllyStatus, BotView, OtherStatus } from './view';
+import { supplyTakeable } from '../center';
 
 /**
  * One goal's line in the utility table: `raw` from Bot.score, `base` after Bot.drive (the win-seeking push of
@@ -430,8 +431,8 @@ function explain(g: Goal, I: Internals, c: Ctx): Explained {
       if (!cv) return zero('no centre island');
       if (!c.centerReach) return zero('no way to the centre');
       if (view.suddenDeath) return zero('sudden death');
-      const room = me.hotbar.includes(null) || me.hotbar.includes('sandbags');
-      const sup = cv.bags + cv.steel > 0 && room ? 0.12 + 0.05 * cv.steel : 0;
+      const take = supplyTakeable(me, cv);
+      const sup = take.bags + take.steel > 0 ? 0.12 + 0.05 * take.steel : 0;
       if (cv.gold < (I.centerMinded ? 150 : 375) && !sup) return zero(`only $${Math.round(cv.gold)} gold in the middle`);
       const far = dist2D(me.pos, cv.island.center) / 150;
       const rich = Math.min(0.3, (me.inv.cash + me.vault.cash) / 3000);

@@ -62,6 +62,15 @@ export function collectSupply(p: PlayerState, c: CenterState): { sandbags: numbe
   return took;
 }
 
+/**
+ * The waiting pieces `p` could take now (collectSupply's rule: a kind it holds, or a free slot for it). Bots count only
+ * these (contest seed 289: a full hotbar with sandbags but no steel slot stood at the station for steel it couldn't take).
+ */
+export function supplyTakeable(p: Pick<PlayerState, 'inv' | 'hotbar'>, c: { bags: number; steel: number }): { bags: number; steel: number } {
+  const fits = (kind: 'sandbags' | 'steel') => countOf(p.inv, kind) > 0 || canAdd(p.hotbar, kind);
+  return { bags: c.bags > 0 && fits('sandbags') ? c.bags : 0, steel: c.steel > 0 && fits('steel') ? c.steel : 0 };
+}
+
 export const inShieldWell = (center: CenterIsland, pos: Vec3) =>
   dist2D(pos, center.shieldWell) <= CENTER.wellRadius && Math.abs(pos.y - center.shieldWell.y) < 1.5;
 
