@@ -34,6 +34,9 @@ for (let i = 1; i <= runs; i++) {
     await page.getByTestId('play-medium').click({ timeout: 60_000 });
     await page.getByTestId('cash').waitFor({ state: 'visible', timeout: 90_000 });
     r.hud = true; r.loadSec = ((Date.now() - t0) / 1000).toFixed(1);
+    // The HUD shows under the loading veil; wait for shader compile to finish (slow on a virtual GPU) before judging.
+    await page.getByTestId('loading').waitFor({ state: 'detached', timeout: Number(process.env.PROBE_COMPILE_MS ?? 300_000) });
+    r.readySec = ((Date.now() - t0) / 1000).toFixed(1);
     await page.waitForTimeout(Number(process.env.PROBE_WAIT_MS ?? 8_000));
     // Achieved frame rate (rAF callbacks over 3 s): tells a slow (virtual) GPU apart from a broken one.
     r.rafFps = await page.evaluate(() => new Promise((res) => { let n = 0; const t0 = performance.now();
