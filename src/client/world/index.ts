@@ -34,6 +34,9 @@ import { lods, releaseLods } from './lod';
 import { STRESS, stressOffsets } from './stress';
 import { buildWater, type Ocean } from './water';
 
+/** Many-cluster maps: building pieces are instanced per grid cell of this size (m) so whole cells cull (pieces.ts). */
+const PIECE_CELL_M = 128;
+
 export { pieceGeometry } from './pieces';
 export type { Quality } from './sky';
 
@@ -137,6 +140,7 @@ export class World {
     this.scene.add(root);
     this.islands = root;
     this.clusterLod = clusterLod ?? null;
+    this.pieces.setCell(clusterLod ? PIECE_CELL_M : 0); // many-cluster maps: pieces per grid cell (culled per cell)
     this.bundleOn = true;
     this.islandHulls = collidables;
     this.collidables.push(...collidables);
@@ -221,6 +225,7 @@ export class World {
       this.islands.removeFromParent();
       this.islands = null;
       this.clusterLod = null;
+      this.pieces.setCell(0);
       this.islandHulls = [];
     }
     if (this.water) { this.water.mesh.geometry.dispose(); this.water.mesh.removeFromParent(); this.water = null; this.waterEnv = null; }
@@ -349,6 +354,7 @@ export class World {
     lods.setQuality(this.sky.quality);
     lods.update(this.sky.camera.position);
     this.clusterLod?.update(this.sky.camera.position); // many-cluster maps: far clusters → stand-ins
+    this.pieces.cull(this.sky.camera.position); // many-cluster maps: far piece cells hidden (no-op otherwise)
     this.pieceFx.update(now);
     this.gameProps?.update(dt);
     this.impacts.setQuality(this.sky.quality);

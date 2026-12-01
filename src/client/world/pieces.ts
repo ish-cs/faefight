@@ -13,6 +13,7 @@ import { ConnectGraph } from './connect';
 import { CONTAINER_COLORS } from './materials';
 import { pbrTex, type PbrName } from './pbr';
 import { makeRng } from './textures';
+import { CLUSTER_LOD_HIDE, CLUSTER_LOD_SHOW } from './clusterLod';
 
 const KINDS: PieceKind[] = ['sandbags', 'wood', 'metal', 'steel', 'scaffold', 'ramp', 'container'];
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
@@ -576,12 +577,17 @@ type KindLayer = {
   /** Per instance: (run x, y, run z, edge mask) — position along the piece's own axes for world-aligned uv + neighbour mask. */
   conn: THREE.InterleavedBufferAttribute;
   cap: number;
+  /** piece ids by instance index */
+  slots: number[];
+  /** many-cluster maps: this layer's grid cell (null = the single map-wide layer) and whether it is culled as far */
+  cell: { x0: number; z0: number } | null;
+  far: boolean;
 };
 
 /** What the damage FX need to know about a live piece. */
 export type PieceInfo = { kind: PieceKind; index: number; x: number; y: number; z: number; rotY: number; color: number };
 /** PieceLayer's own record: the info plus the hp its instance was last written with. */
-type PieceRec = PieceInfo & { hp: number };
+type PieceRec = PieceInfo & { hp: number; key: string };
 export type VisualHit = { point: THREE.Vector3; normal: THREE.Vector3; slot: Slot };
 export type { Slot as PieceSlot };
 
@@ -593,10 +599,17 @@ const SHAKE_MS = 320;
 /**
  * All building pieces: one InstancedMesh per kind × material slot (≈14 draw calls for any number of pieces),
  * plus one invisible instanced hull per kind that the camera/aim raycasts hit.
+ * Many-cluster (100-player) maps split each kind into grid cells (setCell): an instanced mesh is culled only as a
+ * whole, so one map-wide layer draws every piece on the map in the main pass and every shadow cascade (thousands
+ * of pieces → half the frame's triangles). Per cell, the frustum and the cascades cull cells, and cells past the
+ * cluster stand-in range (CLUSTER_LOD_HIDE, back under SHOW) are hidden. ≤10-island maps keep the single layer.
  */
 export class PieceLayer {
   readonly root = new THREE.Group();
-  private kinds = new Map<PieceKind, KindLayer>();
+  /** key = kind (single layer) or `kind@ix,iz` (cell layers) */
+  private kinds = new Map<string, KindLayer>();
+  /** grid cell size (m) for many-cluster maps; 0 = one layer per kind */
+  private cellM = 0;
   private visuals = new Map<PieceKind, Partial<Record<Slot, THREE.BufferGeometry>>>();
   /** Untransformed visual meshes per kind, for placing decals on the real surface (not the hull). */
   private pickers = new Map<PieceKind, THREE.Mesh[]>();
@@ -630,8 +643,45 @@ export class PieceLayer {
       }
       this.visuals.set(k, merged);
       this.pickers.set(k, pick);
-      this.alloc(k, 64);
+      this.alloc(k, k, 64);
     }
+  }
+
+  /** Many-cluster maps: split pieces into `m`-metre grid cells (0 = one layer per kind). Call before pieces exist. */
+  setCell(m: number) {
+    if (m === this.cellM) return;
+    this.cellM = m;
+    for (const [key, L] of this.kinds) {
+      if (L.cell) { for (const im of [...L.meshes, L.proxy]) { this.root.remove(im); im.dispose(); } this.proxies.splice(this.proxies.indexOf(L.proxy), 1); this.kinds.delete(key); }
+    }
+    for (const L of this.kinds.values()) { L.slots.length = 0; for (const im of [...L.meshes, L.proxy]) im.count = 0; }
+    this.byId.clear();
+    this.onProxiesChanged?.();
+  }
+
+  private keyOf(kind: PieceKind, x: number, z: number): string {
+    return this.cellM ? `${kind}@${Math.floor(x / this.cellM)},${Math.floor(z / this.cellM)}` : kind;
+  }
+
+  /** Per frame on many-cluster maps: hide cell layers whose cell is farther than the stand-in range from `cam`. */
+  cull(cam: { x: number; z: number }) {
+    if (!this.cellM) return;
+    const c = this.cellM;
+    for (const L of this.kinds.values()) {
+      if (!L.cell) continue;
+      const dx = Math.max(L.cell.x0 - cam.x, 0, cam.x - (L.cell.x0 + c)), dz = Math.max(L.cell.z0 - cam.z, 0, cam.z - (L.cell.z0 + c));
+      const d = Math.hypot(dx, dz), far = L.far ? d > CLUSTER_LOD_SHOW : d > CLUSTER_LOD_HIDE;
+      if (far === L.far) continue;
+      L.far = far;
+      for (const im of L.meshes) im.visible = !far;
+    }
+  }
+
+  /** Cell layers drawn now / total (debug, tests). */
+  cellInfo() {
+    let n = 0, shown = 0;
+    for (const L of this.kinds.values()) if (L.cell) { n++; if (!L.far) shown++; }
+    return { cellM: this.cellM, layers: n, shown };
   }
 
   private matFor(kind: PieceKind, s: Slot) {
@@ -641,8 +691,8 @@ export class PieceLayer {
     return m;
   }
 
-  private alloc(kind: PieceKind, cap: number) {
-    const old = this.kinds.get(kind);
+  private alloc(key: string, kind: PieceKind, cap: number) {
+    const old = this.kinds.get(key);
     if (old) {
       for (const m of old.meshes) { this.root.remove(m); m.dispose(); }
       this.root.remove(old.proxy); old.proxy.dispose();
@@ -675,9 +725,14 @@ export class PieceLayer {
     proxy.name = `pieceHull:${kind}`;
     this.root.add(proxy);
     this.proxies.push(proxy);
-    this.kinds.set(kind, { meshes, proxy, dmg, conn, cap });
-    if (old) {
-      console.info(`[world/pieces] grew ${kind} capacity to ${cap}`);
+    const at = key.indexOf('@');
+    let cell: KindLayer['cell'] = null;
+    if (at >= 0) { const [ix, iz] = key.slice(at + 1).split(',').map(Number); cell = { x0: ix * this.cellM, z0: iz * this.cellM }; }
+    const far = old?.far ?? false;
+    for (const im of meshes) im.visible = !far;
+    this.kinds.set(key, { meshes, proxy, dmg, conn, cap, slots: [], cell, far });
+    if (old || cell) {
+      if (old) console.info(`[world/pieces] grew ${key} capacity to ${cap}`);
       this.onProxiesChanged?.();
     }
   }
@@ -699,7 +754,7 @@ export class PieceLayer {
     if (k <= 0) this.char.delete(id); else this.char.set(id, Math.min(1, k));
     const info = this.byId.get(id);
     if (!info) return;
-    const L = this.kinds.get(info.kind)!;
+    const L = this.kinds.get(info.key)!;
     this.tint(id, info.kind, _c);
     for (const im of L.meshes) { im.setColorAt(info.index, _c); if (im.instanceColor) im.instanceColor.needsUpdate = true; }
     info.color = _c.getHex();
@@ -717,40 +772,43 @@ export class PieceLayer {
     for (const p of pieces) cur.set(p.id, p);
     for (const id of this.char.keys()) if (!cur.has(id)) this.char.delete(id);
     const remasked = this.graph.update(pieces);
-    const dirty = new Set<PieceKind>();
+    const dirty = new Set<string>();
+    const keys = new Map<number, string>();
+    for (const p of pieces) keys.set(p.id, this.keyOf(p.kind, p.pos.x, p.pos.z));
     for (const [id, r] of this.byId) {
-      const p = cur.get(id);
-      if (p && p.kind === r.kind) continue;
+      if (keys.get(id) === r.key) continue; // same kind and cell (gone → undefined)
       this.freeSlot(r);
-      dirty.add(r.kind);
+      dirty.add(r.key);
     }
-    // capacity first: growing reallocates the kind's buffers, so its live pieces are written again from scratch
-    const want = new Map<PieceKind, number>();
-    for (const p of pieces) if (!this.byId.has(p.id)) want.set(p.kind, (want.get(p.kind) ?? 0) + 1);
-    for (const [kind, n] of want) {
-      const L = this.kinds.get(kind)!, slots = this.slotsOf(kind), total = slots.length + n;
+    // capacity first: growing reallocates the layer's buffers, so its live pieces are written again from scratch
+    const want = new Map<string, number>();
+    for (const p of pieces) if (!this.byId.has(p.id)) { const k = keys.get(p.id)!; want.set(k, (want.get(k) ?? 0) + 1); }
+    for (const [key, n] of want) {
+      const kind = key.split('@')[0] as PieceKind;
+      const L = this.kinds.get(key);
+      if (!L) { this.alloc(key, kind, Math.max(64, n)); continue; }
+      const total = L.slots.length + n;
       if (total <= L.cap) continue;
-      this.alloc(kind, Math.max(total, L.cap * 2));
+      const slots = L.slots;
+      this.alloc(key, kind, Math.max(total, L.cap * 2));
       for (const id of slots) this.byId.delete(id);
-      slots.length = 0;
     }
     for (const p of pieces) {
       const r = this.byId.get(p.id);
       if (r && r.x === p.pos.x && r.y === p.pos.y && r.z === p.pos.z && r.rotY === p.rotY && r.hp === p.hp && !remasked.has(p.id)) continue;
-      const L = this.kinds.get(p.kind)!;
+      const key = keys.get(p.id)!, L = this.kinds.get(key)!;
       let rec = r;
       if (!rec) {
-        const slots = this.slotsOf(p.kind);
-        rec = { kind: p.kind, index: slots.length, x: 0, y: 0, z: 0, rotY: 0, color: 0, hp: 0 };
-        slots.push(p.id);
+        rec = { kind: p.kind, key, index: L.slots.length, x: 0, y: 0, z: 0, rotY: 0, color: 0, hp: 0 };
+        L.slots.push(p.id);
         this.byId.set(p.id, rec);
       }
       rec.x = p.pos.x; rec.y = p.pos.y; rec.z = p.pos.z; rec.rotY = p.rotY; rec.hp = p.hp;
       this.writeSlot(L, p.id, rec);
-      dirty.add(p.kind);
+      dirty.add(key);
     }
-    for (const kind of dirty) {
-      const L = this.kinds.get(kind)!, n = this.slotsOf(kind).length;
+    for (const key of dirty) {
+      const L = this.kinds.get(key)!, n = L.slots.length;
       for (const im of L.meshes) {
         im.count = n;
         im.instanceMatrix.needsUpdate = true;
@@ -766,22 +824,16 @@ export class PieceLayer {
     for (const id of this.shakes.keys()) if (!this.byId.has(id)) this.shakes.delete(id);
   }
 
-  private slots = new Map<PieceKind, number[]>();
-  private slotsOf(kind: PieceKind) {
-    let a = this.slots.get(kind);
-    if (!a) { a = []; this.slots.set(kind, a); }
-    return a;
-  }
-
-  /** Drop a piece's slot: the kind's last instance moves into it. */
+  /** Drop a piece's slot: the layer's last instance moves into it. */
   private freeSlot(r: PieceRec) {
-    this.byId.delete(this.slotsOf(r.kind)[r.index]);
-    const slots = this.slotsOf(r.kind), last = slots.length - 1;
+    const L = this.kinds.get(r.key)!, slots = L.slots;
+    this.byId.delete(slots[r.index]);
+    const last = slots.length - 1;
     if (r.index !== last) {
       const id = slots[last], m = this.byId.get(id)!;
       slots[r.index] = id;
       m.index = r.index;
-      this.writeSlot(this.kinds.get(r.kind)!, id, m);
+      this.writeSlot(L, id, m);
     }
     slots.pop();
   }
@@ -819,7 +871,7 @@ export class PieceLayer {
     for (const [id, s] of this.shakes) {
       const p = this.byId.get(id);
       if (!p) { this.shakes.delete(id); continue; }
-      const L = this.kinds.get(p.kind)!;
+      const L = this.kinds.get(p.key)!;
       const k = (now - s.t0) / SHAKE_MS;
       const done = k >= 1;
       const a = done ? 0 : s.amp * (1 - k) * (1 - k);
