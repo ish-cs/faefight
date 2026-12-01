@@ -287,9 +287,10 @@ export function buildWater(def: MapDef): Ocean {
     syncPieces(pieces, cam) {
       cand.length = 0;
       for (const pc of pieces) {
-        if (pc.kind !== 'scaffold' || onIsland(pc.pos.x, pc.pos.z)) continue;
+        if (pc.kind !== 'scaffold') continue;
+        // distance first: onIsland scans every island disc (100p: thousands of scaffolds × 100+ discs per snapshot)
         const d = Math.hypot(pc.pos.x - cam.x, pc.pos.z - cam.z);
-        if (d < 80) cand.push({ x: pc.pos.x, z: pc.pos.z, r: pc.rotY, d });
+        if (d < 80 && !onIsland(pc.pos.x, pc.pos.z)) cand.push({ x: pc.pos.x, z: pc.pos.z, r: pc.rotY, d });
       }
       cand.sort((a, b) => a.d - b.d);
       const arr = wakes.array as THREE.Vector4[];
