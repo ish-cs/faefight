@@ -1,0 +1,123 @@
+name: rl-game
+
+# RL on FULL games, research phase 1 (scripts/rl-game/, docs/superpowers/specs/2026-12-01-rl-game-design.md). Nothing ships.
+#
+# MANUAL ONLY (workflow_dispatch), never scheduled. ONE job on ONE runner at a time (concurrency group), so bot-measure
+# is never starved.
+#   mode=gen   : headless bot-vs-bot games (1v1/4p/8p, all tiers, mixed, both maps) for `minutes`, 4 worker processes.
+#                Uploads `rl-game-data` (replays + per-0.5 s feature rows). While `chain` > 1 it dispatches the next run
+#                (seed0 + 100000, chain - 1; capped at 12). Stop a chain: gh run cancel <id>.
+#   mode=judge : downloads `rl-game-data` from the runs in `runs` (space-separated ids), trains the judge
+#                (win-probability model), writes the seal report; uploads `rl-game-judge`.
+#
+#   gh workflow run rl-game.yml --repo ish-cs/faefight --ref research/rl-game -f mode=gen -f chain=3 -f label=a
+#   gh workflow run rl-game.yml --repo ish-cs/faefight --ref research/rl-game -f mode=judge -f runs="111 222"
+
+on:
+  # Registration only (GitHub dispatches by --ref only once the workflow has run): the push run skips every job.
+  push:
+    paths: [.github/workflows/rl-game.yml]
+  workflow_dispatch:
+    inputs:
+      mode: { description: 'gen | judge', required: true, default: gen }
+      ref: { description: Git ref with scripts/rl-game, required: true, default: research/rl-game }
+      chain: { description: 'gen: jobs left in this chain including this one (1..12)', required: true, default: '1' }
+      minutes: { description: 'gen: game-generation minutes per job (the job uploads before its 350 min timeout)', required: true, default: '300' }
+      seed0: { description: 'gen: first seed of this job', required: true, default: '1' }
+      runs: { description: 'judge: space-separated run ids whose rl-game-data to train on', required: false, default: '' }
+      label: { description: Name of this series (carried along the chain), required: true, default: 'a' }
+
+run-name: "rl-game ${{ inputs.mode }} ${{ inputs.label }} @ ${{ inputs.ref }} chain=${{ inputs.chain }} seed0=${{ inputs.seed0 }}"
+
+permissions:
+  contents: read
+  actions: write   # download earlier runs' artifacts, dispatch the next run
+
+# gen: one runner at a time (a queued gen waits for the running one). judge is short and has its own group, so a gen
+# chain's next dispatch never replaces a queued judge run.
+concurrency:
+  group: rl-game-${{ inputs.mode || 'push' }}
+  cancel-in-progress: false
+
+jobs:
+  gen:
+    if: ${{ github.event_name != 'push' && inputs.mode == 'gen' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ inputs.ref }}' }
+      - uses: pnpm/action-setup@v4
+        with: { version: 9.15.9 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - name: Install
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          npm i -g tsx@4.19.2
+          nproc
+      - name: Throughput benchmark (1 core, 300 s of sim per size)
+        run: |
+          set -euo pipefail
+          mkdir -p data
+          tsx scripts/rl-game/gen.ts bench --sizes 2,4,8 --sec 300 --games 2 | tee data/bench.jsonl
+          # Same with 4 games in parallel (how gen runs): per-process slowdown under full load.
+          for i in 1 2 3 4; do tsx scripts/rl-game/gen.ts bench --sizes 8 --sec 120 --games 1 > data/bench-par-$i.jsonl & done; wait
+          cat data/bench-par-*.jsonl
+      - name: Generate games
+        env: { MINUTES: '${{ inputs.minutes }}', SEED0: '${{ inputs.seed0 }}' }
+        run: |
+          set -euo pipefail
+          tsx scripts/rl-game/gen.ts run --out data --minutes "$MINUTES" --workers 4 --seed0 "$SEED0" 2>&1 | tail -n 400
+      - name: Summary
+        if: always()
+        env: { SEED0: '${{ inputs.seed0 }}' }
+        run: |
+          set -euo pipefail
+          {
+            echo "### rl-game gen (seed0 $SEED0)"
+            echo '```'; cat data/bench.jsonl data/bench-par-*.jsonl 2>/dev/null || true; echo '```'
+            echo "games: $(cat data/games-w*.jsonl 2>/dev/null | wc -l), replays: $(ls data/replays 2>/dev/null | wc -l), size: $(du -sh data | cut -f1)"
+            cat data/games-w*.jsonl 2>/dev/null | jq -s -r 'group_by(.n) | .[] | "\(.[0].n)p: \(length) games, mean \((map(.time)|add/length)|floor) s sim, mean \((map(.wallSec)|add/length)|floor) s wall"' || true
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: rl-game-data, path: data/, retention-days: 30, if-no-files-found: error, compression-level: 0 }
+      - name: Chain the next job
+        if: success()
+        env: { GH_TOKEN: '${{ github.token }}', CHAIN: '${{ inputs.chain }}', REF: '${{ inputs.ref }}', MINUTES: '${{ inputs.minutes }}', SEED0: '${{ inputs.seed0 }}', LABEL: '${{ inputs.label }}' }
+        run: |
+          set -euo pipefail
+          n=$((CHAIN > 12 ? 12 : CHAIN))
+          if [ "$n" -le 1 ]; then echo "chain finished"; exit 0; fi
+          gh workflow run rl-game.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" \
+            -f mode=gen -f ref="$REF" -f chain=$((n - 1)) -f minutes="$MINUTES" -f seed0=$((SEED0 + 100000)) -f label="$LABEL"
+          echo "dispatched the next job (chain $((n - 1)), seed0 $((SEED0 + 100000)))"
+
+  judge:
+    if: ${{ github.event_name != 'push' && inputs.mode == 'judge' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ inputs.ref }}' }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12', cache: pip, cache-dependency-path: scripts/rl-game/requirements.txt }
+      - run: pip install -r scripts/rl-game/requirements.txt
+      - name: Download datasets
+        env: { GH_TOKEN: '${{ github.token }}', RUNS: '${{ inputs.runs }}' }
+        run: |
+          set -euo pipefail
+          [ -n "$RUNS" ] || { echo "::error::judge needs runs"; exit 1; }
+          for r in $RUNS; do gh run download "$r" --repo "$GITHUB_REPOSITORY" -n rl-game-data -D "data/$r"; rm -rf "data/$r/replays"; done
+          du -sh data
+      - name: Train the judge + seal report
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          python scripts/rl-game/judge.py --data data --out out 2>&1 | tee out/judge.log
+          cat out/report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: rl-game-judge, path: out/, retention-days: 30 }
