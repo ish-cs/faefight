@@ -39,7 +39,17 @@ FLIP_COST = 0.02  # per change of PLAN (macro:target, or 'none'); same key as en
 # of the usual small ENT_COEF bonus, so the policy keeps exploring around the gen-5 level instead of collapsing.
 ENT_COEF, ENT_FLOOR, ENT_FLOOR_COEF = 0.01, 0.5, 1.0
 PROMOTE = 0.65
-GEN_GAMES, EVAL_GAMES, EVAL_EVERY = 48, 48, 10
+GEN_GAMES, EVAL_EVERY = 48, 20
+# eval games per tier (paired fixed seeds); PRO gets 192 distinct seeds so a ~7-pt gain over the code bot resolves
+EVAL_GAMES = {'easy': 48, 'medium': 48, 'hard': 48, 'pro': 192}
+EVAL_RESERVE_MIN = 30  # don't start a gen that ends in an eval with less than this left (job timeout is 350 min)
+# AWR pretrain (fresh start only): AWR_GAMES games (equal per tier) with the code bot in the seat, but on
+# AWR_EPS of decisions a uniformly random candidate instead; advantage = λ-return of the judge-shaped reward
+# (judge V is the baseline); fit π with weights exp(A/(AWR_BETA·std A)) clipped at AWR_WMAX; value head on the
+# same return.
+AWR_GAMES, AWR_EPS, AWR_BETA, AWR_WMAX, AWR_EPOCHS, AWR_HOLDOUT = 480, 0.15, 0.5, 100.0, 20, 0.1  # WMAX > (1−ε)k/ε ≈ 28, else a candidate can never overtake defer
+AWR_SEED0 = 2_000_000
+AWR_LAM = 0.8  # short horizon (~5 decisions): the λ=0.95 return carries the ±1 terminal back ~18 steps → too noisy
 EVAL_SEED0, TRAIN_SEED0 = 900_000, 1_000_000
 
 
@@ -153,6 +163,10 @@ class Trainer:
         self.opt = torch.optim.Adam(self.net.parameters(), lr=3e-4)
         self.lock = threading.Lock()
         self.eval_rng = torch.Generator().manual_seed(EVAL_SEED0)
+        self.awr_rng = torch.Generator().manual_seed(AWR_SEED0)
+        if 'isRule' not in h:
+            sys.exit('ppo: env.ts ready message has no isRule index (needed for AWR agreement metrics)')
+        self.is_rule = int(h['isRule'])
         self.gen, self.level, self.recent, self.seed = 0, 0, [], TRAIN_SEED0
         if a.resume:
             c = torch.load(a.resume, weights_only=False)  # our own checkpoint from the previous chain run (trusted artifact)
@@ -172,6 +186,10 @@ class Trainer:
         if mode == 'greedy':
             a = int(logits[0].argmax())
             return a, 0.0, float(v[0])
+        if mode == 'explore':  # AWR data: code bot, but a uniformly random candidate on AWR_EPS of decisions
+            with self.lock:
+                u = float(torch.rand(1, generator=self.awr_rng)); j = int(torch.randint(k, (1,), generator=self.awr_rng))
+            return (j if u < AWR_EPS else k), 0.0, float(v[0])
         if mode == 'evalsample':  # eval-only sampling on its own generator: leaves the training RNG stream alone
             with self.lock:
                 a = int(torch.multinomial(torch.softmax(logits[0], -1), 1, generator=self.eval_rng))
@@ -250,11 +268,12 @@ class Trainer:
     def evaluate(self, label, mode):
         jobs = [{'seed': EVAL_SEED0 + k, 'opp': t, 'mode': mode,
                  'rec': os.path.join(self.a.out, 'replays', f'{label}-{t}.faereplay') if k == 0 else None}
-                for t in TIERS for k in range(EVAL_GAMES)]
+                for t in TIERS for k in range(EVAL_GAMES[t])]
         if mode == 'evalsample':
             self.eval_rng.manual_seed(EVAL_SEED0 + self.gen)
         eps = self.run_games(jobs)
-        row = {'label': label, 'gen': self.gen, 'level': TIERS[self.level], 'games': EVAL_GAMES, 'mode': mode}
+        row = {'label': label, 'gen': self.gen, 'level': TIERS[self.level], 'games': EVAL_GAMES['easy'], 'mode': mode}
+        row.update({t + '_n': EVAL_GAMES[t] for t in TIERS})
         dec = [(a, len(x)) for e in eps for a, x in zip(e['a'], e['x'])]
         row['defer'] = float(np.mean([a >= k for a, k in dec])) if dec else 1.0
         for t in TIERS:
@@ -276,15 +295,83 @@ class Trainer:
                     'recent': self.recent, 'seed': self.seed}, os.path.join(self.a.out, 'ckpt.pt'))
         torch.save(self.net.state_dict(), os.path.join(self.a.out, 'gens', f'gen_{self.gen:04d}.pt'))
 
+    def awr_pretrain(self):
+        jobs = [{'seed': AWR_SEED0 + k, 'opp': TIERS[k % 4], 'mode': 'explore'} for k in range(AWR_GAMES)]
+        t0 = time.time()
+        eps = self.run_games(jobs)
+        nh = max(1, int(len(eps) * AWR_HOLDOUT))
+        rows = []  # (x, a, adv, explored, game index)
+        for gi, e in enumerate(eps):
+            n = len(e['a'])
+            if n == 0:
+                continue
+            r, adv, last = self.rewards(e), np.zeros(n), 0.0
+            for t in reversed(range(n)):
+                last = r[t] + GAMMA * AWR_LAM * last
+                adv[t] = last
+            rows += [(x, a, float(g), gi) for x, a, g in zip(e['x'], e['a'], adv)]
+        if not rows:
+            sys.exit('ppo: AWR collected no decisions')
+        tr = [q for q in rows if q[3] < len(eps) - nh]; ho = [q for q in rows if q[3] >= len(eps) - nh]
+        K = max(len(q[0]) for q in rows); F = rows[0][0].shape[1]
+        def pad(qs):
+            xb = np.zeros((len(qs), K, F), np.float32); mb = np.zeros((len(qs), K), bool); ab = np.zeros(len(qs), np.int64)
+            for i, (x, a, _, _) in enumerate(qs):
+                xb[i, :len(x)] = x; mb[i, :len(x)] = True; ab[i] = K if a >= len(x) else a
+            return torch.from_numpy(xb), torch.from_numpy(mb), torch.from_numpy(ab)
+        xb, mb, ab = pad(tr)
+        g = torch.tensor([q[2] for q in tr], dtype=torch.float32)
+        # plain AWR fits π ∝ μ·e^{A/β} (μ = behaviour: none 1−ε, each candidate ε/k): the code bot is the prior and
+        # a candidate beats defer in argmax only when A_c − A_none > β·ln((1−ε)k/ε) ≈ 3.3β = ~1.7 std. Dividing by μ
+        # instead was tried in the stub: with NO signal it dropped the code bot (argmax defer 15%) → unsafe.
+        w = torch.exp((g - g.mean()) / (AWR_BETA * g.std() + 1e-8)).clamp(max=AWR_WMAX)
+        w = w / w.mean()
+        with self.lock:
+            for _ in range(AWR_EPOCHS):
+                for idx in torch.randperm(len(tr)).split(512):
+                    logits, v = self.net(xb[idx], mb[idx])
+                    lp = torch.distributions.Categorical(logits=logits).log_prob(ab[idx])
+                    loss = -(w[idx] * lp).mean() + 0.5 * ((v - g[idx]) ** 2).mean()
+                    self.opt.zero_grad(); loss.backward(); nn.utils.clip_grad_norm_(self.net.parameters(), 0.5); self.opt.step()
+            hx, hm, ha = pad(ho)
+            logits, _ = self.net(hx, hm)
+        pick = logits.argmax(1)
+        none_h = ha == K  # held-out decisions where the code bot itself decided
+        is_rule = hx[torch.arange(len(ho)), pick.clamp(max=K - 1), self.is_rule] > 0
+        agree = (pick == K) | ((pick < K) & is_rule)
+        def ci(v):
+            v = np.asarray(v, float)
+            return [float(v.mean()), float(1.96 * v.std() / np.sqrt(len(v)))] if len(v) > 1 else [float('nan'), float('nan')]
+        all_x = [q for q in rows]
+        expl = [q for q in all_x if q[1] < len(q[0])]
+        ex_rule = [q[2] for q in expl if q[0][q[1], self.is_rule] > 0]
+        ex_other = [q[2] for q in expl if q[0][q[1], self.is_rule] <= 0]
+        m = {'games': len(eps), 'decisions': len(rows), 'train': len(tr), 'holdout': len(ho), 'sec': round(time.time() - t0, 1),
+             'explore_frac': len(expl) / len(rows),
+             'agree_code': float(agree[none_h].float().mean()) if bool(none_h.any()) else float('nan'),
+             'argmax_defer': float((pick == K).float().mean()),
+             'argmax_other': float(((pick < K) & ~is_rule).float().mean()),
+             'adv_defer': ci([q[2] for q in all_x if q[1] >= len(q[0])]), 'adv_explore_rule': ci(ex_rule),
+             'adv_explore_other': ci(ex_other), 'win': float(np.mean([e['win'] for e in eps]))}
+        with open(os.path.join(self.a.out, 'awr.jsonl'), 'a') as f:
+            f.write(json.dumps(m) + '\n')
+        print('AWR', json.dumps(m), flush=True)
+        self.save()
+
     def loop(self):
         deadline = time.time() + self.a.minutes * 60
         os.makedirs(os.path.join(self.a.out, 'gens'), exist_ok=True)
         os.makedirs(os.path.join(self.a.out, 'replays'), exist_ok=True)
         if self.gen == 0:
             self.evaluate('code', 'code')  # baseline: the plain PRO code bot in the learner seat
+            if AWR_GAMES > 0:
+                self.awr_pretrain()
             self.evaluate('gen0', 'greedy')
             self.evaluate('gen0s', 'evalsample')
         while time.time() < deadline:
+            if (self.gen + 1) % EVAL_EVERY == 0 and time.time() > deadline - EVAL_RESERVE_MIN * 60:
+                print(f'stop before gen {self.gen + 1}: its eval would not fit before the deadline', flush=True)
+                break
             jobs = []
             for _ in range(GEN_GAMES):
                 rng = np.random.default_rng(self.seed)

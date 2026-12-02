@@ -49,7 +49,7 @@ const pctl = (a: number[], q: number) => { if (!a.length) return 0; const s = [.
 
 async function main() {
   if (POLICY_FEATURES.length < 10) throw new Error('env: policy features missing');
-  send({ t: 'ready', nfeat: POLICY_FEATURES.length, nstate: POLICY_FEATURES.indexOf('cand.push'), cols: COLS });
+  send({ t: 'ready', nfeat: POLICY_FEATURES.length, nstate: POLICY_FEATURES.indexOf('cand.push'), isRule: POLICY_FEATURES.indexOf('isRule'), cols: COLS });
   for (;;) {
     const g = await next();
     if (g.t === 'stop') break;
