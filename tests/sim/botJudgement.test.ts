@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { Bot } from '../../src/sim/bots/bot';
-import { supplyTake } from '../../src/sim/bots/introspect';
+import { supplyTakeable as supplyTake } from '../../src/sim/center';
 import { collectSupply, type CenterState } from '../../src/sim/center';
 import { preset } from '../../src/sim/bots/personality';
 import { buildMap } from '../../src/sim/map';
