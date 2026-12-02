@@ -21,6 +21,15 @@ from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostin
 from sklearn.metrics import brier_score_loss, log_loss, roc_auc_score
 from sklearn.model_selection import GroupKFold
 
+COLS_ALL = ['seed', 'n', 'map', 'mode', 't', 'id', 'tier', 'arch', 'alive', 'hp', 'shield', 'cash', 'vault', 'kills', 'deaths',
+            'guns', 'goodgun', 'ammo', 'pieces', 'medkits', 'potions', 'nades', 'genlv', 'own_sealed', 'trapped', 'respawn_in',
+            'left', 'rivals_alive', 'rivals_sealed', 'near_d', 'near_hp', 'n_close', 'dmg_out', 'dmg_in', 'seals_cum', 'lead_kills',
+            'storm', 'sd', 'water_y', 'on_home', 'home_d', 'center_d', 'goal', 'target', 'tgt_d', 'tgt_alive', 'tgt_sealed', 'macro',
+            'ev_seal', 'ev_seal_dead', 'ev_seal_mykill', 'ev_kill', 'ev_death', 'ev_sealed_me', 'ev_buy', 'ev_hit_out', 'ev_hit_in',
+            'place', 'win', 'elim_at', 'dur']  # gen.ts COLS
+STR = {'map', 'mode', 'tier', 'arch', 'goal', 'macro'}
+INTS = {'seed', 'id', 'win', 'place'}
+DROP = {'mode', 'arch', 'water_y', 'target', 'tgt_d', 'tgt_alive', 'tgt_sealed', 'ev_buy', 'ev_hit_out', 'ev_hit_in', 'elim_at', 'dur'}
 TIER = {'easy': 0, 'medium': 1, 'hard': 2, 'pro': 3}
 HORIZON_ROWS = 20  # 10 s ahead (rows are every 0.5 s)
 STATE = ['n', 't', 'alive', 'hp', 'shield', 'cash', 'vault', 'kills', 'deaths', 'guns', 'goodgun', 'ammo', 'pieces',
@@ -35,16 +44,21 @@ def load(data, max_games):
         sys.exit(f'judge: no rows-w*.csv.gz under {data}')
     parts = []
     for i, f in enumerate(files):
-        d = pd.read_csv(f, keep_default_na=False, low_memory=False)
+        # ~20 M rows in v1: typed read (float32 numerics, categorical strings, unused columns skipped) keeps it inside
+        # a 16 GB runner (v1's first try was OOM-killed at load).
+        d = pd.read_csv(f, keep_default_na=False, usecols=lambda c: c not in DROP,
+                        dtype={c: ('category' if c in STR else 'int64' if c in INTS else 'float32') for c in COLS_ALL})
         d['src'] = i  # seeds are unique per chain job, but keep files apart anyway
         parts.append(d)
     df = pd.concat(parts, ignore_index=True)
-    df['game'] = df['src'].astype(str) + ':' + df['seed'].astype(str)
+    for c in STR & set(df.columns):
+        df[c] = df[c].astype(str).astype('category')  # union of per-file categories
+    df['game'] = df['src'].astype(np.int64) * 10_000_000 + df['seed'].astype(np.int64)  # int key: 20 M strings cost GBs
     if max_games:
         keep = df['game'].drop_duplicates().iloc[:max_games]
         df = df[df['game'].isin(keep)]
-    df['tier_n'] = df['tier'].map(TIER).astype(float)
-    df['map_n'] = (df['map'] == 'yard').astype(int)
+    df['tier_n'] = df['tier'].astype(str).map(TIER).astype(np.float32)
+    df['map_n'] = (df['map'] == 'yard').astype(np.float32)
     df['left_frac'] = df['left'] / df['n']
     df['money'] = df['cash'] + df['vault']
     # Strength of the field: the mean tier of the other seats in this game.
@@ -58,7 +72,7 @@ def load(data, max_games):
 
 
 def oof_predict(df, folds=5):
-    X, y, groups = df[STATE].to_numpy(float), df['win'].to_numpy(int), df['game'].to_numpy()
+    X, y, groups = df[STATE].to_numpy(np.float32), df['win'].to_numpy(int), df['game'].to_numpy()
     p = np.zeros(len(df))
     for k, (tr, te) in enumerate(GroupKFold(n_splits=folds).split(X, y, groups)):
         # v0 (leaf 200, 63 leaves) was overconfident at the top (95.8% predicted → 78.5% won): rows of one game are
@@ -105,9 +119,8 @@ def calibration(df, p):
 
 def add_future(df, v):
     """V now, V 0.5 s before, V 10 s ahead (0 if the player is out by then, 1 if the game was won by then)."""
-    df = df.copy()
-    df['v'] = v
-    key = df['game'] + '#' + df['id'].astype(str)
+    df['v'] = v  # in place: a copy of ~20 M rows doesn't fit
+    key = df['game'] * 1000 + df['id']
     same_prev = key.eq(key.shift(1))
     df['v_prev'] = np.where(same_prev, df['v'].shift(1), np.nan)
     fut = df['v'].shift(-HORIZON_ROWS)
@@ -137,7 +150,8 @@ def seal_report(df, lines):
     """Δ win-chance of a seal: V right after the window with the seal minus V just before it (instant), and V 10 s on
     minus V before (short-run), each as EXCESS over the same Δ of non-seal moments with the same player count and
     time bucket (the drift every survivor gets as rivals drop out)."""
-    d = df.dropna(subset=['v_prev']).copy()
+    cols = ['game', 'id', 'n', 't', 'v', 'v_prev', 'v_fut', 'ev_seal', 'ev_seal_mykill', 'ev_seal_dead', 'hp', 'shield', 'goodgun', 'tier', 'dmg_out', 'win']
+    d = df.loc[df['v_prev'].notna(), cols]  # a column subset: a full copy of ~20 M rows doesn't fit
     d['tb'] = tbucket(d['t'])
     d['d_inst'] = d['v'] - d['v_prev']
     d['d_10'] = d['v_fut'] - d['v_prev']
@@ -191,7 +205,8 @@ def seal_report(df, lines):
 def decision_report(df, lines, min_n=150):
     """Decisions = moments a bot switches goal. Grade = V 10 s later − V before, minus the same for every row in that
     player count and phase (drift). Ranked by goal × context."""
-    d = df.dropna(subset=['v_prev']).copy()
+    cols = list(dict.fromkeys(['game', 'id', 'v_prev', 'v_fut', 'goal', 'goal_prev', 'money'] + STATE))
+    d = df.loc[df['v_prev'].notna(), cols]
     d['tb'] = tbucket(d['t'])
     d['adv'] = d['v_fut'] - d['v_prev']
     base = d.groupby(['n', 'tb'], observed=True)['adv'].mean().rename('adv_base')
@@ -262,6 +277,109 @@ def counterfactual(df, dec, lines):
         lines.append(f'| {x["goal"]} | {x["cf_goal"]} | {int(x["count"])} | {pct(x["mean"])} |')
 
 
+FAMILY = {  # bot goals grouped into play styles (bot.ts Goal)
+    'loot/economy (passive)': ['collect', 'loot', 'shop', 'bank', 'contest'],
+    'fight/hunt (aggressive)': ['attack', 'fight', 'raid', 'cut', 'assist', 'trap'],
+    'seal': ['seal'],
+    'home/defend': ['defend', 'guard', 'fortify', 'cover', 'regroup', 'bridge'],
+    'survive (heal/flee/storm)': ['disengage', 'heal', 'storm'],
+}
+
+
+def style_report(df, lines, early_sec=300):
+    """Which play styles win, controlling for tier, field strength and player count. Style is measured over the first
+    `early_sec` seconds only (almost everyone is still in), so "the winner fights more because it is still alive" can't
+    drive it. Logistic regression on standardised style features → Δ win chance per +1 SD at the stratum mean."""
+    from sklearn.linear_model import LogisticRegression
+    e = df[(df['t'] < early_sec) & (df['alive'] == 1)]
+    fam = {g: f for f, gs in FAMILY.items() for g in gs}
+    e = e.assign(fam=e['goal'].map(fam).fillna('other'))
+    share = pd.crosstab([e['game'], e['id']], e['fam'], normalize='index')
+    last = df[df['t'] < early_sec].groupby(['game', 'id']).agg(
+        n=('n', 'first'), tier_n=('tier_n', 'first'), field_tier=('field_tier', 'first'), win=('win', 'first'),
+        seals=('seals_cum', 'max'), dmg_out=('dmg_out', 'max'), kills=('kills', 'max'), vault=('vault', 'last'),
+        cash=('cash', 'last'), genlv=('genlv', 'max'), t_end=('t', 'max'))
+    pl = last.join(share, how='inner').fillna(0)
+    pl['dmg_per_min'] = pl['dmg_out'] / (pl['t_end'] / 60).clip(lower=1)
+    pl['banked_share'] = pl['vault'] / (pl['vault'] + pl['cash']).clip(lower=1)
+    feats = [f for f in FAMILY if f in pl.columns] + ['seals', 'dmg_per_min', 'banked_share', 'genlv']
+    lines.append(f'\n## Which play styles win? (first {early_sec // 60} min of each game, {len(pl)} player-games)\n')
+    lines.append('Style = share of alive time in each goal family, plus seals, damage dealt per minute, share of money banked and '
+                 'generator level, all measured in the first minutes only. Logistic regression with tier, field tier and player '
+                 'count as controls; Δ = change in win chance for +1 standard deviation of that style, at the average player. '
+                 'Association in bot play, controlled but not randomised.\n')
+    lines.append('| style (+1 SD) | 1v1 | 4p | 8p | all |')
+    lines.append('|---|---:|---:|---:|---:|')
+    res = {}
+    for key, part in [(n, pl[pl['n'] == n]) for n in sorted(pl['n'].unique())] + [('all', pl)]:
+        if len(part) < 200 or part['win'].nunique() < 2:
+            continue
+        X = part[feats].to_numpy(float)
+        mu, sd = X.mean(0), X.std(0) + 1e-9
+        Z = (X - mu) / sd
+        C = np.column_stack([part['tier_n'], part['field_tier']] + ([pd.get_dummies(part['n']).to_numpy(float)[:, 1:]] if key == 'all' else []))
+        m = LogisticRegression(max_iter=2000, C=1.0).fit(np.hstack([Z, C]), part['win'])
+        p0 = part['win'].mean()
+        res[key] = {f: p0 * (1 - p0) * m.coef_[0][i] for i, f in enumerate(feats)}  # dp/dz at the mean
+    for f in feats:
+        cells = [pct(res[k][f]) if k in res and f in res[k] else '–' for k in (2, 4, 8, 'all')]
+        lines.append(f'| {f} | ' + ' | '.join(cells) + ' |')
+    # Plain answer table: win rate by loot-share and fight-share terciles, excess over the tier×n stratum mean.
+    pl['exp'] = pl.groupby(['n', 'tier_n'])['win'].transform('mean')
+    for f in ('loot/economy (passive)', 'fight/hunt (aggressive)', 'seal'):
+        if f not in pl.columns:
+            continue
+        q = pd.qcut(pl[f].rank(method='first'), 3, labels=['low', 'mid', 'high'])
+        lines.append(f'\n**{f}: win rate vs expected for the same tier and player count, by tercile of time share**\n')
+        lines.append('| tercile | mean share | player-games | won | expected | excess |')
+        lines.append('|---|---:|---:|---:|---:|---:|')
+        for k, x in pl.groupby(q, observed=True):
+            lines.append(f'| {k} | {100 * x[f].mean():.0f}% | {len(x)} | {100 * x["win"].mean():.1f}% | {100 * x["exp"].mean():.1f}% | {pct(x["win"].mean() - x["exp"].mean())} |')
+    return res
+
+
+def importance(df, lines, folds=5, sample=400_000):
+    """What the judge looks at: drop in AUC when one feature is shuffled, on a held-out fold (one fit)."""
+    X, y, groups = df[STATE].to_numpy(np.float32), df['win'].to_numpy(int), df['game'].to_numpy()
+    tr, te = next(GroupKFold(n_splits=folds).split(X, y, groups))
+    rng = np.random.default_rng(0)
+    if len(tr) > 1_500_000:
+        tr = rng.choice(tr, 1_500_000, replace=False)
+    te = rng.choice(te, min(sample, len(te)), replace=False)
+    m = HistGradientBoostingClassifier(max_iter=200, learning_rate=0.06, max_leaf_nodes=31, min_samples_leaf=2000,
+                                       l2_regularization=5.0, random_state=0).fit(X[tr], y[tr])
+    Xt = X[te].copy()
+    base = roc_auc_score(y[te], m.predict_proba(Xt)[:, 1])
+    rows = []
+    for j, f in enumerate(STATE):
+        keep = Xt[:, j].copy()
+        Xt[:, j] = rng.permutation(keep)
+        rows.append((f, base - roc_auc_score(y[te], m.predict_proba(Xt)[:, 1])))
+        Xt[:, j] = keep
+    rows.sort(key=lambda r: -r[1])
+    lines.append(f'\n## What the judge looks at (held-out AUC {base:.3f}; drop when the feature is shuffled)\n')
+    lines.append('| feature | AUC drop |')
+    lines.append('|---|---:|')
+    for f, d in rows[:15]:
+        lines.append(f'| {f} | {d:.4f} |')
+    return rows
+
+
+def save_final(df, out):
+    """The judge used for reward shaping (phase 2): one fit on all games (subsampled) + an isotonic map fit on a
+    held-out 20 % of games."""
+    import joblib
+    X, y, groups = df[STATE].to_numpy(np.float32), df['win'].to_numpy(int), df['game'].to_numpy()
+    tr, cal = next(GroupKFold(n_splits=5).split(X, y, groups))
+    rng = np.random.default_rng(7)
+    if len(tr) > 2_000_000:
+        tr = rng.choice(tr, 2_000_000, replace=False)
+    m = HistGradientBoostingClassifier(max_iter=200, learning_rate=0.06, max_leaf_nodes=31, min_samples_leaf=2000,
+                                       l2_regularization=5.0, random_state=0).fit(X[tr], y[tr])
+    iso = IsotonicRegression(out_of_bounds='clip', y_min=0, y_max=1).fit(m.predict_proba(X[cal])[:, 1], y[cal])
+    joblib.dump({'model': m, 'iso': iso, 'state': STATE, 'tier': TIER}, os.path.join(out, 'judge.joblib'), compress=3)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--data', required=True)
@@ -273,7 +391,7 @@ def main():
     print(f'judge: {len(df)} rows, {df["game"].nunique()} games', flush=True)
     p = oof_predict(df)
     cal = calibration(df, p)
-    lines = ['# Judge v0 report\n',
+    lines = ['# Judge v1 report\n',
              f'Data: {cal["games"]} bot games, {cal["rows"]} player-rows (every 0.5 s). Model: gradient-boosted trees on {len(STATE)} state features, '
              '5-fold out-of-fold by game.\n', '## Calibration\n',
              f'Brier {cal["brier"]:.4f} (naive "1 / players left": {cal["brier_naive"]:.4f}), log loss {cal["logloss"]:.4f}, AUC {cal["auc"]:.3f}, '
@@ -287,6 +405,9 @@ def main():
     seal_report(df, lines)
     dec = decision_report(df, lines)
     counterfactual(df, dec, lines)
+    style_report(df, lines)
+    importance(df, lines)
+    save_final(df, a.out)
     with open(os.path.join(a.out, 'report.md'), 'w') as f:
         f.write('\n'.join(lines) + '\n')
     with open(os.path.join(a.out, 'calibration.json'), 'w') as f:
