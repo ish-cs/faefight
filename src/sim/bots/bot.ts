@@ -1168,7 +1168,8 @@ export class Bot {
     // stop a push.
     if (!it && (!e || c.enemyDist > H.escapeNear) && want !== null && this.nav.nodes[want] && this.canReturn(c, want)) {
       // Going home by my own bridge's end (homeWay tip): hook that, not the island beyond hook reach.
-      const tip = want === c.home.index && c.homeWay?.kind === 'hook' ? c.homeWay.tip : null;
+      const way = want === c.home.index ? (c.homeWay?.kind === 'hook' ? c.homeWay : this.strandedTip(c)) : null;
+      const tip = way?.tip ?? null;
       it = tip ? crossToPoint(c.view, H, tip, want) : crossTo(c.view, H, this.nav.nodes[want]);
     }
     if (it) this.hookIntent = { ...it, until: now + HOOK_HOLD_SEC };
@@ -1258,7 +1259,15 @@ export class Bot {
     // (harbor's center shore isn't: 69 m). Walk there, not just to the shore (ffa8-pro seed 5: a PRO stood 59 s on
     // the center's shore while the hold was in reach from the bridge tip).
     const launch = this.hookLaunch(c.view, me, node.index, c.home.index, c.home.index, true);
-    if (!launch) return null;
+    if (!launch) {
+      // Home beyond hook reach, but the end of my own bridge out from home is in reach of this shore (homeWayFrom):
+      // walk there; hookPlan hooks onto it and I walk home (mixed ×120 seed 43: a PRO hooked the last 12 m of its
+      // bridge onto the centre, spent the decks it still needed elsewhere, and farmed the gold 428 s).
+      const way = this.strandedTip(c);
+      if (!way || me.hook || me.mv?.pull) return null;
+      const walk = this.goTo(way.from, 0.8);
+      return walk.dir ? walk : { dir: null, face: way.tip! };
+    }
     if ((me.inv.grapples ?? 0) > 0) {
       if (me.hook || me.mv?.pull) return null;
       return this.goTo(launch, 0.8);
@@ -1268,6 +1277,14 @@ export class Bot {
     if (!seller) return null;
     if (dist2D(me.pos, seller) <= USE_RANGE) return { dir: null, face: seller, shop: 'grapple' };
     return this.goTo(seller, USE_RANGE - 0.3);
+  }
+
+  /** Cut off (strandedSince) with a hook in hand: a hook onto the end of my own bridge out from home, or null. */
+  private strandedTip(c: Ctx): NonNullable<Ctx['homeWay']> | null {
+    if (this.strandedSince === null || (c.me.inv.grapples ?? 0) <= 0) return null;
+    const node = this.nav.nodeAt(c.me.pos);
+    const way = node >= 0 ? this.homeWayFrom(c.view, c.me, node, c.home) : null;
+    return way?.kind === 'hook' && way.tip ? way : null;
   }
 
   /**
