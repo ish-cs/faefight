@@ -117,8 +117,10 @@ test('HUD widgets never overlap and stay on screen, banners capped: playing, sho
   await page.getByTestId('play-easy').click();
   await expect(page.getByTestId('cash')).toHaveText(/\$\d+/, { timeout: 60_000 });
   await expect(page.getByTestId('fps')).toBeVisible();
-  // Keys reach the game only once the loading screen (shader warm-up) has gone.
   await expect.poll(() => page.evaluate(() => (window as unknown as { __faefight: { input: { enabled: boolean } } }).__faefight.input.enabled), { timeout: 60_000 }).toBe(true);
+  // Input is on from the first snapshot, but the loading screen (shader warm-up) still covers the game: wait until it
+  // has gone, or its tip card is measured over the shop panel opened below (a loaded Mac: shop @1280x720 'div.ld-tip').
+  await expect(page.getByTestId('loading')).toHaveCount(0, { timeout: 60_000 });
   await page.locator('canvas.game').focus();
   const humanId = await dbg<number>(page, 'humanId');
   const setScale = (k: number) => page.evaluate((x) => (window as unknown as { __faefight: { updateSettings(f: (d: { gameplay: { hudScale: number } }) => void): void } }).__faefight.updateSettings((d) => { d.gameplay.hudScale = x; }), k);
