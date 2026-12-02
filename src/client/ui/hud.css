@@ -431,6 +431,8 @@
 .fps-hint b { display: block; margin-bottom: 4px; font-family: var(--ff-display); font-weight: 800; font-size: 15px; letter-spacing: 0.04em; color: var(--gold); }
 .fps-hint button { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--c-text-dim); font-size: 18px; cursor: pointer; }
 .fps-hint button:hover { color: var(--c-text); background: rgba(255, 255, 255, 0.08); }
+/* An open shop / potion seller / vault has the screen: the hint waits under it (it comes back on close). */
+body:has(.hud .panel.open) .fps-hint { visibility: hidden; }
 
 /* ---- top-right column (hud.ts .tr): fps · ALIVE · net · minimap · bot brain · kill feed flow in one column, so they
  * can never overlap; it stops above the bottom-right cluster (the kill feed, last, gives way first) ---- */
