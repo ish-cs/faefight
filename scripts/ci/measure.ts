@@ -99,6 +99,8 @@ export const UP_PARAMS: Readonly<Record<string, number>> = Object.freeze({
   'drive.shutInRange.pro': 8, 'drive.slitShoot.easy': 0, 'drive.slitShoot.medium': 0.5, 'drive.slitShoot.hard': 1,
   'drive.slitShoot.pro': 1, 'drive.slitSearchM': 14, 'drive.slitMaxAngle': 0.8, 'drive.slitOut.easy': 0,
   'drive.slitOut.medium': 0, 'drive.slitOut.hard': 1, 'drive.slitOut.pro': 1, 'drive.slitOutReserve': 4,
+  // drive.judgement (PRO-judgement branch): 0 = the crude fixed scores, which is how main played before it.
+  'drive.judgement.easy': 0, 'drive.judgement.medium': 0, 'drive.judgement.hard': 0, 'drive.judgement.pro': 0,
   'buildSkill.easy.coverChance': 0.25, 'buildSkill.easy.coverDelay': 1.4, 'buildSkill.easy.gap': 1.6,
   'buildSkill.easy.misplace': 0.35, 'buildSkill.easy.fort': 0.3, 'buildSkill.easy.peekHide': 2,
   'buildSkill.easy.peekOut': 1.6, 'buildSkill.easy.pieceSec': 1.2, 'buildSkill.easy.ramp': 0,

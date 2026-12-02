@@ -42,6 +42,20 @@ export function crossTo(view: BotView, P: HookParams, node: NavNode): HookIntent
   return { why: 'cross', to: hit.point, node: node.index, note: `Hooking over to ${node.index >= view.map.length ? 'the center island' : `island ${node.index}`} (${Math.round(hit.dist)} m)` };
 }
 
+/**
+ * Hook onto a point that isn't an island, e.g. the end deck of my own unfinished bridge out from home (replay da08b5):
+ * in reach, the rope catches within 2.5 m of it, and `node` is where that leaves me.
+ */
+export function crossToPoint(view: BotView, P: HookParams, at: Vec3, node: number): HookIntent | null {
+  const eye = eyePos(view.self);
+  const to = v3(at.x, at.y - 0.05, at.z);
+  if (dist(eye, to) > Math.min(P.crossMax, (view.hookRange ?? GRAPPLE.range) - 0.5) || !view.castHook) return null;
+  const hit = view.castHook(norm(sub(to, eye)));
+  if (!hit || hit.player !== null || hit.dist < GRAPPLE.minDist || hit.point.y < view.waterY + 0.5) return null;
+  if (dist2D(hit.point, at) > 2.5) return null;
+  return { why: 'cross', to: hit.point, node, note: `Hooking onto my bridge home (${Math.round(hit.dist)} m)` };
+}
+
 /** Somewhere solid away from `from` to hook to (furthest of a few headings), if any. */
 export function escapeFrom(view: BotView, P: HookParams, from: Vec3, nodeAt: (p: Vec3) => number): HookIntent | null {
   const me = view.self;
