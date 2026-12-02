@@ -144,6 +144,10 @@ test("spectating: the followed player's death plays the same killer-view killcam
   await page.getByTestId('bots-2').click();
   await page.getByTestId('play-medium').click();
   await expect(page.getByTestId('cash')).toHaveText('$50', { timeout: 30_000 });
+  // Past the loading screen (as the test above): during the shader warm-up a frame can stall > EARLY_KEY_MS, so the
+  // Digit1 below could be pressed and dropped before the spectator starts (mode stays 'free').
+  await expect.poll(() => page.evaluate(() =>
+    !(window as unknown as { __faefightLoading?: { visible(): boolean } }).__faefightLoading?.visible()), { timeout: 60_000 }).toBe(true);
   const me = await dbg<number>(page, 'humanId');
   await expect.poll(async () => (await dbg<KcInfo>(page, 'killcam')).frames, { timeout: 15_000 }).toBeGreaterThan(90);
 
