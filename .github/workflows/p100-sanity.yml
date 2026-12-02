@@ -1,0 +1,27 @@
+name: p100-sanity
+# Steward tool branch only (never merge): full 100-bot match, seed 1, to sudden death and a winner.
+on:
+  push:
+    branches: ['tool/p100-*']
+permissions:
+  contents: read
+jobs:
+  finale:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: 100p finale seed 1
+        run: pnpm exec tsx .p100/finale.ts 100 1 | tee finale.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: p100-finale
+          path: finale.log
