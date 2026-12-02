@@ -1,0 +1,30 @@
+name: storm64
+# Tool branch only (never merge): all-PRO 64-bot 'yard' matches, storm deaths of idle bots (.storm64/storm64.ts).
+on:
+  push:
+    branches: ['tool/storm64-*']
+permissions:
+  contents: read
+jobs:
+  game:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec tsx .storm64/storm64.ts ${{ matrix.seed }} 64 yard 1100 | tee storm64-${{ matrix.seed }}.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: storm64-${{ matrix.seed }}
+          path: storm64-${{ matrix.seed }}.log
