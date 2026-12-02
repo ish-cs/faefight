@@ -11,7 +11,12 @@ name: rl-game
 #                (win-probability model), writes the seal report; uploads `rl-game-judge`.
 #
 #   gh workflow run rl-game.yml --repo ish-cs/faefight --ref research/rl-game -f mode=gen -f chain=3 -f label=a
+#   mode=train : phase 2 policy (scripts/rl-game/ppo.py + env.ts): PPO over 4 env workers, judge-shaped reward, for
+#                `minutes`; resumes from `prev_run`'s rl-game-policy artifact, uses `judge_run`'s judge.joblib; chained
+#                like gen. Uploads `rl-game-policy` (ckpt, gens/, eval.jsonl, train.jsonl, eval replays).
+#
 #   gh workflow run rl-game.yml --repo ish-cs/faefight --ref research/rl-game -f mode=judge -f runs="111 222"
+#   gh workflow run rl-game.yml --repo ish-cs/faefight --ref rl/phase2 -f mode=train -f ref=rl/phase2 -f judge_run=333 -f chain=4 -f label=p1
 
 on:
   # Registration only (GitHub dispatches by --ref only once the workflow has run): the push run skips every job.
@@ -26,8 +31,10 @@ on:
       seed0: { description: 'gen: first seed of this job', required: true, default: '1' }
       runs: { description: 'judge: space-separated run ids whose rl-game-data to train on', required: false, default: '' }
       label: { description: Name of this series (carried along the chain), required: true, default: 'a' }
+      judge_run: { description: 'train: run id whose rl-game-judge has judge.joblib', required: false, default: '' }
+      prev_run: { description: 'train: run id to resume from (set by the chain; empty = fresh start)', required: false, default: '' }
 
-run-name: "rl-game ${{ inputs.mode }} ${{ inputs.label }} @ ${{ inputs.ref }} chain=${{ inputs.chain }} seed0=${{ inputs.seed0 }}"
+run-name: "rl-game ${{ inputs.mode }} ${{ inputs.label }} @ ${{ inputs.ref }} chain=${{ inputs.chain }} seed0=${{ inputs.seed0 }}${{ inputs.prev_run && format(' after {0}', inputs.prev_run) || '' }}"
 
 permissions:
   contents: read
@@ -121,3 +128,62 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: rl-game-judge, path: out/, retention-days: 30 }
+
+  train:
+    if: ${{ github.event_name != 'push' && inputs.mode == 'train' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ inputs.ref }}' }
+      - uses: pnpm/action-setup@v4
+        with: { version: 9.15.9 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12', cache: pip, cache-dependency-path: scripts/rl-game/requirements.txt }
+      - name: Install
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          npm i -g tsx@4.19.2
+          pip install -r scripts/rl-game/requirements.txt joblib
+          pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cpu
+          nproc; python -c "import torch, sklearn; print('torch', torch.__version__, 'sklearn', sklearn.__version__)"
+      - name: Judge + previous state
+        env: { GH_TOKEN: '${{ github.token }}', JUDGE: '${{ inputs.judge_run }}', PREV: '${{ inputs.prev_run }}' }
+        run: |
+          set -euo pipefail
+          [ -n "$JUDGE" ] || { echo "::error::train needs judge_run"; exit 1; }
+          gh run download "$JUDGE" --repo "$GITHUB_REPOSITORY" -n rl-game-judge -D judge
+          test -f judge/judge.joblib || { echo "::error::run $JUDGE's rl-game-judge has no judge.joblib"; exit 1; }
+          mkdir -p run
+          if [ -n "$PREV" ]; then
+            gh run download "$PREV" --repo "$GITHUB_REPOSITORY" -n rl-game-policy -D run
+            test -f run/ckpt.pt || { echo "::error::run $PREV's rl-game-policy has no ckpt.pt"; exit 1; }
+            echo "RESUME=--resume run/ckpt.pt" >> "$GITHUB_ENV"
+          fi
+      - name: Train
+        env: { MINUTES: '${{ inputs.minutes }}' }
+        run: |
+          set -euo pipefail
+          python scripts/rl-game/ppo.py --judge judge/judge.joblib --out run --minutes "$MINUTES" --workers 4 ${RESUME:-} 2>&1 | tee -a run/log.txt | { grep -E '^(EVAL|GEN|resumed)|Error|error' || true; } \
+            || { echo "::error::ppo.py failed"; tail -n 40 run/log.txt; exit 1; }
+          test -f run/ckpt.pt
+      - name: Summary
+        if: always()
+        run: |
+          { echo '### rl-game train'; echo '```'; cat run/eval.jsonl 2>/dev/null || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: rl-game-policy, path: run/, retention-days: 30, if-no-files-found: error }
+      - name: Chain the next job
+        if: success()
+        env: { GH_TOKEN: '${{ github.token }}', CHAIN: '${{ inputs.chain }}', REF: '${{ inputs.ref }}', MINUTES: '${{ inputs.minutes }}', LABEL: '${{ inputs.label }}', JUDGE: '${{ inputs.judge_run }}' }
+        run: |
+          set -euo pipefail
+          n=$((CHAIN > 12 ? 12 : CHAIN))
+          if [ "$n" -le 1 ]; then echo "chain finished"; exit 0; fi
+          gh workflow run rl-game.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" \
+            -f mode=train -f ref="$REF" -f chain=$((n - 1)) -f minutes="$MINUTES" -f label="$LABEL" -f judge_run="$JUDGE" -f prev_run="$GITHUB_RUN_ID"
+          echo "dispatched the next job (chain $((n - 1)))"

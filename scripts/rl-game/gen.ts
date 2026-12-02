@@ -68,7 +68,10 @@ const r1 = (v: number) => Math.round(v * 10) / 10;
 
 export type GameOut = { spec: GameSpec; rows: (string | number)[][]; replay: Uint8Array | null; winner: number | null; time: number; ticks: number; msPerTick: number; seals: number; elimOrder: number[] };
 
-export async function playGame(spec: GameSpec, opts: { record?: boolean; rows?: boolean; maxSec?: number } = {}): Promise<GameOut> {
+/** Called after every tick (env.ts, the policy learner): `row(id)` is that player's feature row now (judge features). */
+export type GameHook = (c: { m: Match; snap: Snapshot; ticks: number; bot: (id: number) => Bot; row: (id: number) => (string | number)[] }) => void | Promise<void>;
+
+export async function playGame(spec: GameSpec, opts: { record?: boolean; rows?: boolean; maxSec?: number; hook?: GameHook } = {}): Promise<GameOut> {
   const brains: Brain[] = [];
   const setup = { players: spec.tiers.map((d) => ({ name: '', isBot: true, difficulty: d })), seed: spec.seed, map: spec.map };
   const m = await Match.create(setup, { makeBot: (id, d, rng) => { const b = new Bot(id, d, rng); brains[id - 1] = b as unknown as Brain; return b; } });
@@ -129,6 +132,12 @@ export async function playGame(spec: GameSpec, opts: { record?: boolean; rows?: 
         rows.push(rowOf(p, snap, spec, brains[p.id - 1], left, best, win[p.id]));
       }
       win = Array.from({ length: n + 1 }, zero);
+    }
+    if (opts.hook) {
+      const h = opts.hook({ m, snap, ticks, bot: (id) => brains[id - 1] as unknown as Bot,
+        row: (id) => rowOf(snap.players[id - 1], snap, spec, brains[id - 1], snap.players.filter((p) => !p.eliminated),
+          Math.max(...snap.players.map((p) => p.kills)), win[id]) });
+      if (h) await h;
     }
   }
   const msPerTick = (performance.now() - w0) / ticks;
