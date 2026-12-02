@@ -10,6 +10,8 @@
  *  - fixed by CSS (obstacles): bottom-left vitals (.bl), bottom-right ammo (.br), the cinematic lower third, the killcam card;
  *  - the hotbar, bottom centre: if it would touch the vitals / ammo box it first goes compact (empty slots shrink to
  *    their key), and if it still doesn't fit it lifts above them;
+ *  - the top-right column (hud.ts tr) stops above a lifted hotbar that reaches under it (its CSS cap only keeps clear
+ *    of the ammo box), so the kill feed at its foot gives way instead of running into the bar;
  *  - then, each pushed up past everything placed before it: chat (left), the commentary status chip (right), and the
  *    centre call-outs (build hint, click-to-resume, commentary caption). A centre item that would clip a side stack
  *    first narrows to the lane between them (it wraps, never below MIN_LANE px) before it moves up.
@@ -61,6 +63,16 @@ export function laneWidth(cx: number, b: number, h: number, obstacles: Box[]): n
   return Number.isFinite(half) ? Math.floor(2 * (half - GAP)) : Infinity;
 }
 
+/**
+ * Distance from the bottom edge the top-right column must stay above (0: no limit) so it clears every box in `below`
+ * that it spans horizontally (within GAP). Pure: shared with the unit tests.
+ */
+export function columnFloor(col: Box, below: Box[]): number {
+  let floor = 0;
+  for (const o of below) if (Math.min(col.r, o.r) - Math.max(col.l, o.l) > -GAP) floor = Math.max(floor, o.t + GAP);
+  return floor;
+}
+
 type Anchor = 'left' | 'centre' | 'right';
 /** Placed in this order; each one placed becomes an obstacle for the rest. */
 const PLACED: { sel: string; anchor: Anchor }[] = [
@@ -94,6 +106,7 @@ function pass(hud: HTMLElement) {
   // Hotbar: natural → compact → lifted, whichever first clears the corner clusters.
   const hb = hud.querySelector<HTMLElement>('.hotbar');
   const obstacles = [...fixed];
+  let hbBox: Box | null = null;
   if (hb) {
     const wasCompact = hb.classList.contains('compact');
     if (hb.style.bottom) hb.style.bottom = '';
@@ -125,6 +138,17 @@ function pass(hud: HTMLElement) {
         box = { ...box, t: box.t + b - box.b, b };
       }
       obstacles.push(box);
+      hbBox = box;
+    }
+  }
+
+  // Top-right column: its CSS max-height keeps it above max(--hud-br-reserve, --tr-floor).
+  const tr = hud.querySelector<HTMLElement>('.tr');
+  if (tr) {
+    const floor = hbBox && shown(tr) ? columnFloor(toBox(tr.getBoundingClientRect(), H), [hbBox]) : 0;
+    const v = floor ? `${Math.ceil(floor)}px` : '';
+    if (tr.style.getPropertyValue('--tr-floor') !== v) {
+      if (v) tr.style.setProperty('--tr-floor', v); else tr.style.removeProperty('--tr-floor');
     }
   }
 

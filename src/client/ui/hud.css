@@ -433,10 +433,11 @@
 .fps-hint button:hover { color: var(--c-text); background: rgba(255, 255, 255, 0.08); }
 
 /* ---- top-right column (hud.ts .tr): fps · ALIVE · net · minimap · bot brain · kill feed flow in one column, so they
- * can never overlap; it stops above the bottom-right cluster (the kill feed, last, gives way first) ---- */
+ * can never overlap; it stops above the bottom-right cluster and above a lifted hotbar under it (hudLayout.ts sets
+ * --tr-floor); the kill feed, last, gives way first ---- */
 .hud .tr {
   position: absolute; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: none;
-  max-height: calc((100vh - var(--hud-top) - var(--hud-br-reserve)) / var(--hud-k)); overflow: hidden;
+  max-height: calc((100vh - var(--hud-top) - max(var(--hud-br-reserve), var(--tr-floor, 0px))) / var(--hud-k)); overflow: hidden;
   /* Never wider than the corner reserve (tokens.css --hud-side-reserve): the top-centre cluster and banners stop there. */
   max-width: 280px;
 }
@@ -448,8 +449,8 @@
 .hud .tr > .cine-alive { order: 1; }
 .hud .tr > .qol-net { order: 2; }
 .hud .tr > .minimap { order: 3; }
-.hud .tr > .brain-panel { order: 4; pointer-events: auto; }
-.hud .tr > .killfeed { order: 5; flex-shrink: 1; min-height: 0; overflow: hidden; }
+.hud .tr > .brain-panel { order: 4; pointer-events: auto; flex-shrink: 1; min-height: 0; overflow: hidden; } /* gives way only once the kill feed is gone */
+.hud .tr > .killfeed { order: 5; flex-shrink: 1000; min-height: 0; overflow: hidden; }
 .hud .cine-alive { font-family: var(--ff-display); font-weight: 800; font-size: 14px; letter-spacing: 0.08em; padding: 5px 12px; background: var(--plate-strong); border-radius: var(--r-xs); }
 
 /* ---- minimap (minimap/minimap.ts): a round corner map, and the big whole-map view (G) ---- */
