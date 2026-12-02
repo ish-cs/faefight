@@ -76,7 +76,7 @@ jobs:
           [[ "$SEEDS" =~ ^[0-9]+$ ]] && [ "$SEEDS" -ge 1 ] && [ "$SEEDS" -le 200 ] || { echo "::error::seeds must be 1..200, got '$SEEDS'"; exit 1; }
           tasks=()
           # Seed-major order so each shard gets a mix of scenarios (FFAs are the slow ones).
-          for s in $(seq 1 "$SEEDS"); do for sc in $scs; do tasks+=("$sc:$s"); done; done
+          for s in $(seq 121 $((120 + SEEDS))); do for sc in $scs; do tasks+=("$sc:$s"); done; done
           n=${#tasks[@]}; shards=$(( n < 20 ? n : 20 ))
           json=$(for i in $(seq 0 $((shards-1))); do
             list=""; for j in $(seq $i $shards $((n-1))); do list="$list${list:+,}${tasks[$j]}"; done
