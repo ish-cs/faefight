@@ -2589,10 +2589,13 @@ export class Bot {
         // Judgement (replay da08b5): the respawn-race bonus is only worth P(I get there and plug before they're back)
         // × the share of their doors my kit covers (Dusk: 15 s needed, 9.6 s left), and a death on the way costs what
         // it costs (my game, when my own bunker is sealed: Dusk at 40 hp; Ash at 11 hp with 1 plug for 3 doors).
+        // The whole trip is only a seal if my kit plugs every open door; a part-plugged bunker is cleared in seconds
+        // (r5 mixed s217/s230: PROs walked 2 min across the map, again and again, with 1 wall for 3 doors, killed the
+        // owner at the door and could only wait for the respawn; the endgame never closed). Short-kitted, the shop first.
         const race = rivalDown ? this.sealOdds(c) : 1;
         const share = Math.min(1, kit / c.openDoors.length);
         const late = rivalDown && race < 0.5 ? JUDGE.threatDanger : 0;
-        const ev = crude - timed * (1 - race * share) - this.pDie(c, late) * this.deathCost(c);
+        const ev = share * (crude - timed * (1 - race)) - this.pDie(c, late) * this.deathCost(c);
         return this.judged(crude, ev);
       }
       case 'cut': {
