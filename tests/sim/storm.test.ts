@@ -212,6 +212,36 @@ describe('bots and the storm', () => {
     expect(dist2D(now.pos, me.pos)).toBeGreaterThan(STORM.boltRadius * 0.6);
   }, 60_000);
 
+  // Many-cluster maps: the one ring closes on the middle centre, often more than one bridge (HOP_WATER) away, so the
+  // bridge there goes a hop at a time. Every storm check wanted the bridge to BE the centre, so outer-island PROs with
+  // decks or cash in hand held their inward shore until the ring took them (64-PRO yard games).
+  test('many-cluster map, the one ring closing: PROs more than one bridge from the middle centre bridge toward it, not wait on the shore', async () => {
+    const m = await Match.create({ map: 'yard', players: Array.from({ length: 12 }, () => ({ name: '', isBot: true, difficulty: 'pro' as Difficulty })), seed: 1 });
+    const s0 = run(m, 1).snap;
+    const cs = m.def.centers!, mid = cs[0].center;
+    expect(cs.length).toBeGreaterThan(1);
+    // The nearest islands whose open water to the middle centre is too wide for one bridge (bot.ts HOP_WATER = 100 m).
+    const gap = (i: (typeof m.map)[number]) => dist2D(i.center, mid) - i.radius - cs[0].radius;
+    const far = m.map.filter((i) => gap(i) > 100), nearest = Math.min(...far.map(gap));
+    const ids = new Set(s0.players.filter((p) => far.includes(m.map[p.island]) && gap(m.map[p.island]) < nearest + 1).map((p) => p.id));
+    expect(ids.size).toBeGreaterThan(0);
+    m.debugSetTime(600); // the cluster circles are over: the one ring closes on the middle
+    for (const id of ids) m.debugGive(id, { cash: 500 }); // the replay's stranded PROs held $232–$505
+    const evs: MatchEvent[] = [], nearest2 = new Map<number, number>();
+    for (let s = 0; s < 60; s++) {
+      const r = run(m, 1);
+      evs.push(...r.evs);
+      for (const p of r.snap.players) if (ids.has(p.id) && p.alive) nearest2.set(p.id, Math.min(nearest2.get(p.id) ?? Infinity, dist2D(p.pos, mid)));
+    }
+    for (const id of ids) {
+      const decks = evs.filter((e) => e.type === 'placed' && e.data.kind === 'scaffold' && e.data.by === id).length;
+      expect(decks, `bot ${id} laid no decks`).toBeGreaterThanOrEqual(3);
+      // ...toward the middle: out past its island's inward shore, over the water on them.
+      const isl = m.map[s0.players.find((p) => p.id === id)!.island];
+      expect(nearest2.get(id), `bot ${id}`).toBeLessThan(dist2D(isl.center, mid) - isl.radius);
+    }
+  }, 120_000);
+
   // CI teams 4v4 seed 21 (breakout-clock branch): three armed bots of two teams stood on the final circle's centre,
   // 1.7 m apart on either side of one wood wall, for 13 min with no shot fired: none saw the other, and the
   // final hunt stopped within 4 m of the centre.

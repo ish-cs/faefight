@@ -343,6 +343,8 @@ type SeatOut = {
   /** Heals (medkits, heal/shield potions): got (bought or picked up), used, used mid-fight (an enemy within 30 m or hurt
    * in the last 3 s), and deaths after at least 3 s at hp + shield ≤ 50 (a heal could have saved them). Optional: older shards. */
   healsGot?: number; healsUsed?: number; healsUsedFight?: number; lowHpDeaths?: number;
+  /** Deaths to the storm (ring or lightning) after standing within STORM_IDLE_M m for STORM_IDLE_SEC s or more. Optional: older shards. */
+  stormIdleDeaths?: number;
   /** Combat building (optional: shard files from older measure.ts lack it). */
   build?: BuildOut;
   archetype?: string; traits?: Record<string, number>; damage?: number; seals?: number;
@@ -387,6 +389,8 @@ export type BuildOut = {
 };
 const FIGHT_GAP = 8, BLOCK_M = 4, HIGH_M = 1.2;
 const FROZEN_M = 1, FROZEN_GATE_SEC = 45;
+/** Storm deaths of bots that stood still (within STORM_IDLE_M m) for STORM_IDLE_SEC s or more first. */
+const STORM_IDLE_M = 3, STORM_IDLE_SEC = 30;
 /** Earning at my own generator or the center's gold station (within EARN_M m, carried cash up) or buying (money down, alive) in the last EARN_SEC s: reported as econMax only (still counts as frozen). */
 const EARN_M = 3, EARN_SEC = 3.5;
 /** Dead air: no hit, kill or build anywhere while ≥ 2 players are still in the game. */
@@ -542,11 +546,13 @@ async function runOne(scenario: Scenario, seed0: number, paramsPath: string | nu
   );
   const seats: SeatOut[] = diffs.map((d, i) => ({
     difficulty: d, kills: 0, deaths: 0, aliveSec: 0, attackSec: 0, idleHome: 0, longestHomeIdle: 0, hitDists: [], eliminatedAt: null,
-    archetype: brains[i]?.personality?.archetype, traits: brains[i]?.personality?.traits, damage: 0, seals: 0, healsGot: 0, healsUsed: 0, healsUsedFight: 0, lowHpDeaths: 0,
+    archetype: brains[i]?.personality?.archetype, traits: brains[i]?.personality?.traits, damage: 0, seals: 0, healsGot: 0, healsUsed: 0, healsUsedFight: 0, lowHpDeaths: 0, stormIdleDeaths: 0,
     deposits: 0, banked: 0, vaultPaid: 0, restocks: 0, interest: 0, vaultLv: 1, frozenMax: 0, frozenAt: 0, frozenMaxSd: 0,
     hits: 0, headshots: 0, rifleHits: 0, elimsBy: 0, inGameSec: 0,
   }));
   const still = new Map<number, { x: number; z: number; t: number; note?: string }>();
+  // Where each player last moved more than STORM_IDLE_M from (any cause, unlike `still`): for stormIdleDeaths.
+  const idleAt = new Map<number, { x: number; z: number; t: number; dead?: boolean }>();
   let lastAction = 0, deadAir = 0, deadAirAt = 0;
   type HealSeen = { alive: boolean; n: number; healAt: unknown; drinking: { kind: string } | null; lowSince: number | null; hurtAt: number };
   const healSeen: HealSeen[] = diffs.map(() => ({ alive: false, n: 0, healAt: null, drinking: null, lowSince: null, hurtAt: -99 }));
@@ -661,6 +667,10 @@ async function runOne(scenario: Scenario, seed0: number, paramsPath: string | nu
         const earning = p.alive && snap.time - (earnAt.get(p.id) ?? -99) < EARN_SEC;
         if (earning) { const e0 = earnSince.get(p.id) ?? snap.time; earnSince.set(p.id, e0); const se = seats[p.id - 1]; if (snap.time - e0 > (se.econMax ?? 0)) { se.econMax = snap.time - e0; se.econAt = e0; } }
         else earnSince.delete(p.id);
+        const ia = idleAt.get(p.id);
+        // Kept while dead (the kill event is read after this sample), restarted on respawn.
+        if (!ia || (p.alive && (ia.dead || Math.hypot(p.pos.x - ia.x, p.pos.z - ia.z) > STORM_IDLE_M))) idleAt.set(p.id, { x: p.pos.x, z: p.pos.z, t: snap.time });
+        else if (!p.alive) ia.dead = true;
         const a = still.get(p.id);
         if (!p.alive || p.eliminated || !rivals || p.breakoutUntil !== null || (inOwn && underFire) || shutIn || !a ||
             Math.hypot(p.pos.x - a.x, p.pos.z - a.z) > FROZEN_M || (a.t < SD && sd)) {
@@ -751,6 +761,8 @@ async function runOne(scenario: Scenario, seed0: number, paramsPath: string | nu
         const ls = healSeen[v - 1].lowSince;
         if (ls !== null && e.t - ls >= 3) seats[v - 1].lowHpDeaths!++;
         healSeen[v - 1].lowSince = null;
+        const ia = idleAt.get(v);
+        if ((e.data.cause === 'storm' || e.data.cause === 'lightning') && ia && e.t - ia.t >= STORM_IDLE_SEC) seats[v - 1].stormIdleDeaths!++;
         if (k != null && k !== v) { seats[k - 1].kills++; if (e.t >= SD) lateKills++; }
         if (k != null && k !== v && fight[k - 1]) { fight[k - 1]!.kill = true; endFight(k - 1, false); }
         endFight(v - 1, true);
@@ -848,6 +860,8 @@ export type ScenarioSummary = {
   /** Seals (by a rival, before sudden death) per game: median and mean. */
   medianSeals: number | null; meanSeals: number;
   longestHomeSitSec: number; avgMinutes: number; msPerTick: number; maxWallSec: number;
+  /** Storm deaths (all seats, all games) after standing still ≥ STORM_IDLE_SEC s. */
+  stormIdleDeaths?: number;
   /** Kept for older readers: the same as `ladder` on 1v1-pro-vs-hard. */
   proVsHard: Share | null;
   /** 1v1 ladder scenarios: the higher tier's share of games (a game with no winner counts half). */
@@ -992,6 +1006,7 @@ export function summarize(scenario: Scenario, games: GameOut[]): ScenarioSummary
     medianFirstSealSec: median(seals), gamesWithSeal: seals.length,
     medianSeals: median(games.map((g) => g.preSdSeals ?? 0)), meanSeals: games.reduce((a, g) => a + (g.preSdSeals ?? 0), 0) / Math.max(1, games.length),
     longestHomeSitSec: Math.max(0, ...seats.map((x) => x.longestHomeIdle)),
+    stormIdleDeaths: seats.reduce((a, x) => a + (x.stormIdleDeaths ?? 0), 0),
     avgMinutes: games.reduce((a, g) => a + g.time, 0) / Math.max(1, games.length) / 60,
     msPerTick: games.reduce((a, g) => a + g.msPerTick, 0) / Math.max(1, games.length),
     maxWallSec: Math.max(0, ...games.map((g) => g.wallSec)),
@@ -1079,6 +1094,7 @@ export function markdown(sums: ScenarioSummary[], meta: Record<string, string>):
     '### Ship-check details',
     ...sums.flatMap((s) => s.shipCheck.checks.map((c) => `- ${s.scenario}: ${c.pass ? '✅' : '❌'} ${c.name} (${c.value})`)),
     '',
+    ...sums.map((s) => `${s.scenario}: storm deaths after standing still ≥ ${STORM_IDLE_SEC} s: ${s.stormIdleDeaths ?? '-'}`), '',
     '### Heals per game (all seats)',
     '| scenario | heals got | heals used | used mid-fight | low-hp deaths (≥3 s at ≤50) | deaths |',
     '|---|---|---|---|---|---|',

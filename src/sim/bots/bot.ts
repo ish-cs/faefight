@@ -301,6 +301,8 @@ type Ctx = {
   /** Node that bridge is laid from: home, or where I stand when I can't walk home (e.g. left on a dead rival's island). */
   bridgeFrom: number;
   centerReach: boolean;
+  /** bridgeTo leads onto the center island: it is the center, or (many-cluster maps) the next hop toward it (clusterHop). */
+  centerBound?: boolean;
   /** Someone is shooting at me or close to me right now. */
   danger: boolean;
   /**
@@ -1802,6 +1804,7 @@ export class Bot {
         (bridgeTo === null ? this.centerMinded : bridgeTo !== home.index && this.scaffoldsTo(home.index, C) <= this.scaffoldsTo(home.index, bridgeTo) + slack)) bridgeTo = C;
     // The storm ends on the center island: medium+ bots get a bridge there before it comes (anyone would, seeing the clock).
     if (C >= 0 && !centerReach && this.stormPrep(view)) bridgeTo = C;
+    const towardC = C >= 0 && bridgeTo === C;
     let bridgeFrom = !homeReach && stand.length && stand[0] !== bridgeTo ? stand[0] : home.index;
     // Many-cluster maps: a target across more than HOP_WATER m of open water (another cluster, the middle centre in the
     // storm) is reached a bridge at a time, from wherever I can walk to, onto the island that lands nearest it.
@@ -1818,8 +1821,9 @@ export class Bot {
       ? this.homeWayFrom(view, me, stand[0], home) : null;
     // Going home by bridge: it's the bridge goal's next lane (homeRun scores it).
     if (homeWay?.kind === 'bridge') bridgeTo = home.index;
+    const centerBound = bridgeTo !== null && homeWay?.kind !== 'bridge' && (towardC || bridgeTo === C);
     const ctxFrom = homeWay?.kind === 'bridge' ? stand[0] : bridgeFrom;
-    return { view, me, home, on, src, rival, rivalIsl, enemy, enemyDist, reach, hookFrom, hunt, homeReach, openDoors, bridgeTo, bridgeFrom: ctxFrom, centerReach, danger, homeWay };
+    return { view, me, home, on, src, rival, rivalIsl, enemy, enemyDist, reach, hookFrom, hunt, homeReach, openDoors, bridgeTo, bridgeFrom: ctxFrom, centerReach, centerBound, danger, homeWay };
   }
 
   /** My bunker sealed, or a doorway plugged with an enemy seen on my island in the last INTRUDER_SEC. */
@@ -2018,7 +2022,7 @@ export class Bot {
     return {
       rocket: wooden,
       // Bridging to the center before the storm: spares for decks that get shot out under me (one trip, not five).
-      scaffolds: this.scaffoldsNeeded(c) + (c.bridgeTo !== null && c.bridgeTo === this.nav.centerNode && this.stormPrep(c.view) ? STORM_SPARE_DECKS : 0),
+      scaffolds: this.scaffoldsNeeded(c) + (this.toCenter(c) && this.stormPrep(c.view) ? STORM_SPARE_DECKS : 0),
       // A full seal kit whenever there's someone to seal: their doors get reopened, the next rival has three.
       kit: c.rival ? Math.max(c.openDoors.length, MAP_DOORS) : 0,
       // A hard plug in my own doorway: only a charge gets through.
@@ -2592,7 +2596,7 @@ export class Bot {
         const need = this.scaffoldsNeeded(c);
         // Sealed (or being plugged) with no walk home: the bridge home is the way back, worth what getting home is.
         if (c.bridgeTo === home.index) return c.homeWay?.kind === 'bridge' ? this.homeRun(c) : 0;
-        const toRival = c.bridgeTo !== this.nav.centerNode && !this.allyIsland(view, c.bridgeTo);
+        const toRival = !this.toCenter(c) && !this.allyIsland(view, c.bridgeTo);
         if (toRival && need <= 1 && sealKit(me.inv) < c.openDoors.length) return 0;
         // Already out over the water laying it: lay what I carry before turning back (a walk home and out again
         // costs more than the decks; with fast placing a trip often ends a deck or two short).
@@ -3010,7 +3014,7 @@ export class Bot {
   /** Goals that take me out at a rival (capped while my own doorway is plugged: discipline.homeFirst). */
   private offence(g: Goal, c: Ctx): boolean {
     if (g === 'seal' || g === 'attack' || g === 'raid' || g === 'contest') return true;
-    return g === 'bridge' && c.bridgeTo !== null && c.bridgeTo !== this.nav.centerNode && c.bridgeTo !== c.home.index && !this.allyIsland(c.view, c.bridgeTo);
+    return g === 'bridge' && c.bridgeTo !== null && !this.toCenter(c) && c.bridgeTo !== c.home.index && !this.allyIsland(c.view, c.bridgeTo);
   }
 
   /** On an offensive plan: gun in hand and either the money for a few walls or enough time gone by. */
@@ -3321,7 +3325,7 @@ export class Bot {
   private doBridge(c: Ctx): Act {
     if (c.bridgeTo === null) return IDLE;
     const to = c.bridgeTo, now = c.view.now;
-    const toRival = to !== this.nav.centerNode && to !== c.home.index && !this.allyIsland(c.view, to);
+    const toRival = !this.toCenter(c) && to !== c.home.index && !this.allyIsland(c.view, to);
     // Main lane runs from my side (s grows toward them); the mirror lane (rivals only) is measured from their side.
     const mirror = toRival && this.alt.has(to) && c.bridgeFrom === c.home.index;
     const m = mirror ? this.mirrorFrontier(to) : null;
@@ -5214,7 +5218,7 @@ export class Bot {
       const pd = dist2D(p, ctr) + dist2D(p, me.pos) * 0.05;
       if (pd < bestD) { bestD = pd; best = p; }
     }
-    if ((bestD > want || this.needCenterBridge(c)) && c.bridgeTo !== null && c.bridgeTo === this.nav.centerNode) {
+    if ((bestD > want || this.needCenterBridge(c)) && this.toCenter(c)) {
       const have = me.inv.pieces.scaffold ?? 0, need = this.scaffoldsNeeded(c);
       const shop = this.shopSpot(c);
       // Stock up in one shop visit (the whole bridge, not a deck per trip) while still on land with a shop, and only
@@ -5280,7 +5284,7 @@ export class Bot {
    * can walk to, vault included) fall short: generators are off, so that bridge is a dead end.
    */
   private centerBridgeShort(c: Ctx): boolean {
-    if (this.P.drive.sdHold[this.difficulty] <= 0 || !c.view.suddenDeath || c.centerReach || c.bridgeTo === null || c.bridgeTo !== this.nav.centerNode) return false;
+    if (this.P.drive.sdHold[this.difficulty] <= 0 || !c.view.suddenDeath || c.centerReach || !this.toCenter(c)) return false;
     const have = c.me.inv.pieces.scaffold ?? 0;
     const buy = this.shopSpot(c) ? Math.floor(funds(c.me) / PIECES.scaffold.price) : 0;
     return have + buy < this.scaffoldsNeeded(c);
@@ -5306,6 +5310,15 @@ export class Bot {
     if (walk.dir) return { ...walk, sprint: true };
     // No walk there (and not there yet): not a hold spot.
     return dist2D(c.me.pos, lee) <= 2 ? { dir: null, face: v3(st.x, c.me.pos.y + 1.5, st.z) } : null;
+  }
+
+  /**
+   * The bridge I'm laying leads onto the center island: to it, or on a many-cluster map the next hop toward it (in the
+   * storm the middle centre is often more than one bridge away. 64-PRO yard games: outer-island PROs with the decks or
+   * the cash for them held their inward shore until the ring took them, every center-bridge check failing on the hop).
+   */
+  private toCenter(c: Ctx): boolean {
+    return c.centerBound ?? (c.bridgeTo !== null && c.bridgeTo === this.nav.centerNode);
   }
 
   /** Bridging to the center island ahead of the storm (medium+, from STORM_PREP_SEC before sudden death). */
