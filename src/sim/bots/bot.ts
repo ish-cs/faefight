@@ -5,7 +5,7 @@ import { eyePos, glintsAt, nearestOnPiece, throwSpeed } from '../combat';
 import { isFlammable, steerFromFire } from '../fire';
 import { friendly, trapCenter } from '../traps';
 import { turretCenter, turretMuzzle } from '../turrets';
-import type { Box, DockDef, Doorway, IslandLayout } from '../map';
+import { clusterOf, type Box, type DockDef, type Doorway, type IslandLayout } from '../map';
 import { overDock } from '../docks';
 import { isHomeOnly } from '../economy';
 import { NO_INPUT } from '../types';
@@ -280,6 +280,12 @@ type Ctx = {
   /** Someone is shooting at me or close to me right now. */
   danger: boolean;
 };
+
+/** Big maps: rivals weighed for a target are those whose island is within this (m), else the nearest BIG_RIVAL_K. */
+/** Many-cluster maps: open water a bot bridges across in one go (more: a hop at a time; bot.clusterHop). */
+const HOP_WATER = 100;
+const BIG_RIVAL_M = 260;
+const BIG_RIVAL_K = 4;
 
 export class Bot {
   readonly personality: Personality;
@@ -1354,7 +1360,17 @@ export class Bot {
     // Out on a deck: everything the island I walked out from reaches, I reach (not my home's view of the map: at the
     // end of a bridge from a rival's island that swaps my target with each step on and off the deck).
     const src = node >= 0 ? node : this.lastNode >= 0 ? this.lastNode : home;
-    const alive = view.others.filter((o) => !o.eliminated && o.island !== home);
+    let alive = view.others.filter((o) => !o.eliminated && o.island !== home);
+    // Big maps (more than 8 islands): only rivals whose island is within BIG_RIVAL_M (or I saw lately) are weighed,
+    // else the nearest BIG_RIVAL_K: scoring all 99 rivals scans ~200 bridge lanes per think.
+    // Many-cluster maps: rivals in my own cluster (or seen lately) first; once they are gone, the nearest elsewhere.
+    const mine = view.centers ? alive.filter((o) => clusterOf(view.map[o.island]) === clusterOf(view.map[home]) || this.mem.recent(o.id, now, WHEREABOUTS_SEC)) : [];
+    if (mine.length) alive = mine;
+    else if (view.map.length > 8) {
+      const d = (o: { island: number }) => dist2D(me.pos, view.map[o.island].center);
+      const near = alive.filter((o) => d(o) <= BIG_RIVAL_M || this.mem.recent(o.id, now, WHEREABOUTS_SEC));
+      alive = near.length ? near : [...alive].sort((a, b) => d(a) - d(b) || a.id - b.id).slice(0, BIG_RIVAL_K);
+    }
     const leaderKills = Math.max(0, ...view.others.map((o) => o.kills));
     return alive.map((o) => {
       const isl = view.map[o.island];
@@ -1716,7 +1732,13 @@ export class Bot {
         (bridgeTo === null ? this.centerMinded : bridgeTo !== home.index && this.scaffoldsTo(home.index, C) <= this.scaffoldsTo(home.index, bridgeTo) + slack)) bridgeTo = C;
     // The storm ends on the center island: medium+ bots get a bridge there before it comes (anyone would, seeing the clock).
     if (C >= 0 && !centerReach && this.stormPrep(view)) bridgeTo = C;
-    const bridgeFrom = !homeReach && stand.length && stand[0] !== bridgeTo ? stand[0] : home.index;
+    let bridgeFrom = !homeReach && stand.length && stand[0] !== bridgeTo ? stand[0] : home.index;
+    // Many-cluster maps: a target across more than HOP_WATER m of open water (another cluster, the middle centre in the
+    // storm) is reached a bridge at a time, from wherever I can walk to, onto the island that lands nearest it.
+    if (bridgeTo !== null && view.centers) {
+      const h = this.clusterHop(stand.length ? stand : [src], bridgeFrom, bridgeTo);
+      if (h) { bridgeFrom = h.from; bridgeTo = h.to; }
+    }
     // Nothing to bridge when it would start where it ends (e.g. hunting someone seen on my own island while I'm off
     // it with no ground under me: ffa8-mixed seed 5 crashed in nav.lane).
     if (bridgeTo === bridgeFrom) bridgeTo = null;
@@ -2118,6 +2140,8 @@ export class Bot {
     const map = c.view.map, home = c.home.index;
     for (const o of c.view.others) {
       if (o.eliminated) continue;
+      // Big maps: no bridge reaches me from across more than HOP_WATER m of open water (99 frontier scans a think).
+      if (map.length > 8 && dist2D(map[o.island].center, map[home].center) - map[o.island].radius - map[home].radius > HOP_WATER) continue;
       const l = lane(map, o.island, home);
       if (!this.nav.frontier(l).complete) continue;
       let best: PieceState | null = null, bestS = -Infinity;
@@ -2900,6 +2924,30 @@ export class Bot {
     // Cut off here: wait at the gold station (it pays as it fills) rather than standing about.
     if (cv.gold < 1 && !supplyFirst && this.strandedSince === null) { this.nextScoreAt = c.view.now; return IDLE; }
     return this.goTo(supplyFirst ? cv.island.supplyGen : cv.island.goldGen, 1.6);
+  }
+
+  /** clusterHop's walkable set and the next bridge (from, to) toward a far node, or null when it is in reach. */
+  private clusterHop(starts: number[], from: number, target: number): { from: number; to: number } | null {
+    const N = this.nav.nodes, gap = (a: number, b: number) => dist2D(N[a].center, N[b].center) - N[a].radius - N[b].radius;
+    if (gap(from, target) <= HOP_WATER) return null;
+    const seen = new Set<number>(starts), queue = [...starts];
+    while (queue.length) {
+      const u = queue.shift()!;
+      for (let v = 0; v < N.length; v++) if (!seen.has(v) && gap(u, v) <= HOP_WATER && this.nav.bridge(u, v)) { seen.add(v); queue.push(v); }
+    }
+    if (seen.has(target)) return null;
+    const toT = (n: number) => dist2D(N[n].center, N[target].center);
+    let here = Infinity;
+    for (const r of seen) here = Math.min(here, toT(r));
+    let best: { from: number; to: number } | null = null, bestCost = here;
+    for (const f of seen) for (let t = 0; t < N.length; t++) {
+      if (seen.has(t)) continue;
+      const g = gap(f, t);
+      if (g > HOP_WATER) continue;
+      const cost = toT(t) + g;
+      if (cost < bestCost) { bestCost = cost; best = { from: f, to: t }; }
+    }
+    return best;
   }
 
   private doBridge(c: Ctx): Act {

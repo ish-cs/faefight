@@ -137,7 +137,7 @@ type Internals = {
   winded: boolean; centerMinded: boolean; view?: BotView; burstN: number; burstRestUntil: number;
   grid: unknown; lastScores: { goal: string; score: number }[];
   aim: { target: number; seenAt: number; lastSeen: number; err: Angles; p: AimProfile };
-  nav: { cache: Map<string, unknown>; planned: Planned; bridges: Map<number, unknown>; centerNode: number; nodeAt(p: Vec3): number; routeTo(p: Vec3): Vec3 | null };
+  nav: { readonly cache: Map<string, unknown>; planned: Planned; readonly bridges: Map<number, unknown>; freshAfter: number; privateBridgesAt: number; centerNode: number; nodeAt(p: Vec3): number; routeTo(p: Vec3): Vec3 | null };
   mem: Pick<Memory, 'seen' | 'diedAt' | 'lastHurtAt' | 'lastHurtBy' | 'recent'> & { grudge: Map<number, number> };
   intruder(c: Ctx): Sighting | null; nearestLoot(c: Ctx): Vec3 | null; raidIsland(c: Ctx): IslandLayout | null;
   incomingDeck(c: Ctx): PieceState | null; plan(c: Ctx): { items: ShopItem[]; covered: boolean; spent: number };
@@ -165,10 +165,18 @@ const inside = (b: Bot) => b as unknown as Internals;
 /** Run fn with the navigator's caches (and the bunker grid) restored afterwards: introspection leaves no trace. */
 function sandbox<T>(I: Internals, fn: () => T): T {
   const nav = I.nav;
-  const cache = new Map(nav.cache), bridges = new Map(nav.bridges), grid = I.grid;
+  // The caches can be shared by every bot (big maps: view.navShare), so they're put back in place, not swapped.
+  const cacheM = nav.cache, bridgesM = nav.bridges;
+  const cache = new Map(cacheM), bridges = new Map(bridgesM), grid = I.grid;
+  const fresh = nav.freshAfter, privAt = nav.privateBridgesAt;
   const planned = nav.planned ? { ...nav.planned, pts: nav.planned.pts.slice() } : null;
+  const refill = <K, V>(m: Map<K, V>, from: Map<K, V>) => { m.clear(); for (const [k, v] of from) m.set(k, v); };
   try { return fn(); } finally {
-    nav.cache = cache; nav.bridges = bridges; nav.planned = planned; I.grid = grid;
+    nav.freshAfter = fresh; nav.privateBridgesAt = privAt;
+    refill(nav.cache, cache); refill(nav.bridges, bridges);
+    if (nav.cache !== cacheM) refill(cacheM, cache);
+    if (nav.bridges !== bridgesM) refill(bridgesM, bridges);
+    nav.planned = planned; I.grid = grid;
   }
 }
 

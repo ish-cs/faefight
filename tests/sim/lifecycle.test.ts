@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from 'vitest';
-import { killPlayer, newMatchState, tickLifecycle, type MatchStateCore } from '../../src/sim/lifecycle';
+import { enterSuddenDeath, killPlayer, newMatchState, tickLifecycle, type MatchStateCore } from '../../src/sim/lifecycle';
 import { Physics } from '../../src/sim/physics';
 import { buildMap, type IslandLayout } from '../../src/sim/map';
 import { newPlayer } from '../../src/sim/player';
@@ -370,5 +370,22 @@ describe('anti spawn-camping', () => {
     killPlayer(s, physics, 2, 0, false);
     run(0, LIFECYCLE.respawnSec + 1);
     expect(b.invulnUntil).toBeLessThanOrEqual(LIFECYCLE.respawnSec + 15 + 0.1);
+  });
+});
+
+describe('sudden death with the storm already running (cluster maps)', () => {
+  test('keeps the running storm and restarts its damage ramp at sudden death; an ordinary one starts a fresh storm', () => {
+    const s = newMatchState(map);
+    expect(enterSuddenDeath(s, map, 480, 480).type).toBe('suddenDeath');
+    expect(s.storm!.startAt).toBe(480);
+    expect(s.storm!.sdAt).toBeUndefined(); // ≤10 players: the storm starts at sudden death, as on main
+
+    const c = newMatchState(map);
+    tickLifecycle(c, null as never, map, 420, DT, 900, 420); // the storm starts at 420 with respawns on
+    const st = c.storm!;
+    expect(st.startAt).toBe(420);
+    enterSuddenDeath(c, map, 800, 800);
+    expect(c.storm).toBe(st);
+    expect(st.sdAt).toBe(800);
   });
 });

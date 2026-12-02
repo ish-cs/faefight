@@ -1,5 +1,5 @@
 import { PIECES, PLAYER } from '../../sim/constants';
-import { bunkerWallBoxes, COSMETIC, harborCraneBoxes, type Box, type CosmeticDef, type CosmeticKind, type MapDef } from '../../sim/map';
+import { bunkerWallBoxes, COSMETIC, harborCraneBoxes, mapCenters, type Box, type CosmeticDef, type CosmeticKind, type MapDef } from '../../sim/map';
 import { PROP_HALF } from '../../sim/physics';
 import type { PieceState, PlayerState, Vec3 } from '../../sim/types';
 import { rotateY, v3 } from '../../sim/vec';
@@ -116,8 +116,8 @@ export class SurfaceMap {
       const l = rotateY(v3(dx, 0, dz), -isl.bunker.facingYaw);
       return { surface: harborGround(l.x, l.z), y: isl.groundY };
     }
-    const c = this.def.center;
-    if (Math.hypot(x - c.center.x, z - c.center.z) <= c.radius) return { surface: this.def.template === 'harbor' ? 'concrete' : 'asphalt', y: c.groundY };
+    for (const c of mapCenters(this.def))
+      if (Math.hypot(x - c.center.x, z - c.center.z) <= c.radius) return { surface: this.def.template === 'harbor' ? 'concrete' : 'asphalt', y: c.groundY };
     return null;
   }
 

@@ -6,6 +6,8 @@ import { lootItems, lootLabel, type LootItem } from './lootLook';
 import { pieceGeometry } from './world';
 
 /** Loot on the ground: each bag shows its items (gun / piece models, else icon billboards), spinning and bobbing over a soft glow; a label with names and counts within LABEL_M or when aimed at. */
+const TAN_35 = Math.tan(THREE.MathUtils.degToRad(35));
+const FAR_HYST = 20;
 export const LOOT_VIEW = { labelM: 8, aimM: 40, aimRadius: 0.7, spin: 1.2, bob: 0.06, maxModels: 3, maxLabels: 6 };
 
 const GROUP_COLOR: Record<string, string> = { gun: '#ffd166', piece: '#8fc7ff', explosive: '#ff8a65', medkit: '#7ee2a8', potion: '#6cc2ff', upgrade: '#c9a7ff' };
@@ -141,6 +143,13 @@ export class LootView {
   /** Debug/e2e: ids whose label shows, and what each bag displays. */
   readonly shown = new Set<number>();
 
+  /**
+   * Many-cluster maps: a bag farther than this from the camera (m; stretched by zoom like the far-player stand-ins)
+   * is a pixel or two, yet each is up to ~10 draws (glow + 3 gun models × 3 meshes): hidden, back inside farM - 20 m.
+   * At 100 players dead bags pile up all over the map. Infinity (≤10 islands) = always drawn.
+   */
+  farM = Infinity;
+
   constructor(private scene: THREE.Scene) {}
 
   sync(loot: LootBag[]) {
@@ -162,7 +171,15 @@ export class LootView {
   frame(dt: number, t: number, viewer: Vec3 | null, cam: THREE.Camera) {
     cam.getWorldDirection(this.dir);
     const near: [number, BagView, number][] = [];
+    const fov = (cam as THREE.PerspectiveCamera).isPerspectiveCamera ? (cam as THREE.PerspectiveCamera).fov : 70;
+    const zoom = Math.tan(THREE.MathUtils.degToRad(fov) / 2) / TAN_35, far2 = this.farM < Infinity;
     for (const [id, b] of this.bags) {
+      if (far2) {
+        const dc = Math.hypot(b.pos.x - cam.position.x, b.pos.y - cam.position.y, b.pos.z - cam.position.z) * zoom;
+        const hide = b.group.visible ? dc > this.farM : dc > this.farM - FAR_HYST;
+        if (hide === b.group.visible) b.group.visible = !hide;
+        if (hide) continue;
+      }
       b.spin.rotation.y += LOOT_VIEW.spin * dt;
       b.spin.position.y = 0.45 + Math.sin(t * 2 + b.phase) * LOOT_VIEW.bob;
       const p = b.pos;

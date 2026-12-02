@@ -163,6 +163,7 @@ body.title-scene .menu::after { background: var(--noise), radial-gradient(120% 9
   .menu .home-online .online-row .btn { width: 100%; }
   .menu .home-panel .qol-seg { flex-wrap: wrap; }
   .menu .home-panel .qol-seg > span { width: auto; }
+  .menu .home-panel .qol-seg .seg { flex-wrap: wrap; max-width: 100%; } /* 11 bot stops (1–7, 15…99) don't fit one row at phone width */
   .home-modes .practice-play .btn { flex: 1; }
 }
 

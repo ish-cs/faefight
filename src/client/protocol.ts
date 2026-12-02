@@ -71,7 +71,8 @@ export type ToWorker =
 export type FromWorker =
   /** islands[id - 1] = island index of player id; humanId 0 / humanIsland -1 = no local player. */
   | { type: 'map'; map: MapDef; humanId: number; humanIsland: number; islands: number[] }
-  | { type: 'snapshot'; snap: Snapshot }
+  /** samePieces: the piece list was left out (unchanged since the last snapshot; samePieces.ts). */
+  | { type: 'snapshot'; snap: Snapshot; samePieces?: true }
   /** Brain digests of the watched bots (brainWatch), BRAIN_HZ. */
   | { type: 'brains'; digests: BrainDigest[] }
   | { type: 'preview'; playerId: number; result: Placement; key: number }

@@ -38,7 +38,19 @@ export type FeedLine = { t: number; killer: number | null; victim: number };
  * Everything a bot may know when deciding its next input. Built by Match each tick.
  * `enemies` holds only enemies the bot can currently see (alive, line of sight from its eye).
  */
+/**
+ * Big maps: bridge scans every bot's Nav shares (they depend only on the lane and the world, not on who asks), kept
+ * by the Match so checkpoints carry it. `bridges` is this tick's (tick = the Match's tickNo).
+ */
+export type NavShare = {
+  tick: number;
+  frontiers: Map<string, { at: number; f: { s: number; complete: boolean } }>;
+  bridges: Map<number, { from: number; to: number; origin: Vec3; dir: Vec3; length: number } | null>;
+};
+
 export type BotView = {
+  /** Big maps: the shared bridge-scan cache (absent ≤8 players: each bot scans for itself, as before). */
+  navShare?: NavShare;
   now: number;
   /** Smoke clouds hanging now (public: anyone sees them; utility.ts). Absent when none. */
   smokes?: SmokeCloud[];
@@ -60,6 +72,8 @@ export type BotView = {
   map: IslandLayout[];
   /** Neutral center island and what its bonus stations hold (absent in hand-made test views). */
   center?: { island: CenterIsland; gold: number; bags: number; steel: number };
+  /** Many-cluster maps: every centre island (MapDef.centers); `center` is my own cluster's. Walk graph nodes. */
+  centers?: CenterIsland[];
   /** Built-in indestructible cover (obstacles for walking). */
   statics?: StaticBox[];
   pieces: PieceState[];

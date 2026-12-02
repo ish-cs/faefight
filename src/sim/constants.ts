@@ -330,7 +330,21 @@ export const LIFECYCLE = {
 export const STORM = {
   startPad: 12,
   shrinkSec: 180,
+  /** Big maps (>8 players): the ring never closes faster than this (m/s; about a jog), so shrinking takes longer. */
+  maxSpeed: 3,
+  /** Many-cluster maps: after the cluster phase the one ring closes at most this fast (m/s), across water and all. */
+  clusterSpeed: 2,
+  /** Many-cluster maps: each cluster's circle closes to this far past its farthest island centre in the cluster phase (shrinkSec). */
+  zoneIslandPad: 4,
+  /** Many-cluster maps: the storm starts at this match time (s) by default, with respawns still on... */
+  clusterStormAt: 420,
+  /** ...and never earlier than this when the player picked a sudden death time. */
+  clusterStormMin: 180,
+  /** ...and sudden death comes when the merge ring is this fraction of the way closed. */
+  clusterSdAt: 0.6,
   finalRadius: 12,
+  /** Big maps: the final circle holds at most this much of the centre island's land (an 8-player centre's). */
+  bigFinalLand: 14,
   /** The final circle covers the centre island's land plus this margin. */
   finalPad: 4,
   dps0: 2,

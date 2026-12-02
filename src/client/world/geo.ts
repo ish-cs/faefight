@@ -228,6 +228,25 @@ export class StaticBatch {
     return out;
   }
 
+  /**
+   * Many-cluster maps: every bin (material × shadow flags) whose average weight per batch in `from` is under
+   * `minTris` moves into `to`, so light materials stay one map-wide draw instead of one draw per cluster.
+   * Returns how many bins moved.
+   */
+  static poolLight(from: StaticBatch[], to: StaticBatch, minTris: number): number {
+    let moved = 0;
+    for (const k of new Set(from.flatMap((b) => [...b.bins.keys()]))) {
+      const bins = from.map((b) => b.bins.get(k)).filter((b): b is Bin => !!b);
+      if (bins.reduce((a, b) => a + trisOf(b.parts), 0) / from.length >= minTris) continue;
+      let dst = to.bins.get(k);
+      if (!dst) to.bins.set(k, (dst = { ...bins[0], parts: [] }));
+      for (const b of bins) dst.parts.push(...b.parts);
+      for (const b of from) b.bins.delete(k);
+      moved++;
+    }
+    return moved;
+  }
+
   /** Merged geometry per material without creating meshes (instanced props build their own). */
   take(): { material: THREE.Material; geometry: THREE.BufferGeometry; cast: boolean; receive: boolean }[] {
     const out = [...this.bins.values()].map((b) => ({ material: b.material, geometry: merge(b.parts.map(flatOf)), cast: b.cast, receive: b.receive }));

@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { float, luminance, mix, normalMap, positionWorld, smoothstep, texture, uv, vec2 } from 'three/tsl';
 import { CENTER } from '../../sim/constants';
-import type { MapDef } from '../../sim/map';
+import { mapCenters, type MapDef } from '../../sim/map';
 import { CENTER_PROP_HALF, centerPropYaw } from '../../sim/physics';
 import { mat, StaticBatch } from './geo';
 import { goldGenProp, potionProp, supplyProp } from './mapProps';
@@ -46,6 +46,21 @@ export function paintedTopMaterial(name: string, painted: THREE.Texture, set: Pb
   m.roughnessNode = mix(rough, float(0.5), damp).clamp(0.05, 1);
   m.metalnessNode = float(0);
   return applyWet(m, { puddles: true });
+}
+
+/**
+ * The map as each centre island's builders see it: `center` = centre k, and its statics / props / hazards carry
+ * island -1 (the other centres' are left out). One-centre maps (≤ 10 players): [def] itself, unchanged.
+ */
+export function centerDefs(def: MapDef): MapDef[] {
+  const cs = mapCenters(def);
+  if (cs.length === 1) return [def];
+  const recode = <T extends { island: number }>(xs: T[], k: number): T[] =>
+    xs.filter((x) => x.island >= 0 || x.island === -1 - k).map((x) => (x.island === -1 - k ? { ...x, island: -1 } : x));
+  return cs.map((c, k) => ({
+    ...def, center: c, statics: recode(def.statics, k),
+    ...(def.props ? { props: recode(def.props, k) } : {}), hazards: recode(def.hazards, k),
+  }));
 }
 
 /**

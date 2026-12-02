@@ -68,7 +68,7 @@ describe('prefs', () => {
     expect(sanitizePrefs({ shopTab: 'potions', lastLoadout: [{ item: 'wood', n: 0 }, { item: 3, n: 1 }, { item: 'ammo', n: 2 }] })).toMatchObject({ shopTab: null, lastLoadout: [{ item: 'ammo', n: 2 }] });
     savePrefs({ seats: [{ kind: 'bot', difficulty: 'hard' }, { kind: 'open' }], lastBuy: 'steel' }, kv);
     expect(loadPrefs(kv)).toMatchObject({ difficulty: 'pro', bots: 4, seats: [{ kind: 'bot', difficulty: 'hard' }, { kind: 'open' }], lastBuy: 'steel' });
-    expect(sanitizePrefs({ difficulty: 'godlike', bots: 99, seats: [{ kind: 'human' }] })).toMatchObject({ difficulty: 'medium', bots: 7, seats: null });
+    expect(sanitizePrefs({ difficulty: 'godlike', bots: 120, seats: [{ kind: 'human' }] })).toMatchObject({ difficulty: 'medium', bots: 99, seats: null });
   });
   test('lobby seats → prefs (friends remembered as open seats)', () => {
     expect(seatPrefsOf([

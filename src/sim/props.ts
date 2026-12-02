@@ -62,6 +62,8 @@ export type PropSimSave = {
 
 /** Canonical rebuild cadence (sim ticks): bounds a checkpoint's step log. */
 export const PROP_CANON_TICKS = 15;
+/** Big maps (more than BIG_PROPS props: 16+ islands): a rebuild is ~1400 bodies and every island's colliders, so less often. */
+const BIG_PROPS = 200, BIG_CANON_TICKS = 60;
 /** Zero-gravity, held-still steps that let a rebuilt world find its contact pairs. */
 const PRIME_STEPS = 12;
 
@@ -71,11 +73,28 @@ type Live = {
   rest: { pos: Vec3; rot: Quat };
   /** Sim time it was last awake (moving), and when it went into the water (null = dry). */
   lastActive: number;
+  /** Where this prop last sat clear of every bunker and zone (the check is pure in the position, so skipped there). */
+  clearAt?: Vec3;
   wetSince: number | null;
 };
 
 const BLAST_R: Record<string, number> = { grenade: GRENADE.radius, charge: CHARGE.radius + 1, rocket: ROCKET.radius };
 const SETTLE_STEPS = 90;
+
+/**
+ * The query world's static colliders as reusable descs (a rebuild creates ~5000 on big maps: from cached descs it is
+ * ~2x faster). Per Physics; rebuilt when a pier section breaks (the only static that goes away; barriers are never in).
+ * Same descs in the same order as a fresh forEachStaticCollider, so the world built is the same.
+ */
+const staticCache = new WeakMap<Physics, { docks: number; descs: RAPIER.ColliderDesc[] }>();
+function staticDescs(physics: Physics): RAPIER.ColliderDesc[] {
+  const hit = staticCache.get(physics);
+  if (hit && hit.docks === physics.dockCount) return hit.descs;
+  const descs: RAPIER.ColliderDesc[] = [];
+  physics.forEachStaticCollider((shape, pos, rot) => descs.push(new RAPIER.ColliderDesc(shape).setTranslation(pos.x, pos.y, pos.z).setRotation(rot)));
+  staticCache.set(physics, { docks: physics.dockCount, descs });
+  return descs;
+}
 
 /**
  * The props' dynamics world: the same static colliders as the query world (copied from Physics), placed pieces,
@@ -91,10 +110,10 @@ export class PropSim {
   private canon!: Canon;
   private log: Step[] = [];
 
-  constructor(private readonly physics: Physics, private readonly islands: IslandLayout[], center: CenterIsland, spawns: PropSpawn[], dt: number) {
+  constructor(private readonly physics: Physics, private readonly islands: IslandLayout[], center: CenterIsland, spawns: PropSpawn[], dt: number, centers?: CenterIsland[]) {
     this.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
     this.world.timestep = dt;
-    this.zones = propZones({ islands, center });
+    this.zones = propZones({ islands, center, centers });
     physics.forEachStaticCollider((shape, pos, rot) => {
       this.world.createCollider(new RAPIER.ColliderDesc(shape).setTranslation(pos.x, pos.y, pos.z).setRotation(rot));
     });
@@ -190,13 +209,11 @@ export class PropSim {
   }
 
   private rebuild(c: Canon) {
-    const dt = this.world.timestep;
+    const dt = this.world.timestep, big = this.live.length > BIG_PROPS;
     this.world.free();
     const world = this.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
     world.timestep = dt;
-    this.physics.forEachStaticCollider((shape, pos, rot) => {
-      world.createCollider(new RAPIER.ColliderDesc(shape).setTranslation(pos.x, pos.y, pos.z).setRotation(rot));
-    });
+    for (const d of staticDescs(this.physics)) world.createCollider(d);
     this.pieceCols = new Map();
     for (const ps of c.pieces) this.pieceCols.set(ps.id, world.createCollider(pieceDesc(ps)));
     this.byHandle = new Map();
@@ -206,7 +223,7 @@ export class PropSim {
       const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic()
         .setTranslation(b[0], b[1], b[2]).setRotation({ x: b[3], y: b[4], z: b[5], w: b[6] })
         .setLinvel(b[7], b[8], b[9]).setAngvel({ x: b[10], y: b[11], z: b[12] })
-        .setLinearDamping(0.05).setAngularDamping(0.3).setCcdEnabled(true));
+        .setLinearDamping(0.05).setAngularDamping(0.3).setCcdEnabled(true).setSleeping(big && !!b[13]));
       const col = world.createCollider(propColliderDesc(l.spawn.kind).setMass(k.mass).setFriction(0.7).setRestitution(0.1), body);
       l.body = body;
       l.lastActive = c.meta[i * 2];
@@ -215,11 +232,14 @@ export class PropSim {
     });
     // Prime the fresh world's broad/narrow phase (a new world finds its contact pairs only during steps): step it with
     // no gravity and every body held still, then put velocities and sleep back. Same in the original and a restore.
+    // Big maps: most of ~1400 props sleep; they are built asleep and left out (waking them all made a rebuild ~130 ms).
+    // A sleeping prop finds its contacts on the step it wakes, the same in the original and a restore.
     world.gravity = { x: 0, y: 0, z: 0 };
-    for (const l of this.live) { l.body.wakeUp(); l.body.setLinvel({ x: 0, y: 0, z: 0 }, false); l.body.setAngvel({ x: 0, y: 0, z: 0 }, false); }
+    const prime = big ? this.live.filter((_, i) => !c.bodies[i * 14 + 13]) : this.live;
+    for (const l of prime) { l.body.wakeUp(); l.body.setLinvel({ x: 0, y: 0, z: 0 }, false); l.body.setAngvel({ x: 0, y: 0, z: 0 }, false); }
     for (let k = 0; k < PRIME_STEPS; k++) {
       stepWorld(world);
-      for (const l of this.live) { l.body.setLinvel({ x: 0, y: 0, z: 0 }, false); l.body.setAngvel({ x: 0, y: 0, z: 0 }, false); }
+      for (const l of prime) { l.body.setLinvel({ x: 0, y: 0, z: 0 }, false); l.body.setAngvel({ x: 0, y: 0, z: 0 }, false); }
     }
     world.gravity = { x: 0, y: -9.81, z: 0 };
     this.live.forEach((l, i) => {
@@ -303,7 +323,8 @@ export class PropSim {
       if (src) addPieces.push(shapeOf(id, src));
     }
     this.run({ now, waterY, players: new Float64Array(pl), pushes: this.physics.takePushes(), blasts, shots, addPieces, delPieces });
-    if (this.log.length >= PROP_CANON_TICKS) this.canonicalize();
+    // (From the prop count, not a field: a checkpoint restore builds a PropSim without the constructor.)
+    if (this.log.length >= (this.live.length > BIG_PROPS ? BIG_CANON_TICKS : PROP_CANON_TICKS)) this.canonicalize();
   }
 
   /** Apply one recorded step (live ticks and checkpoint restores go through here alike). */
@@ -324,13 +345,14 @@ export class PropSim {
       if (!l.body.isSleeping()) l.lastActive = now;
       const t = l.body.translation();
       const pos = v3(t.x, t.y, t.z);
-      const nearSpawn = alive.some((p) => dist2D(p, l.rest.pos) < 1.3 && Math.abs(p.y - l.rest.pos.y) < 2);
-      const misplaced = inBunkerArea(this.islands, pos) || this.inZone(l, pos);
+      const c = l.clearAt;
+      const misplaced = c !== undefined && c.x === pos.x && c.y === pos.y && c.z === pos.z ? false : inBunkerArea(this.islands, pos) || this.inZone(l, pos);
+      if (!misplaced) l.clearAt = pos;
       const lost = t.y < waterY - 4 || t.y < -30 || (l.wetSince !== null && now - l.wetSince > PROPS.wetRespawnSec);
       const idle = this.displaced(l) && now - l.lastActive > PROPS.idleRespawnSec
         && !alive.some((p) => dist2D(p, pos) < PROPS.idleClearM || dist2D(p, l.rest.pos) < PROPS.idleClearM);
       const spawnDry = l.rest.pos.y - PROP_KINDS[l.spawn.kind].ext.y > waterY + 0.1;
-      if ((misplaced || lost || idle) && !nearSpawn && spawnDry) this.respawn(l);
+      if ((misplaced || lost || idle) && spawnDry && !alive.some((p) => dist2D(p, l.rest.pos) < 1.3 && Math.abs(p.y - l.rest.pos.y) < 2)) this.respawn(l);
       else if (misplaced) this.eject(l, pos);
       this.mirror(l);
     }

@@ -225,11 +225,11 @@ export class SoundDirector {
   saver = false;
 
   /** A new match (also a rematch): forget the previous match's snapshot so nothing is diffed across them. */
-  setMap(map: IslandLayout[], humanId: number, docks: readonly DockDef[] = [], statics: readonly Box[] = [], center?: { center: Vec3; radius: number; groundY: number }) {
+  setMap(map: IslandLayout[], humanId: number, docks: readonly DockDef[] = [], statics: readonly Box[] = [], center?: { center: Vec3; radius: number; groundY: number } | { center: Vec3; radius: number; groundY: number }[]) {
     this.map = map;
     this.docks = docks;
     this.walls = staticWalls(statics, map);
-    this.ground = center ? [...map, center] : map;
+    this.ground = Array.isArray(center) ? [...map, ...center] : center ? [...map, center] : map;
     this.probeAt.x = Infinity;
     this.humanId = humanId;
     this.prev = null;

@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import type { MapDef } from '../../sim/map';
+import { mapCenters, type MapDef } from '../../sim/map';
 import type { FirePatch, HazardNet, MatchEvent, PieceState, PlayerState, Snapshot } from '../../sim/types';
 import { FireFx } from './fireFx';
 import { markStaticUniforms } from './refreshSkip';
@@ -21,7 +21,8 @@ import { Grass } from './grass';
 import { buildGroundAO } from './groundAO';
 import { perfOff } from './perfFlags';
 import { Scatter } from './scatter';
-import { backdropFrame, buildIslandsSteps, islandMask } from './islands';
+import { backdropFrame, buildIslandsSteps, detailIslandSet, islandMask } from './islands';
+import type { ClusterLod } from './clusterLod';
 import { runSteps, runStepsAsync } from './steps';
 import { PieceFx } from './pieceFx';
 import { PieceLayer } from './pieces';
@@ -33,6 +34,8 @@ import { lods, releaseLods } from './lod';
 import { STRESS, stressOffsets } from './stress';
 import { buildWater, type Ocean } from './water';
 
+/** Many-cluster maps: building pieces are instanced per grid cell of this size (m) so whole cells cull (pieces.ts). */
+const PIECE_CELL_M = 128;
 /** ?bundle=1: the static render bundle on every preset, ultra on mains too (A/B; world.applyBundle) */
 const FORCE_BUNDLE = typeof location !== 'undefined' && /[?&]bundle=1\b/.test(location.search);
 
@@ -104,6 +107,11 @@ export class World {
   }
 
   /** setMap spread over tasks (~30 ms each), so a 1.5 s build (6 s on a throttled CPU) doesn't freeze the page. */
+  /** Island the local player starts on: on a big ring map only it and its neighbours get full decoration. */
+  detailFocus = 0;
+  /** Many-cluster maps: swaps far clusters' static detail for stand-ins (clusterLod.ts); null otherwise. */
+  clusterLod: ClusterLod | null = null;
+
   setMapAsync(def: MapDef, teamColors: number[], onStep?: () => void): Promise<void> {
     return runStepsAsync(this.setMapSteps(def, teamColors), 30, onStep);
   }
@@ -118,11 +126,13 @@ export class World {
     const q = typeof location !== 'undefined' ? location.search : '';
     const noProps = q.includes('noprops');
     // finer A/B switches: ?noclusters / ?nogameprops / ?nodebris drop one layer each
-    const noClusters = noProps || q.includes('noclusters'), noGameProps = noProps || q.includes('nogameprops'), noDebris = noProps || q.includes('nodebris');
+    const detail = detailIslandSet(def.islands.length, this.detailFocus, def.islands);
+    // big ring maps: no physics debris (10k+ bodies for 100 islands; decoration only)
+    const noClusters = noProps || q.includes('noclusters'), noGameProps = noProps || q.includes('nogameprops'), noDebris = noProps || q.includes('nodebris') || detail !== null;
     lampSpots.length = 0; // the harbor street lamps below register their light pools
     yield;
     // islands, props and scatter join the scene together once all three are built (nothing half-built is drawn)
-    const { root, collidables } = yield* buildIslandsSteps(def, teamColors, this.scatter, noClusters ? undefined : this.props);
+    const { root, collidables, clusterLod } = yield* buildIslandsSteps(def, teamColors, this.scatter, noClusters ? undefined : this.props, detail);
     this.props.build();
     yield;
     this.scatter.build();
@@ -131,6 +141,8 @@ export class World {
     this.scene.add(this.scatter.root);
     this.scene.add(root);
     this.islands = root;
+    this.clusterLod = clusterLod ?? null;
+    this.pieces.setCell(clusterLod ? PIECE_CELL_M : 0); // many-cluster maps: pieces per grid cell (culled per cell)
     this.bundleOn = true;
     this.islandHulls = collidables;
     this.collidables.push(...collidables);
@@ -153,18 +165,20 @@ export class World {
     yield;
     this.sky.setInteriors(map);
     // grass follows the harbor surface mask (sand/grass beds); the Container Yard is bare asphalt
-    if (def.template === 'harbor') this.grass.build(map, (isl) => backdropFrame(isl, map.length), islandMask);
+    // many-cluster maps have no backdrop quays (islands.ts)
+    const backdropOf = (isl: (typeof map)[number]) => (def.centers ? null : backdropFrame(isl, map.length));
+    if (def.template === 'harbor') this.grass.build(detail ? map.filter((i) => detail.has(i.index)) : map, backdropOf, islandMask);
     this.scene.add(this.grass.root);
     yield;
     this.boats = new Boats(map);
-    this.gulls = new Gulls(map, gullPerches(map, (isl) => backdropFrame(isl, map.length)));
+    this.gulls = new Gulls(map, gullPerches(map, backdropOf));
     this.scene.add(this.boats.root, this.gulls.mesh);
-    const perches = gullPerches(map, (isl) => backdropFrame(isl, map.length)).filter((p) => !p.roof).map((p) => ({ x: p.p.x, y: p.p.y, z: p.p.z, yaw: p.yaw }));
+    const perches = gullPerches(map, backdropOf).filter((p) => !p.roof).map((p) => ({ x: p.p.x, y: p.p.y, z: p.p.z, yaw: p.yaw }));
     this.critters = new Critters(def, perches);
     this.critters.onSound = (s) => this.onCritterSound?.(s);
     this.scene.add(this.critters.root);
     yield;
-    setBuiltInPotionStalls([def.center.potionShop]); // center.ts draws this seller; PotionSellers must not double it
+    setBuiltInPotionStalls(mapCenters(def).map((c) => c.potionShop)); // center.ts draws this seller; PotionSellers must not double it
     // debug stress scene: visual-only shifted copies with ids the sim never uses
     const cos = STRESS > 1 ? stressOffsets().flatMap(([ox, oz], k) => def.cosmetics.map((c) => k === 0 ? c : { ...c, id: 1e6 * k + c.id, pos: { ...c.pos, x: c.pos.x + ox, z: c.pos.z + oz } })) : def.cosmetics;
     this.cosmetics = new CosmeticLayer(cos);
@@ -212,6 +226,8 @@ export class World {
       this.islands.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
       this.islands.removeFromParent();
       this.islands = null;
+      this.clusterLod = null;
+      this.pieces.setCell(0);
       this.islandHulls = [];
     }
     if (this.water) { this.water.mesh.geometry.dispose(); this.water.mesh.removeFromParent(); this.water = null; this.waterEnv = null; }
@@ -267,15 +283,25 @@ export class World {
   hazardEvent(e: MatchEvent) { this.hazards?.onEvent(e, this.pieceFx.particles); }
 
   syncPieces(pieces: PieceState[], fires?: FirePatch[]) {
-    this.pieces.sync(pieces);
-    this.pieceFx.sync(pieces);
-    this.debris.syncPieces(pieces);
+    // The very same list as last time (the worker left an unchanged list out: client/samePieces.ts): the piece-keyed
+    // layers have nothing to do; fires and the camera-relative water wakes still update.
+    const same = pieces === this.lastPieces;
+    this.lastPieces = pieces;
+    if (!same) {
+      this.pieces.sync(pieces);
+      this.pieceFx.sync(pieces);
+      this.debris.syncPieces(pieces);
+    }
     this.fire.sync(pieces, fires);
     this.water?.syncPieces(pieces, this.sky.camera.position);
+    if (same) { this.impacts.syncPieces(pieces, this.lastIds); return; }
     const ids = new Set<number>();
     for (const p of pieces) ids.add(p.id);
+    this.lastIds = ids;
     this.impacts.syncPieces(pieces, ids);
   }
+  private lastPieces: PieceState[] | null = null;
+  private lastIds: ReadonlySet<number> = new Set();
 
   /** `shot` / `explosion` events → world surface marks and impact bursts. */
   impactEvent(e: MatchEvent, view: Parameters<ImpactMarks['onEvent']>[1]) { this.impacts.onEvent(e, view); }
@@ -329,6 +355,8 @@ export class World {
     impostors.step(this.gpu, this.scene.environment); // one queued impostor bake per frame (load/reveal frames)
     lods.setQuality(this.sky.quality);
     lods.update(this.sky.camera.position);
+    this.clusterLod?.update(this.sky.camera.position); // many-cluster maps: far clusters → stand-ins
+    this.pieces.cull(this.sky.camera.position); // many-cluster maps: far piece cells hidden (no-op otherwise)
     this.pieceFx.update(now);
     this.gameProps?.update(dt);
     this.impacts.setQuality(this.sky.quality);
@@ -337,6 +365,7 @@ export class World {
     this.fire.setQuality(this.sky.quality);
     this.fire.update(Math.min(0.05, dt), this.sky.camera);
     this.hazards?.update(now, this.pieceFx.particles);
+    this.sky.followInteriors(this.sky.camera.position.x, this.sky.camera.position.z);
     this.sky.render(); // cascaded shadows follow the camera themselves
   }
 }

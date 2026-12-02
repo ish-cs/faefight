@@ -16,7 +16,7 @@ import { turretAim, validateTurret } from '../sim/turrets';
 import { DT, HEAD, LIFECYCLE, PLAYER, TICK_HZ, TRAP, WEAPONS } from '../sim/constants';
 import { spreadDeg } from '../sim/gunplay';
 import type { MoveCmd } from '../sim/movement';
-import { grappleRange, MAP_NAMES, MAP_TEMPLATES, resolveMapChoice, type IslandLayout, type MapChoice, type MapDef, type MapTemplate } from '../sim/map';
+import { grappleRange, mapCenters, MAP_NAMES, MAP_TEMPLATES, resolveMapChoice, type IslandLayout, type MapChoice, type MapDef, type MapTemplate } from '../sim/map';
 import { soloBotCount } from '../sim/teams';
 import type { MatchSetup } from '../sim/matchApi';
 import { NO_INPUT, type BuildRequest, type Difficulty, type Inventory, type PieceKind, type PieceState, type PlayerInput, type PlayerState, type ShopItem, type Snapshot } from '../sim/types';
@@ -47,6 +47,7 @@ import { GameSettingsPanel, formatSetting } from './gameSettingsUi';
 import { sanitizeSettings } from '../net/sanitize';
 import type { GameSettings } from '../sim/settings';
 import type { FromWorker, ToWorker } from './protocol';
+import { PieceRestore } from './samePieces';
 import { HostSession, JOIN_ERRORS, JoinError, joinRoom, type SpectateResult } from './session';
 import { ENDGAME_ALREADY, ENDGAME_HOST_ONLY, ENDGAME_NOT_IN_MATCH, ENDGAME_OVER, ENDGAME_STARTED, FLY_SPEED, FLY_USAGE, flySpeedIs, flySpeedSet, HELP_TEXT, HOST_ONLY, MONEY_HOST_ONLY, MONEY_NOT_IN_MATCH, MONEY_USAGE, moneyGiven, NOT_IN_PRACTICE, NOT_IN_REPLAY, parseCommand, PLAYAS_HOST_ONLY, PLAYAS_NOT_IN_MATCH, playAsTarget, playingAs, unknownCommand, type Command } from './commands';
 import { currentDevice, currentIsChromium, isMobileDevice, showComputerOnly } from './device';
@@ -269,6 +270,7 @@ function workerBackend(setupFor: (w: Worker) => { setup: MatchSetup; humanId: nu
     viewOf: (id) => session?.viewOf(id) ?? null,
     sendView: session ? (v) => session.setLocalView(v) : undefined,
     connect(sink) {
+      const pieceRestore = new PieceRestore(); // the worker leaves unchanged piece lists out (samePieces.ts)
       worker.onerror = (e) => { console.error('[worker] crashed', e.message); errors?.report('worker', e.message, `at ${e.filename}:${e.lineno}:${e.colno}`); sink.fatal('Simulation crashed', e.message); };
       worker.onmessage = (e: MessageEvent<FromWorker>) => {
         const m = e.data;
@@ -276,6 +278,7 @@ function workerBackend(setupFor: (w: Worker) => { setup: MatchSetup; humanId: nu
           sink.map(m.map, m.humanId, m.humanIsland);
           session?.onMap(m.map, m.islands);
         } else if (m.type === 'snapshot') {
+          pieceRestore.apply(m);
           simTime = m.snap.time;
           sink.snapshot(m.snap);
           session?.onSnapshot(m.snap);
@@ -440,6 +443,7 @@ function remoteBackend(firstLink: Link, start: Extract<HostMsg, { t: 'start' }>,
             const h: Hosting = { worker: w, session: null, humanId: start.playerId, simTime: 0, unpeek: () => {} };
             h.unpeek = peekWhenHidden(w, () => h.simTime);
             hosting = h;
+            const hostPieces = new PieceRestore(); // the worker leaves unchanged piece lists out (samePieces.ts)
             const ready = new Promise<HostWorker>((resolve, reject) => {
               w.onerror = (e) => { console.error('[worker] crashed', e.message); reject(new Error(e.message)); };
               w.onmessage = (e: MessageEvent<FromWorker>) => {
@@ -447,6 +451,7 @@ function remoteBackend(firstLink: Link, start: Extract<HostMsg, { t: 'start' }>,
                 if (disposed) return;
                 if (m.type === 'restored') resolve(w);
                 else if (m.type === 'snapshot') {
+                  hostPieces.apply(m);
                   h.simTime = m.snap.time; sink.snapshot(m.snap); h.session?.onSnapshot(m.snap);
                   // Brain digests for the bot we follow and the bots friends follow (as workerBackend does).
                   const ids = [...new Set([...(hostFollow !== null ? [hostFollow] : []), ...(h.session?.brainWants() ?? [])])];
@@ -825,7 +830,7 @@ function showMenu() {
   watchCount.dataset.testid = 'watch-count';
   watchCount.title = 'Bots in the match';
   watchCount.setAttribute('aria-label', 'Bots in the match');
-  for (let n = 2; n <= WATCH_MAX; n++) watchCount.append(new Option(`${n} bots`, String(n), n === WATCH_DEFAULT.count, n === WATCH_DEFAULT.count));
+  for (const n of [2, 3, 4, 5, 6, 7, 8, ...WATCH_BIG]) watchCount.append(new Option(`${n} bots`, String(n), n === WATCH_DEFAULT.count, n === WATCH_DEFAULT.count));
   const watchDiff = document.createElement('select');
   watchDiff.className = 'text-in watch-sel';
   watchDiff.dataset.testid = 'watch-difficulty';
@@ -972,7 +977,9 @@ async function playSolo(d: Difficulty, choice: MapChoice, menu: HTMLElement, bot
 
 /** Watch bots: lobby size and difficulty defaults (menu selects; `?watch=1&bots=N&diff=pro` from a link). */
 const WATCH_DEFAULT = { count: 8, difficulty: 'pro' as Difficulty };
-const WATCH_MAX = 8;
+const WATCH_MAX = 100;
+/** Watch-bots counts past 8: the big ring maps. */
+const WATCH_BIG = [16, 32, 64, 100];
 
 /** An all-bot match with no player of our own (humanId 0), watched through the cinematic director. */
 async function watchBots(d: Difficulty, count: number, choice: MapChoice, menu: HTMLElement) {
@@ -982,7 +989,7 @@ async function watchBots(d: Difficulty, count: number, choice: MapChoice, menu: 
   const settings = sanitizeSettings({ ...loadPrefs().settings, teamMode: 0 }); // free-for-all: teams would hand everyone a side to root for
   console.info(`[main] watch bots: ${n} ${d} bots on ${map}`);
   const backend = workerBackend(() => ({
-    setup: { players: Array.from({ length: n }, (_, i) => ({ name: `${BOT_NAMES[i % BOT_NAMES.length]} (${d})`, isBot: true, difficulty: d })), map, settings },
+    setup: { players: Array.from({ length: n }, (_, i) => ({ name: `${botName(i)} (${d})`, isBot: true, difficulty: d })), map, settings },
     humanId: 0,
   }), null);
   let game: Game | null = null;
@@ -1003,6 +1010,14 @@ async function watchBots(d: Difficulty, count: number, choice: MapChoice, menu: 
   });
 }
 const BOT_NAMES = ['Ash', 'Briar', 'Cinder', 'Dusk', 'Ember', 'Fern', 'Gale', 'Hollow'];
+/** Watch-mode names: the 8 above, then (big matches) a fixed pool of 100 more, then numbered. All unique. */
+const MORE_BOT_NAMES = ('Alder Aspen Basil Birch Bramble Brook Cedar Clover Coral Cove Crag Cress Dale Dawn Delta Drift Elm Fable Fallow Finch '
+  + 'Flint Frost Gorse Grove Hazel Heath Heron Holly Iris Ivy Juniper Kestrel Lark Laurel Linden Lotus Lynx Maple Marsh Meadow '
+  + 'Mire Moss Moth Nettle Oak Onyx Orchid Otter Pebble Pine Plum Quill Rain Raven Reed Ridge Robin Rook Rowan Rush '
+  + 'Sable Sage Sedge Shale Shore Sky Slate Sloe Sorrel Sparrow Spruce Stone Storm Swift Tansy Teal Thistle Thorn Tide Timber '
+  + 'Vale Vetch Willow Wren Yarrow Yew Zephyr Acorn Bracken Canyon Dune Echo Glade Harbor Jasper Kelp Loch Mica Nimbus Pike').split(' ');
+const botName = (i: number) => i < BOT_NAMES.length ? BOT_NAMES[i]
+  : i - BOT_NAMES.length < MORE_BOT_NAMES.length ? MORE_BOT_NAMES[i - BOT_NAMES.length] : `Bot ${i + 1}`;
 
 /** Practice range: you alone on the range layout (sim/practice.ts); no timer, no result, Esc → Quit to menu. */
 async function playPractice(menu: HTMLElement) {
@@ -2118,12 +2133,12 @@ const camFeel = new CamFeel();
     // Client-side prediction of our own movement (same movement code + a local collision world).
     import('./predict').then(({ Predictor: P }) => P.create(def, id)).then((p) => { predictor = p; },
       (err) => console.error('[predict] could not start; falling back to server positions', err));
-    hud.setMap(map, humanId, island, def.center);
+    hud.setMap(map, humanId, island, mapCenters(def));
     hud.suddenDeathAt = def.settings?.suddenDeathSec ?? LIFECYCLE.suddenDeathAt;
     hud.genMult = def.settings?.genMult ?? 1;
     if (practice && map[island]) practice.setBunker(map[island].bunker);
     qol.setMap(map, humanId, island);
-    audio.setMap(map, humanId, def.docks ?? [], def.statics, def.center);
+    audio.setMap(map, humanId, def.docks ?? [], def.statics, mapCenters(def));
     mapBuilding = false;
     for (const s of heldSnaps.splice(0)) onSnapshot(s);
   }
