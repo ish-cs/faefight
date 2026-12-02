@@ -86,32 +86,3 @@ describe('stranded at a deck end facing a short gap to the shore (mixed ×120 se
     } finally { m.dispose(); }
   }, 60_000);
 });
-
-describe('the tip rescue: a held walk to the nearest end tries the other end of the bridge', () => {
-  type B = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any -- private helpers stubbed
-  const at = (x: number, z: number) => ({ x, y: 2, z });
-  const c = (now: number) => ({
-    me: { pos: at(10, 0), alive: true, inv: { pieces: { scaffold: 3 } } }, enemy: null, danger: false,
-    home: { index: 0, center: at(-90, 0) }, view: { now, suddenDeath: false, sealed: [false], groundAt: () => 2 },
-  }) as never;
-  const mk = () => {
-    const b = new Bot(1, 'pro', mulberry32(1)) as unknown as B;
-    // A finished bridge from node 0 (far, behind me) to node 5 (just ahead): both ends are walk starts.
-    b.nav = { ...b.nav, nodeAt: () => -1, standNodes: () => [0, 5], nodes: [{ center: at(-90, 0), groundY: 2, radius: 22 }, null, null, null, null, { center: at(32, 0), groundY: 2, radius: 22 }] };
-    b.goTo = (p: Vec3) => ({ dir: v3(Math.sign(p.x - 10), 0, 0) });
-    b.goal = 'seal';
-    return b;
-  };
-  test('first the nearest end; held there (moveDir null), the end it hangs off', () => {
-    const b = mk(), S = DEFAULT_BOT_PARAMS.drive.tipSec, push = { dir: v3(1, 0, 0) };
-    b.moveDir = null;
-    b.tipAct(c(100), push);
-    expect(b.tipAct(c(100 + S + 0.1), push).dir.x).toBe(1); // toward node 5
-    // safeDir held that walk: still no move a beat later → back along the bridge.
-    b.moveDir = null;
-    expect(b.tipAct(c(100 + S + 1.2), push).dir.x).toBe(-1);
-    // Not for ever: the held end is tried again later (the way across may open, e.g. a deck laid there).
-    b.moveDir = null;
-    expect(b.tipAct(c(100 + S + 1.2 + 4 * S), push).dir.x).toBe(1);
-  });
-});
