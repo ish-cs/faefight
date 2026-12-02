@@ -13,7 +13,9 @@ Phase 2 full-game macro policy (docs/superpowers/specs/2026-12-01-rl-game-design
 - Each generation: GEN_GAMES training games, one PPO update. Every EVAL_EVERY gens (and gen 0, and "code" = always
   none = the plain PRO code bot as the baseline): EVAL_GAMES greedy games vs each tier on fixed seeds (paired across
   generations) → eval.jsonl, with the human-likeness numbers of the learner seat (turn rate p90, % ticks over the
-  600°/s cap, plan flips per minute).
+  600°/s cap, plan flips per minute) and `defer` = share of decisions that picked "none" (the code brain). Each
+  greedy eval also runs a "<label>s" sampled-policy eval (same seeds, own fixed-seed RNG so training's sampling
+  stream is untouched): argmax hides the policy once "none" is the per-state mode (smoke gen5 ≡ code bot).
 """
 import argparse
 import json
@@ -142,6 +144,7 @@ class Trainer:
         self.net = Net(h['nfeat'], h['nstate'])
         self.opt = torch.optim.Adam(self.net.parameters(), lr=3e-4)
         self.lock = threading.Lock()
+        self.eval_rng = torch.Generator().manual_seed(EVAL_SEED0)
         self.gen, self.level, self.recent, self.seed = 0, 0, [], TRAIN_SEED0
         if a.resume:
             c = torch.load(a.resume, weights_only=False)  # our own checkpoint from the previous chain run (trusted artifact)
@@ -160,6 +163,10 @@ class Trainer:
             logits, v = self.net(torch.from_numpy(x)[None], torch.ones(1, k, dtype=torch.bool))
         if mode == 'greedy':
             a = int(logits[0].argmax())
+            return a, 0.0, float(v[0])
+        if mode == 'evalsample':  # eval-only sampling on its own generator: leaves the training RNG stream alone
+            with self.lock:
+                a = int(torch.multinomial(torch.softmax(logits[0], -1), 1, generator=self.eval_rng))
             return a, 0.0, float(v[0])
         d = torch.distributions.Categorical(logits=logits[0])
         a = d.sample()
@@ -234,8 +241,15 @@ class Trainer:
         jobs = [{'seed': EVAL_SEED0 + k, 'opp': t, 'mode': mode,
                  'rec': os.path.join(self.a.out, 'replays', f'{label}-{t}.faereplay') if k == 0 else None}
                 for t in TIERS for k in range(EVAL_GAMES)]
+        if mode == 'evalsample':
+            self.eval_rng.manual_seed(EVAL_SEED0 + self.gen)
         eps = self.run_games(jobs)
-        row = {'label': label, 'gen': self.gen, 'level': TIERS[self.level], 'games': EVAL_GAMES}
+        row = {'label': label, 'gen': self.gen, 'level': TIERS[self.level], 'games': EVAL_GAMES, 'mode': mode}
+        dec = [(a, len(x)) for e in eps for a, x in zip(e['a'], e['x'])]
+        row['defer'] = float(np.mean([a >= k for a, k in dec])) if dec else 1.0
+        for t in TIERS:
+            dt = [(a, len(x)) for e in eps if e['job']['opp'] == t for a, x in zip(e['a'], e['x'])]
+            row[t + '_defer'] = float(np.mean([a >= k for a, k in dt])) if dt else 1.0
         for t in TIERS:
             es = [e for e in eps if e['job']['opp'] == t]
             row[t] = float(np.mean([e['win'] for e in es]))
@@ -259,6 +273,7 @@ class Trainer:
         if self.gen == 0:
             self.evaluate('code', 'code')  # baseline: the plain PRO code bot in the learner seat
             self.evaluate('gen0', 'greedy')
+            self.evaluate('gen0s', 'evalsample')
         while time.time() < deadline:
             jobs = []
             for _ in range(GEN_GAMES):
@@ -283,6 +298,7 @@ class Trainer:
             self.save()
             if self.gen % EVAL_EVERY == 0:
                 self.evaluate(f'gen{self.gen}', 'greedy')
+                self.evaluate(f'gen{self.gen}s', 'evalsample')
         for _ in self.workers:
             self.jobs.put(None)
 
