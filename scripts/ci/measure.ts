@@ -185,7 +185,12 @@ export const UP_PARAMS: Readonly<Record<string, number>> = Object.freeze({
   'vault.buy.hard': 1, 'vault.buy.pro': 1, 'vault.carry.easy': 400, 'vault.carry.medium': 400, 'vault.carry.hard': 25,
   'vault.carry.pro': 25, 'vault.bankMin': 80, 'vault.upgradeAt.easy': Infinity, 'vault.upgradeAt.medium': 500,
   'vault.upgradeAt.hard': 200, 'vault.upgradeAt.pro': 100, 'vault.upgradeScore': 0.75, 'vault.upgradeNear': 0.3,
-  'vault.healSlot': 1, 'strength.rifleAt.easy': Infinity, 'strength.rifleAt.medium': Infinity,
+  'vault.healSlot': 1,
+  // vault-inside stash (main has none: the proxy stores nothing, so grabSec never comes up).
+  'vault.stashCharge.easy': 0, 'vault.stashCharge.medium': 0, 'vault.stashCharge.hard': 0, 'vault.stashCharge.pro': 0,
+  'vault.stashMed.easy': 0, 'vault.stashMed.medium': 0, 'vault.stashMed.hard': 0, 'vault.stashMed.pro': 0,
+  'vault.stashScore': 0.8, 'vault.grabSec.easy': 0, 'vault.grabSec.medium': 0, 'vault.grabSec.hard': 0, 'vault.grabSec.pro': 0,
+  'strength.rifleAt.easy': Infinity, 'strength.rifleAt.medium': Infinity,
   'strength.rifleAt.hard': Infinity, 'strength.rifleAt.pro': Infinity, 'strength.longGun.easy': 0,
   'strength.longGun.medium': 0, 'strength.longGun.hard': 0, 'strength.longGun.pro': 0, 'strength.outranged.easy': 0,
   'strength.outranged.medium': 0, 'strength.outranged.hard': 0.9, 'strength.outranged.pro': 1, 'strength.outrangedM': 30,
