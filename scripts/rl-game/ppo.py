@@ -33,7 +33,11 @@ import torch.nn as nn
 
 TIERS = ['easy', 'medium', 'hard', 'pro']
 GAMMA, LAM = 0.995, 0.95
-FLIP_COST = 0.02
+FLIP_COST = 0.02  # per change of PLAN (macro:target, or 'none'); same key as env.ts flipsPerMin
+# Entropy floor (p1 link 1 collapsed: entropy 1.08 → 0.56 by gen 5 (none_frac .85) → 0.21 gen 11 → 0.000 gen 51+,
+# none_frac → 1.000, every eval ≡ code bot). Below ENT_FLOOR the loss pays ENT_FLOOR_COEF × the shortfall, on top
+# of the usual small ENT_COEF bonus, so the policy keeps exploring around the gen-5 level instead of collapsing.
+ENT_COEF, ENT_FLOOR, ENT_FLOOR_COEF = 0.01, 0.5, 1.0
 PROMOTE = 0.65
 GEN_GAMES, EVAL_GAMES, EVAL_EVERY = 48, 48, 10
 EVAL_SEED0, TRAIN_SEED0 = 900_000, 1_000_000
@@ -122,7 +126,7 @@ class Worker(threading.Thread):
 
     def play(self, job):
         self.write({'t': 'game', 'seed': job['seed'], 'opp': job['opp'], 'hands': 'pro', 'n': 2, 'rec': job.get('rec')})
-        ep = {'job': job, 'x': [], 'a': [], 'logp': [], 'v': [], 'rows': []}
+        ep = {'job': job, 'x': [], 'a': [], 'logp': [], 'v': [], 'rows': [], 'plan': []}
         while True:
             m = self.read()
             if m['t'] == 'end':
@@ -131,6 +135,10 @@ class Worker(threading.Thread):
             x = norm(np.asarray(m['x'], np.float32))
             a, logp, v = self.T.act(x, job['mode'])
             self.write({'a': a if a < len(x) else -1})
+            c = m['c']  # [[macro, target], ...] aligned with x; fail loudly if env stops sending it
+            if len(c) != len(x):
+                raise ValueError(f'env sent {len(c)} candidate keys for {len(x)} feature rows')
+            ep['plan'].append(f'{c[a][0]}:{c[a][1]}' if a < len(x) else 'none')
             ep['x'].append(x); ep['a'].append(a); ep['logp'].append(logp); ep['v'].append(v); ep['rows'].append(m['row'])
 
 
@@ -193,7 +201,9 @@ class Trainer:
         r[:-1] = GAMMA * V[1:] - V[:-1]
         R = 1.0 if e['win'] else (-0.5 if e['draw'] else -1.0)
         r[-1] = R - V[-1]
-        flips = np.r_[0, (np.asarray(e['a'][1:]) != np.asarray(e['a'][:-1])).astype(float)]
+        # was raw candidate indices: the list is rebuilt every 1 s (and none = len(x) moves), so any macro pick paid
+        # ~FLIP_COST nearly every step (~150 decisions/game ⇒ up to −3/game vs ±1 terminal) → pushed toward defer.
+        flips = np.r_[0, [float(p != q) for p, q in zip(e['plan'][1:], e['plan'][:-1])]]
         return r - FLIP_COST * flips
 
     def update(self, eps):
@@ -230,7 +240,7 @@ class Trainer:
                     pg = -torch.min(ratio * adv[idx], ratio.clamp(0.8, 1.2) * adv[idx]).mean()
                     vl = ((v - ret[idx]) ** 2).mean()
                     ent = d.entropy().mean()
-                    loss = pg + 0.5 * vl - 0.01 * ent
+                    loss = pg + 0.5 * vl - ENT_COEF * ent + ENT_FLOOR_COEF * torch.relu(ENT_FLOOR - ent)
                     self.opt.zero_grad(); loss.backward(); nn.utils.clip_grad_norm_(self.net.parameters(), 0.5); self.opt.step()
                     stats.append((float(pg), float(vl), float(ent)))
         s = np.mean(stats, 0)
