@@ -200,24 +200,24 @@ export function generatorProp(b: StaticBatch, B: THREE.Matrix4, h: THREE.Vector3
   b.add(M.paint, box(0.36, 0.06, 0.24), at(B, mat(0.25, 1.19, -0.15)), 0x6fae6a);
 }
 
-/** Vault: 1.2 × 2.0 × 1.0 safe with a round door + spoked wheel facing +Z. */
+/** Vault: a low floor safe (PROP_HALF.vault, 1.0 × 0.7 × 0.7) with a round door + spoked wheel facing +Z. */
 export function vaultProp(b: StaticBatch, B: THREE.Matrix4, h: THREE.Vector3) {
   const M = mats();
   const W = h.x * 2, H = h.y * 2, D = h.z * 2;
-  b.add(M.dark, box(W, 0.1, D), at(B, mat(0, 0.05, 0)), 0x3a3a3a);
-  b.add(M.steel, boxUV(W - 0.04, H - 0.12, D - 0.12, 1.2), at(B, mat(0, H / 2 + 0.04, -0.02)), 0x8c949c);
-  for (const sx of [-1, 1]) for (const sy of [0, 1]) b.add(M.dark, box(0.06, 0.06, D - 0.1), at(B, mat(sx * (W / 2 - 0.03), 0.13 + sy * (H - 0.2), -0.02)));
-  const fz = D / 2 - 0.08;
-  b.add(M.galv, cyl(0.47, 0.05, 32).rotateX(Math.PI / 2), at(B, mat(0, 1.05, fz + 0.025)), 0xb8bec4);
-  b.add(M.dark, new THREE.TorusGeometry(0.47, 0.025, 8, 32), at(B, mat(0, 1.05, fz + 0.03)));
-  b.add(M.galv, new THREE.TorusGeometry(0.2, 0.025, 8, 24), at(B, mat(0, 1.05, fz + 0.075)), 0xd0d4d8);
-  for (let k = 0; k < 3; k++) b.add(M.galv, box(0.4, 0.03, 0.02), at(B, mat(0, 1.05, fz + 0.075, 0, 0, (k * Math.PI) / 3)), 0xd0d4d8);
-  b.add(M.paint, cyl(0.06, 0.04, 16).rotateX(Math.PI / 2), at(B, mat(0, 1.05, fz + 0.075)), 0xc9a227);
-  for (const y of [0.75, 1.35]) b.add(M.dark, cyl(0.04, 0.16, 8), at(B, mat(W / 2 - 0.1, y, fz + 0.02)));
-  // bolts around the door
+  const R = Math.min(0.47, H * 0.36), dy = H / 2 + 0.03;
+  b.add(M.dark, box(W, 0.06, D), at(B, mat(0, 0.03, 0)), 0x3a3a3a);
+  b.add(M.steel, boxUV(W - 0.04, H - 0.08, D - 0.08, 1.2), at(B, mat(0, H / 2 + 0.02, -0.02)), 0x8c949c);
+  for (const sx of [-1, 1]) for (const sy of [0, 1]) b.add(M.dark, box(0.05, 0.05, D - 0.08), at(B, mat(sx * (W / 2 - 0.03), 0.09 + sy * (H - 0.14), -0.02)));
+  const fz = D / 2 - 0.06;
+  b.add(M.galv, cyl(R, 0.04, 32).rotateX(Math.PI / 2), at(B, mat(0, dy, fz + 0.02)), 0xb8bec4);
+  b.add(M.dark, new THREE.TorusGeometry(R, 0.02, 8, 32), at(B, mat(0, dy, fz + 0.025)));
+  b.add(M.galv, new THREE.TorusGeometry(R * 0.42, 0.02, 8, 24), at(B, mat(0, dy, fz + 0.06)), 0xd0d4d8);
+  for (let k = 0; k < 3; k++) b.add(M.galv, box(R * 0.85, 0.025, 0.02), at(B, mat(0, dy, fz + 0.06, 0, 0, (k * Math.PI) / 3)), 0xd0d4d8);
+  b.add(M.paint, cyl(0.045, 0.035, 16).rotateX(Math.PI / 2), at(B, mat(0, dy, fz + 0.06)), 0xc9a227);
+  for (const y of [dy - R * 0.5, dy + R * 0.5]) b.add(M.dark, cyl(0.03, 0.1, 8), at(B, mat(W / 2 - 0.08, y, fz + 0.015)));
   for (let k = 0; k < 12; k++) {
     const a = (k / 12) * Math.PI * 2;
-    b.add(M.dark, cyl(0.018, 0.02, 6).rotateX(Math.PI / 2), at(B, mat(Math.cos(a) * 0.53, 1.05 + Math.sin(a) * 0.53, fz + 0.01)));
+    b.add(M.dark, cyl(0.014, 0.02, 6).rotateX(Math.PI / 2), at(B, mat(Math.cos(a) * (R + 0.05), dy + Math.sin(a) * (R + 0.05), fz + 0.01)));
   }
 }
 

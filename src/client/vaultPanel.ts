@@ -19,6 +19,8 @@ const setText = (e: HTMLElement, t: string) => { if (e.textContent !== t) e.text
 /** Smallest vault grid (empty cells pad it so it reads as storage, and is a big drop target). */
 const MIN_VAULT_CELLS = 10;
 const DRAG_PX = 5;
+/** Spinner step of the cash fields ($): 12 clicks to get to $12 was too slow (user, replay 7430d6). */
+const CASH_STEP = 25;
 
 type Side = 'carried' | 'stored';
 type Drag = { kind: HotbarItem; from: Side; cell: HTMLElement; x0: number; y0: number; shift: boolean; one: boolean; moved: boolean; ghost: HTMLElement | null };
@@ -154,6 +156,7 @@ export class VaultPanel {
     head.append(sw, swLabel, this.loadoutSum, this.editBtn);
     this.tip(head, 'On respawn the vault tops your hotbar back up to these amounts');
     this.loadoutKeep.type = 'number'; this.loadoutKeep.min = '0'; this.loadoutKeep.max = String(LOADOUT_MAX_KEEP); this.loadoutKeep.placeholder = '$0';
+    this.loadoutKeep.step = String(CASH_STEP); // the arrows move $25 a click (any amount can still be typed)
     this.loadoutKeep.dataset.testid = 'loadout-keep';
     this.loadoutKeep.onchange = () => this.editLoadout({ ...this.draft, keep: Math.max(0, Math.min(LOADOUT_MAX_KEEP, Math.floor(Number(this.loadoutKeep.value) || 0))) });
     this.tip(this.loadoutKeep, 'Carried cash the vault hands you on every respawn');
@@ -166,14 +169,16 @@ export class VaultPanel {
     keepLabel.append(el('span', '', 'Start with'), this.loadoutKeep, el('span', '', 'on me'));
     const opts = el('div', 'vl-opts');
     opts.append(this.loadoutTitle, keepLabel, buyLabel);
-    this.loadoutBody.replaceChildren(this.loadoutBox, opts);
+    const stashNote = el('div', 'vault-tips', 'Stored items beyond these amounts stay in the vault (e.g. a breakout charge): take them by hand');
+    stashNote.dataset.testid = 'vault-stash-note';
+    this.loadoutBody.replaceChildren(this.loadoutBox, opts, stashNote);
     lo.append(head, this.loadoutBody);
     this.showEdit(false);
 
     // ---- More: exact amounts, keep $, quick-bank ----
     this.amount.type = 'number'; this.amount.min = '0'; this.amount.placeholder = 'All'; this.amount.dataset.testid = 'vault-move-amount';
     this.tip(this.amount, 'Move exactly this many per click or drag (blank = the whole stack) · scroll over a stack to set it');
-    this.keep.type = 'number'; this.keep.min = '0'; this.keep.placeholder = '$'; this.keep.dataset.testid = 'vault-keep-input';
+    this.keep.type = 'number'; this.keep.min = '0'; this.keep.placeholder = '$'; this.keep.step = String(CASH_STEP); this.keep.dataset.testid = 'vault-keep-input';
     this.tip(this.keep, 'Carried cash to keep on you: banks the rest, or takes what is missing out of the vault');
     const exact = el('label', 'vault-field');
     exact.append(el('span', 'vault-k', 'Move'), this.amount);

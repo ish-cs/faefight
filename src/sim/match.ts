@@ -3,7 +3,7 @@ import { damagePiece, snapPlacement, validatePlacement, type Placement } from '.
 import { applyPlayerDamage, placeCharge, projectiles, throwGrenade, throwUtility, tickExplosives, tickReload, tryFire, tryReload, eyePos, type CombatCtx, type Explosive } from './combat';
 import { BUILD, DT, ECONOMY, TICK_HZ, VAULT_INTEREST_SEC, GRAPPLE, LIFECYCLE, MAP, PIECES, PLAYER, POTIONS, SHIELD_MAX, SEAL, STORM, WEAPONS } from './constants';
 import { equippedFor, isGunItem, swapSlots, syncFromInventory, takeOut, validSlot } from './hotbar';
-import { payInterest, sanitizeLoadout, upgradeVault, vaultMove, vaultSpec } from './vault';
+import { atOwnVault, payInterest, sanitizeLoadout, upgradeVault, vaultMove, vaultSpec } from './vault';
 import { dropBarriers } from './barriers';
 import { canPickUp, envKiller, islandSealed, killPlayer, sealPieces, newMatchState, tickLifecycle, type MatchStateCore, enterSuddenDeath } from './lifecycle';
 import { MAX_MAP_PLAYERS, buildMapDef, clusterOf, grappleRange, mapCenters, spawnYaw, type IslandLayout, type MapDef, type DockDef } from './map';
@@ -832,8 +832,8 @@ export class Match implements MatchApi {
     // Vault moves aren't held up by the busy time (they set it: hands full at the vault for a second), so the vault
     // panel's drags go through back to back; they're only accepted at your own vault.
     if (input.vault?.deposit || input.vault?.withdraw || input.vault?.upgrade) {
-      const home = this.map[p.island], v = home.vault;
-      const atVault = dist2D(v, p.pos) <= ECONOMY.interactRadius && Math.abs(v.y - p.pos.y) < 2;
+      const home = this.map[p.island];
+      const atVault = atOwnVault(p, home);
       const { deposit, withdraw, upgrade } = input.vault;
       if ((deposit || withdraw) && vaultMove(p, home, atVault, { deposit, withdraw }).ok) p.busyUntil = Math.max(p.busyUntil, now + ECONOMY.vaultSec);
       if (upgrade && atVault) {

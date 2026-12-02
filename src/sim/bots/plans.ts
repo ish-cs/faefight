@@ -107,6 +107,12 @@ export type Needs = {
   /** A rival's base is wooden: worth a rocket launcher to set it on fire (medium+ bots, when rich). */
   rocket?: boolean;
   scaffolds: number; kit: number; charge: boolean; grenades?: number;
+  /** One charge to buy for the vault (stored for a trapped respawn; bots/bot.ts stashDeposit puts it in). */
+  stashCharge?: boolean;
+  /** One more medkit (beyond the one carried) to store in the vault beside the stash charge. */
+  stashMed?: boolean;
+  /** A good judge of its needs (VaultParams.stashJudge): stashes the surplus right after this trip's needs, not after its wants too. */
+  stashFirst?: boolean;
   /** Smoke grenades / flashbangs to carry (bots/utilParams.ts). */
   smokes?: number; flashes?: number;
   /** Heals to carry (medkits + heal potions; HealParams stock). */
@@ -207,10 +213,42 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
     const heals = Math.max(0, (needs.medkits ?? 0) - inv.medkits - (inv.potions.healPotion ?? 0)) * MEDKIT.price;
     if (cash >= TURRET.price + TURRET_SPARE + decks + kit + heals) return 'turret';
   }
-  if (style.buildFirst) { const b = buildPurchase(inv, needs, room); if (b) return cash >= PIECES[b].price ? b : null; }
-  // The first heal before bridging gear when the cash covers the decks too (it never holds up a crossing).
+  // The vault stash (VaultParams.stashCharge / stashMed): an intelligent player buys what this trip needs, then stashes
+  // what's left over (user, 2026-11-30: no fixed $ sum). The needs: ammo for a gun running low, the first heal, a wanted
+  // first smoke, the rest of the seal kit, the crossing's decks. A good judge of them (needs.stashFirst,
+  // VaultParams.stashJudge) stashes the surplus here, before a turtle's building pieces and the extras; a weaker one
+  // counts its wants as needs too and stashes only after them (below). Never saved up for: it leaves the hotbar again at
+  // the vault. (Replay 7430d6: turtles bought metal / scaffolds every visit and no bot stored a charge in 730 s; mixed
+  // x120: a charge ahead of the kit and smoke cost decided games 54 -> 36-44, so the needs always come first.)
   const heals = inv.medkits + (inv.potions.healPotion ?? 0);
   const deckCost = Math.max(0, needs.scaffolds + (needs.build?.scaffold ?? 0) - (inv.pieces.scaffold ?? 0)) * PIECES.scaffold.price;
+  // (Not while a wanted rifle is still to buy: that cash is the rifle's, for the smoke / flash rules below too.)
+  const rifleFirst = (!!needs.rifle || !!needs.rifleSlot) && !inv.weapons.rifle;
+  const stashCharge = !!needs.stashCharge && inv.charges === 0 && room('charge');
+  const stashMed = !!needs.stashMed && heals > 0 && inv.medkits < 2 && room('medkit');
+  if (needs.stashFirst && (stashCharge || stashMed)) {
+    const healFirst = heals === 0 && (needs.medkits ?? 0) > 0 && room('medkit');
+    // (The smoke's price stays spare for a turtle / a rifle saver too, who buy it later: seed 12, a turtle PRO's charge
+    // took the cash its smoke would have had after the kit.)
+    const smokeWant = !inv.smokes && (needs.smokes ?? 0) > 0 && room('smoke');
+    const smokeFirst = smokeWant && !style.buildFirst && !rifleFirst;
+    const kitShort = Math.max(0, needs.kit - (sealKit(inv) - reservedBagPlugs(inv, needs)));
+    const kitPiece: PieceKind = style.steel || needs.steel ? 'steel'
+      : difficulty !== 'easy' || style.metal ? 'metal' : 'wood';
+    const ammoShort = (eq && eq.mag + eq.spare < WEAPONS[p.equipped].mag ? ammoPrice(p.equipped) : 0) + (dryGun(p, needs) ? ammoPrice('sniper') : 0);
+    // What a strong player funds first in the early game counts as a need too: the first gun upgrade it is going for
+    // (the SMG, or a long-gun player's rifle) and a builder's pieces (botBuildTiers: with only the trip's needs ahead of
+    // it, the charge took the building money and Hard built 147 < 1.8x Easy; botStrength control: a PRO stashed early).
+    const gunUp = upgrade && room(upgrade) ? WEAPONS[upgrade as 'smg' | 'rifle'].price : 0;
+    const spare = cash - ammoShort - (healFirst ? MEDKIT.price : 0) - (smokeWant ? SMOKE.price : 0) - kitShort * PIECES[kitPiece].price - deckCost
+      - gunUp - buildCost(inv, needs);
+    // The charge first, the medkit beside it once the charge is in hand (or not wanted); the first heal and smoke are
+    // bought on the same visit, just before it.
+    const item: ShopItem | null = stashCharge ? (spare >= CHARGE.price ? 'charge' : null) : spare >= MEDKIT.price ? 'medkit' : null;
+    if (item) return healFirst ? 'medkit' : smokeFirst ? 'smoke' : item;
+  }
+  if (style.buildFirst) { const b = buildPurchase(inv, needs, room); if (b) return cash >= PIECES[b].price ? b : null; }
+  // The first heal before bridging gear when the cash covers the decks too (it never holds up a crossing).
   if (heals === 0 && (needs.medkits ?? 0) > 0 && room('medkit') && cash >= MEDKIT.price + deckCost) return 'medkit';
   if (needs.grapple === 'cross' && !inv.grapples && room('grapple')) return cash >= GRAPPLE.price ? 'grapple' : null;
   if ((inv.pieces.scaffold ?? 0) < needs.scaffolds + (needs.build?.scaffold ?? 0) && room('scaffold')) return cash >= PIECES.scaffold.price ? 'scaffold' : null;
@@ -218,7 +256,6 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   if (heals === 0 && (needs.medkits ?? 0) > 0 && room('medkit') && cash >= MEDKIT.price) return 'medkit';
   // One smoke (then one flash) right after the first heal, when the decks are paid for too: cheap, never saved up for
   // (not while a wanted rifle is still to buy: that cash is the rifle's).
-  const rifleFirst = (!!needs.rifle || !!needs.rifleSlot) && !inv.weapons.rifle;
   if (!rifleFirst && !inv.smokes && (needs.smokes ?? 0) > 0 && room('smoke') && cash >= SMOKE.price + PIECES.wood.price + deckCost) return 'smoke';
   if (!rifleFirst && inv.smokes && !inv.flashes && (needs.flashes ?? 0) > 0 && room('flash') && cash >= FLASH.price + PIECES.wood.price + deckCost) return 'flash';
   const kitShort = needs.kit - (sealKit(inv) - reservedBagPlugs(inv, needs));
@@ -245,6 +282,9 @@ export function nextPurchase(p: PlayerState, needs: Needs, difficulty: Difficult
   // is only set when rich and calm): never saved up for, and only with ammo money left over.
   if ((inv.turrets ?? 0) < (needs.turrets ?? 0) && room('turret') && cash >= TURRET.price + TURRET_SPARE) return 'turret';
   { const b = buildPurchase(inv, needs, room); if (b) return cash >= PIECES[b].price ? b : null; }
+  // A weaker judge of its needs stashes what's left once its wants are bought too: the charge, then the medkit beside it.
+  if (!needs.stashFirst && stashCharge && cash >= CHARGE.price) return 'charge';
+  if (!needs.stashFirst && !stashCharge && stashMed && cash >= MEDKIT.price) return 'medkit';
   const genPrice = genUpgradePrice(needs.genLevel ?? GENERATOR_MAX_LEVEL);
   if (style.invest && genPrice !== null && cash >= genPrice + WEAPONS.smg.price) return 'genUpgrade';
   if (!inv.weapons.smg && !inv.weapons.rifle && !style.longGun && !style.noSmg && room('smg') && cash >= WEAPONS.smg.price) return 'smg';
@@ -276,6 +316,16 @@ function reservedBagPlugs(inv: Inventory, needs: Needs): number {
   const bags = inv.pieces.sandbags ?? 0;
   const reserved = Math.min(bags, (needs.build?.sandbags ?? 0));
   return Math.floor(bags / 2) - Math.floor((bags - reserved) / 2);
+}
+
+/** Price of the building pieces the build list still lacks (the stash comes out of the cash left after them). */
+function buildCost(inv: Inventory, needs: Needs): number {
+  const b = needs.build;
+  if (!b) return 0;
+  const short = (k: PieceKind, n: number) => Math.max(0, n - (inv.pieces[k] ?? 0)) * PIECES[k].price;
+  const tallSpare = Math.max(0, TALL.reduce((n, k) => n + (inv.pieces[k] ?? 0), 0) - needs.kit);
+  const tallShort = Math.max(0, (b.metal ?? 0) + (b.wood ?? 0) - tallSpare);
+  return short('sandbags', b.sandbags ?? 0) + short('ramp', b.ramp ?? 0) + tallShort * PIECES[b.metal ? 'metal' : 'wood'].price;
 }
 
 /** Next building piece to buy (batch: everything the build list still lacks), or null when it's all carried. */
