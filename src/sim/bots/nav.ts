@@ -754,8 +754,11 @@ export class Nav {
     const me = this.view.self.pos;
     // On an island's own ground at its very rim (nodeAt keeps 0.1 m in from it) I'm on that island, not out on a bridge:
     // no lane runs there, so the bridge branch found no way and every walk stood still (mixed ×120 seed 40: a PRO
-    // knocked to 21.91 m of a 22 m island stood 482 s at @8's rim under every goal).
-    const a = this.nodeAt(me) >= 0 ? this.nodeAt(me) : this.rimNode(me), b = this.nodeAt(dest);
+    // knocked to 21.91 m of a 22 m island stood 482 s at @8's rim under every goal). Only off every lane: a deck at
+    // the shore is level with the island, and routing a bridge walker as on the island broke bridge walks (CI: botDrown
+    // ledge hook, botBuild alternate route, stormEndgameReplay Ash).
+    const n0 = this.nodeAt(me), b = this.nodeAt(dest);
+    const a = n0 >= 0 ? n0 : this.nearestLane(me, b) ? -1 : this.rimNode(me);
     if (a >= 0 && a === b) return this.within(a, me, dest);
     let l: Lane | null;
     let sTarget: number;

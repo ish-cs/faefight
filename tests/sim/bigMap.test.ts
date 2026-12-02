@@ -13,7 +13,8 @@ describe('big maps (more than 10 players: many centres, many circles)', () => {
     const out: string[] = [];
     for (const t of ['harbor', 'yard'] as const) for (let n = 2; n <= 8; n++) for (const seed of [1, 7])
       out.push(`${t}${n}s${seed}:` + createHash('sha256').update(JSON.stringify(buildMapDef(n, t, seed))).digest('hex').slice(0, 16));
-    expect(createHash('sha256').update(out.join('\n')).digest('hex')).toBe('eee3b41b872eb78b60e2f6cebf72f20969bc447904d857351c37ba647290cb92');
+    // (Re-pinned when the vault moved inside the bunker: every other field of every map is unchanged.)
+    expect(createHash('sha256').update(out.join('\n')).digest('hex')).toBe('9b9e0e0f837ad51cf31d792ff3e72d31b08253bf4f940a119f7924e89464beda');
   });
 
   it('builds 11..100 players as clusters of 8-10 round their own centre, neighbouring clusters an island gap apart', () => {
