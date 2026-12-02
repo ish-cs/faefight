@@ -24,6 +24,8 @@ const DETOURS = [0.4, -0.4, 0.8, -0.8, 1.2, -1.2, 1.6, -1.6, 0.2, -0.2, 0.6, -0.
 const STEP_UP = 0.35;
 /** A bridge's end this much above its island (a sandbag across it, ffa4-pro seed 5) is hopped onto (bot think(): hop). */
 export const HOP_UP = 1.1;
+/** How far past an island's radius its rim still counts as that island for a walk (the body hangs over the edge). */
+const RIM_PAD = 0.4;
 /** Don't walk off anything higher than this when there's another way (falls over ~3.3 m hurt). */
 const MAX_DROP = 3;
 /**
@@ -737,9 +739,23 @@ export class Nav {
   }
 
   /** Next waypoint toward dest, or null when no walkable route exists (no bridge yet). */
+  /** The island whose ground I stand on within RIM_PAD of its rim (outside nodeAt's inset), else -1. */
+  private rimNode(me: Vec3): number {
+    const y = this.view.groundAt(me.x, me.z);
+    if (y === null) return -1;
+    for (const n of this.nodeList) {
+      const d = dist2D(me, n.center);
+      if (d <= n.radius + RIM_PAD && Math.abs(y - n.groundY) <= HOP_UP) return n.index;
+    }
+    return -1;
+  }
+
   routeTo(dest: Vec3): Vec3 | null {
     const me = this.view.self.pos;
-    const a = this.nodeAt(me), b = this.nodeAt(dest);
+    // On an island's own ground at its very rim (nodeAt keeps 0.1 m in from it) I'm on that island, not out on a bridge:
+    // no lane runs there, so the bridge branch found no way and every walk stood still (mixed ×120 seed 40: a PRO
+    // knocked to 21.91 m of a 22 m island stood 482 s at @8's rim under every goal).
+    const a = this.nodeAt(me) >= 0 ? this.nodeAt(me) : this.rimNode(me), b = this.nodeAt(dest);
     if (a >= 0 && a === b) return this.within(a, me, dest);
     let l: Lane | null;
     let sTarget: number;
