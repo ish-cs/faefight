@@ -172,7 +172,8 @@ export class Boats {
   constructor(map: IslandLayout[]) {
     this.root.name = 'boats';
     const rng = makeRng(9091);
-    const ring = Math.hypot(map[0].center.x, map[0].center.z);
+    // many-cluster maps: out past the outermost island (not round cluster 0's ring, which is inside the map)
+    const ring = map.some((i) => i.cluster !== undefined) ? Math.max(...map.map((i) => Math.hypot(i.center.x, i.center.z))) : Math.hypot(map[0].center.x, map[0].center.z);
     const M = mats();
     const N = 6;
     for (let i = 0; i < N; i++) {
@@ -206,20 +207,23 @@ export class Boats {
 }
 
 /** Where gulls sit: harbor bollards, warehouse ridges, light masts, island rim bollards (world space). */
-export function gullPerches(map: IslandLayout[], backdrop: (isl: IslandLayout) => { hw: number; z0: number; top: number }) {
+export function gullPerches(map: IslandLayout[], backdrop: (isl: IslandLayout) => { hw: number; z0: number; top: number } | null) {
   const out: { p: THREE.Vector3; yaw: number; roof: boolean; stay?: boolean }[] = [];
   const rng = makeRng(4477);
   for (const isl of map) {
     const c = Math.cos(isl.bunker.facingYaw), s = Math.sin(isl.bunker.facingYaw);
     const W = (x: number, y: number, z: number) => new THREE.Vector3(isl.center.x + x * c + z * s, y, isl.center.z - x * s + z * c);
-    const { hw, z0, top } = backdrop(isl);
     const yaw = isl.bunker.facingYaw;
+    const bd = backdrop(isl);
+    if (bd) {
+    const { hw, z0, top } = bd;
     // quay bollards (islands.ts buildBackdrop: x = -hw + 3 + 7k at z0 + 0.6, head ≈ 0.5 m)
     for (let x = -hw + 3, k = 0; x < hw - 1; x += 7, k++) if (k % 3 === 1) out.push({ p: W(x, top + 0.46, z0 + 0.6), yaw: yaw + Math.PI + rng.rr(-0.8, 0.8), roof: false });
     // warehouse ridge (30 m long at x = -0.38 hw, z0 + 24; ridge ≈ 12 m)
     for (let k = 0; k < 4; k++) out.push({ p: W(-hw * 0.38 + rng.rr(-13, 13), top + 10 + Math.tan(0.22) * 9 + 0.12, z0 + 24), yaw: yaw + rng.rr(-0.4, 0.4) + (k % 2) * Math.PI, roof: true });
     // light-mast heads
     out.push({ p: W(-hw * 0.7, top + 18.5, z0 + 4), yaw: yaw + Math.PI, roof: true });
+    }
     // island rim bollards (islands.ts: 14 around the coping at R - 0.45)
     for (const k of [2, 9]) {
       const a = ((k + 0.5) / 14) * Math.PI * 2;

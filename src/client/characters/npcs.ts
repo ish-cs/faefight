@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { lods } from '../world/lod';
+import { CLUSTER_LOD_HIDE, CLUSTER_LOD_SHOW } from '../world/clusterLod';
 import { npcLook } from './body';
 import { lookTurn } from './npcLook';
 import { bodyLod, CHAR_LOD } from './avatar';
@@ -45,6 +46,8 @@ class Npc {
   private lod = -1;
   private body: Body;
   private skipped = 0;
+  /** The rig's pose changed since the scene-wide matrix pass last ran on it (animated, re-shown or new). */
+  private posed = true;
   readonly pos = new THREE.Vector3();
   private fwd = new THREE.Vector3();
 
@@ -56,6 +59,15 @@ class Npc {
     this.root.add(model);
     spot.matrix.decompose(this.root.position, this.root.quaternion, this.root.scale);
     this.root.updateMatrixWorld(true);
+    // Culled far away (NpcSystem.farM): skip the rig in the scene-wide matrix pass (see Avatar.buildModel). A keeper
+    // stands still, so an un-animated frame (off screen / past ACTIVE_RANGE) leaves every node's world matrix as it
+    // was: skip those too (100 players: ~25 keepers in range, ~90 nodes each, re-derived every frame for nothing).
+    const root = this.root;
+    root.updateMatrixWorld = (force?: boolean) => {
+      if (!root.visible || !(this.posed || force)) return;
+      THREE.Object3D.prototype.updateMatrixWorld.call(root, force);
+      if (!force) this.posed = false;
+    };
     this.pos.copy(this.root.position);
     this.fwd.set(0, 0, 1).applyQuaternion(this.root.quaternion).setY(0).normalize();
     const inv = new THREE.Matrix4();
@@ -94,13 +106,18 @@ class Npc {
   relod() { this.lod = -1; }
 
   /** `target` = nearest player's head position in range (null = none); `near` = someone within WAVE_RANGE. */
-  update(dt: number, t: number, camDist: number, onScreen: boolean, target: THREE.Vector3 | null, near: boolean) {
+  update(dt: number, t: number, camDist: number, onScreen: boolean, target: THREE.Vector3 | null, near: boolean, farM = Infinity) {
+    // Many-cluster maps: a keeper on a far cluster is a few pixels; hide it (hysteresis like world/clusterLod.ts).
+    const far = this.root.visible ? camDist > farM : camDist > farM - (CLUSTER_LOD_HIDE - CLUSTER_LOD_SHOW);
+    if (far) { if (this.root.visible) this.root.visible = false; this.skipped += dt; return; }
+    if (!this.root.visible) { this.root.visible = true; this.posed = true; }
     const lod = bodyLod(camDist, this.lod);
     if (lod !== this.lod) { this.lod = lod; this.body.lods.forEach((m, i) => { m.visible = i === lod; }); }
     for (const m of this.body.lods) m.castShadow = camDist < CHAR_LOD.shadowBodyM * lods.scale;
     if (!onScreen || camDist > ACTIVE_RANGE) { this.skipped += dt; return; }
     dt += this.skipped;
     this.skipped = 0;
+    this.posed = true;
 
     if (near && !this.wasNear && t >= this.waveReadyAt && this.current !== this.wave) {
       this.waveReadyAt = t + WAVE_COOLDOWN_S;
@@ -150,6 +167,8 @@ export class NpcSystem {
   private builtVersion = -1;
   private assets: CharacterAssets | null = null;
   private t = 0;
+  /** Keepers farther than this (m) are hidden: CLUSTER_LOD_HIDE on many-cluster maps (render.ts setMap), else never. */
+  farM = Infinity;
 
   constructor(private scene: THREE.Scene) {
     loadCharacters().then((a) => { this.assets = a; this.sync(); }, (err) => console.error('[npcs] rig failed to load — no shop keepers', err));
@@ -176,7 +195,7 @@ export class NpcSystem {
       const target = best ? _w.copy(best).setY(best.y + 1.6) : null;
       _sphere.center.copy(n.pos).setY(n.pos.y + 0.9);
       _sphere.radius = 1.6;
-      n.update(dt, this.t, camera.position.distanceTo(n.pos), _frustum.intersectsSphere(_sphere), target, bd < WAVE_RANGE);
+      n.update(dt, this.t, camera.position.distanceTo(n.pos), _frustum.intersectsSphere(_sphere), target, bd < WAVE_RANGE, this.farM);
     }
   }
 

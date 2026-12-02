@@ -2,11 +2,12 @@ import * as THREE from 'three/webgpu';
 import { runSteps } from './steps';
 import { overDock } from '../../sim/docks';
 import { float, luminance, max, mix, normalMap, positionWorld, smoothstep, texture, uv, vec2, vec3 } from 'three/tsl';
-import { bunkerSlitBoxes, bunkerWallBoxes, harborBackdropFrame, type IslandLayout, type MapDef, type StaticBox } from '../../sim/map';
+import { bunkerSlitBoxes, bunkerWallBoxes, centerOfCode, clusterOf, harborBackdropFrame, type IslandLayout, mapCenters, type MapDef, type StaticBox } from '../../sim/map';
+import { ClusterLod, type Disc } from './clusterLod';
 import { PROP_HALF } from '../../sim/physics';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { registerDistanceCull, SHADOW_ONLY_FIRST_LAYER, SHADOW_ONLY_LAYER, TINY_CASTER_LAYER } from './lod';
-import { buildCenter, paintedTopMaterial } from './center';
+import { buildCenter, centerDefs, paintedTopMaterial } from './center';
 import { boxUV, mat, StaticBatch } from './geo';
 import { barrierProp, containerCover, containerLite, reefer, rtg } from './mapProps';
 import { CONTAINER_COLORS, mats } from './materials';
@@ -127,7 +128,7 @@ function islandTopMaterial(R: number) {
 const ov = (surf: ReturnType<typeof islandSurface>) => texture(surf.overlay, uv());
 
 
-export type IslandsOut = { collidables: THREE.Object3D[]; root: THREE.Group };
+export type IslandsOut = { collidables: THREE.Object3D[]; root: THREE.Group; clusterLod?: ClusterLod };
 
 /** Island-local XZ footprints of island 0's built-in cover (identical on every island). */
 function coverBays(isl: IslandLayout, statics: StaticBox[]): Footprint[] {
@@ -151,9 +152,41 @@ export function buildIslands(def: MapDef, teamColors: number[], scatter?: Scatte
 }
 
 /** buildIslands in steps: yields after each island and between the big merges, so loading can paint in between. */
-export function* buildIslandsSteps(def: MapDef, teamColors: number[], scatter?: Scatter, dock?: PropLayer): Generator<void, IslandsOut> {
+/**
+ * Big ring maps (more than 8 islands): the islands that get full decoration (scatter, dock clutter, grass, pebbles):
+ * the focus island (the local player's) and DETAIL_REACH neighbours either side round the ring. The rest keep
+ * their slab, quay, bunker, stations and cover (everything gameplay needs), bare. null = every island (≤8: today).
+ */
+export const DETAIL_REACH = 5;
+export function detailIslandSet(n: number, focus: number, islands?: readonly IslandLayout[]): Set<number> | null {
+  if (n <= 8) return null;
+  // Many-cluster maps: the focus island's cluster and the clusters next to it (centres within 1.25 × the closest pair).
+  const near = islands?.length && islands[0].cluster !== undefined ? nearClusters(islands, islands[Math.min(focus, islands.length - 1)].cluster ?? 0) : null;
+  if (near) return new Set(islands!.filter((i) => near.has(i.cluster ?? 0)).map((i) => i.index));
+  const out = new Set<number>();
+  for (let d = -DETAIL_REACH; d <= DETAIL_REACH; d++) out.add((((focus + d) % n) + n) % n);
+  return out;
+}
+
+/** Clusters whose middle is within 1.25 × the closest cluster spacing of cluster `k`'s (incl. k). */
+export function nearClusters(islands: readonly IslandLayout[], k: number): Set<number> {
+  const mid = new Map<number, { x: number; z: number; n: number }>();
+  for (const i of islands) {
+    const m = mid.get(i.cluster ?? 0) ?? { x: 0, z: 0, n: 0 };
+    m.x += i.center.x; m.z += i.center.z; m.n++;
+    mid.set(i.cluster ?? 0, m);
+  }
+  const pts = [...mid].map(([c, m]) => ({ c, x: m.x / m.n, z: m.z / m.n }));
+  let gap = Infinity;
+  for (const a of pts) for (const b of pts) if (a !== b) gap = Math.min(gap, Math.hypot(a.x - b.x, a.z - b.z));
+  const me = pts.find((p) => p.c === k) ?? pts[0];
+  return new Set(pts.filter((p) => Math.hypot(p.x - me.x, p.z - me.z) <= gap * 1.25).map((p) => p.c));
+}
+
+export function* buildIslandsSteps(def: MapDef, teamColors: number[], scatter?: Scatter, dock?: PropLayer, detail: Set<number> | null = null): Generator<void, IslandsOut> {
   const map = def.islands;
   const yard = def.template === 'yard';
+  const clustered = !!def.centers;
   const root = new THREE.Group();
   root.name = 'islands';
   const collidables: THREE.Object3D[] = [];
@@ -187,9 +220,20 @@ export function* buildIslandsSteps(def: MapDef, teamColors: number[], scatter?: 
   }
   const topGeo = new THREE.CircleGeometry(R, 128).rotateX(-Math.PI / 2);
 
+  // Many-cluster maps: each cluster's static content goes into its own group + batches, so ClusterLod can swap a
+  // far cluster for a cheap stand-in. One cluster: the root and the map-wide batches above (today's scene exactly).
+  // Slabs and quay walls stay map-wide (2 draws, light): the stand-in covers the rim band the baked quay modules fill.
+  const per = Array.from({ length: clustered ? mapCenters(def).length : 1 }, (_, k) => {
+    if (!clustered) return { group: root, dress, solid, baked };
+    const group = new THREE.Group();
+    group.name = `cluster${k}`;
+    root.add(group);
+    return { group, dress: new StaticBatch({ stress: true }), solid: new StaticBatch(), baked: new StaticBatch() };
+  });
   const tops: THREE.BufferGeometry[] = [], walls: THREE.BufferGeometry[] = [];
   yield;
   for (const isl of map) {
+    const { group, dress, solid, baked } = per[clusterOf(isl)];
     const yaw = isl.bunker.facingYaw;
     const L = new THREE.Matrix4().compose(new THREE.Vector3(isl.center.x, 0, isl.center.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw), new THREE.Vector3(1, 1, 1));
     const rng = makeRng(101 + isl.index * 977);
@@ -274,27 +318,31 @@ export function* buildIslandsSteps(def: MapDef, teamColors: number[], scatter?: 
       collidables.push(proxy);
       const s = labelSprite(p.label, p.bg);
       s.position.set(pos.x, pos.y + h.y * 2 + (p.key === 'shop' ? 1.35 : 0.55), pos.z);
-      root.add(s);
+      group.add(s);
     }
 
     yield;
-    if (scatter) scatterIsland(scatter, isl);
-    if (dock) {
+    const full = !detail || detail.has(isl.index);
+    if (scatter && full) scatterIsland(scatter, isl);
+    if (dock && full) {
       // dense dock clusters (clusters.ts): low clutter on the playable disc, full clusters on the backdrop quay
       const G = L.clone().multiply(mat(0, groundY, 0));
       for (const p of islandPlacements(def, isl)) dock.place(p, G, dress);
-      const qf = quayFrame(def, isl);
-      const Q = L.clone().multiply(mat(0, qf.top, 0));
-      for (const p of quayClusters(qf, 31 + isl.index * 7919)) dock.place(p, Q, dress);
+      if (!clustered) {
+        const qf = quayFrame(def, isl);
+        const Q = L.clone().multiply(mat(0, qf.top, 0));
+        for (const p of quayClusters(qf, 31 + isl.index * 7919)) dock.place(p, Q, dress);
+      }
     }
     yield;
-    dressIslandDetail(dress, L, isl);
+    if (full) dressIslandDetail(dress, L, isl);
     yield;
+    // Many-cluster maps: no backdrop quays (they would stand in the water between clusters; the sim has no cranes).
     if (yard) {
-      buildYardBackdrop(dress, L, rng, isl, n);
+      if (!clustered) buildYardBackdrop(dress, L, rng, isl, n);
     } else {
-      buildBackdrop(dress, L, rng, isl, n, scatter);
-      dressIsland(dress, L, isl); // sand/grass-bed pebbles + harbor clutter: harbor only (the yard is bare asphalt)
+      if (!clustered) buildBackdrop(dress, L, rng, isl, n, full ? scatter : undefined);
+      if (full) dressIsland(dress, L, isl); // sand/grass-bed pebbles + harbor clutter: harbor only (the yard is bare asphalt)
     }
     yield;
   }
@@ -302,6 +350,7 @@ export function* buildIslandsSteps(def: MapDef, teamColors: number[], scatter?: 
   // built-in cover: container stacks on the player islands, concrete barriers on the center island.
   // Visual hulls fill the sim's boxes exactly; containers get an invisible exact proxy for the camera.
   def.statics.forEach((st, i) => {
+    const { dress, solid } = per[st.island >= 0 ? clusterOf(map[st.island]) : centerOfCode(st.island)] ?? per[0];
     const c = new THREE.Vector3(st.center.x, st.center.y, st.center.z), h = new THREE.Vector3(st.half.x, st.half.y, st.half.z);
     if (st.look === 'barrier') {
       barrierProp(solid, dress, new THREE.Matrix4().compose(c, new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), st.rotY), new THREE.Vector3(1, 1, 1)), h);
@@ -318,13 +367,18 @@ export function* buildIslandsSteps(def: MapDef, teamColors: number[], scatter?: 
   });
 
   yield;
-  buildCenter(def, root, dress, collidables, wallMat, QUAY_DEPTH, labelSprite);
-  if (dock) {
-    const C = mat(def.center.center.x, def.center.groundY, def.center.center.z);
-    for (const p of centerPlacements(def)) dock.place(p, C, dress);
-  }
-  if (yard) gapCranes(dress, map, groundY, def.center);
-  distantIslands(dress, map);
+  // every centre island; dock clutter only on the detailed clusters' centres
+  const nearC = clustered && detail ? new Set(map.filter((i) => detail.has(i.index)).map((i) => i.cluster ?? 0)) : null;
+  centerDefs(def).forEach((cd, k) => {
+    const P = per[k] ?? per[0];
+    buildCenter(cd, P.group, P.dress, collidables, wallMat, QUAY_DEPTH, labelSprite);
+    if (dock && (!nearC || nearC.has(k))) {
+      const C = mat(cd.center.center.x, cd.center.groundY, cd.center.center.z);
+      for (const p of centerPlacements(cd)) dock.place(p, C, P.dress);
+    }
+  });
+  if (yard && !clustered) gapCranes(dress, map, groundY, def.center);
+  distantIslands(dress, map, clustered ? Math.max(...map.map((i) => Math.hypot(i.center.x, i.center.z))) : undefined);
 
   const slabs: THREE.Mesh[] = [];
   {
@@ -339,8 +393,11 @@ export function* buildIslandsSteps(def: MapDef, teamColors: number[], scatter?: 
     slabs.push(...(rimRays.length ? [top] : [top, wall]));
   }
   yield;
-  const bunkers = solid.build(root, 'bunkers', { chunked: true });
-  baked.build(root, 'structures', { chunked: true });
+  const bunkers: THREE.Mesh[] = [];
+  for (const P of per) {
+    bunkers.push(...P.solid.build(P.group, 'bunkers', { chunked: true }));
+    P.baked.build(P.group, 'structures', { chunked: true });
+  }
   const rays = rayOnly.build(root, 'bunkerRays');
   if (rimRays.length) rays.push(new THREE.Mesh(mergeGeometries(rimRays, false)!, wallMat));
   for (const m of rays) { m.visible = false; m.castShadow = false; if (!m.parent) root.add(m); }
@@ -356,7 +413,14 @@ export function* buildIslandsSteps(def: MapDef, teamColors: number[], scatter?: 
   // The recorded bundle keeps the GPU objects it drew with (shadow map, bind groups): bundleSubmit.ts records it again
   // whenever one is replaced (live shadow resize, preset change, resolution change) — prod's black world when it didn't.
   const bundle = typeof location !== 'undefined' && location.search.includes('nobundle') ? null : new THREE.BundleGroup();
-  dress.build(root, 'dressing', { chunked: true });
+  if (clustered) {
+    // light dressing materials stay one map-wide draw each (per cluster they'd cost a draw per near cluster for little)
+    const pooled = StaticBatch.poolLight(per.map((P) => P.dress), dress, CLUSTER_DRESS_MIN_TRIS);
+    console.info(`[islands] ${per.length} clusters: ${pooled} light dressing materials pooled map-wide`);
+  }
+  for (const P of per) P.dress.build(P.group, 'dressing', { chunked: true });
+  if (clustered) dress.build(root, 'dressing', { chunked: true }); // pooled light bins + the distant hills
+  const clusterLod = clustered ? clusterStandIns(def, per.map((P) => P.group), root, wallTop) : undefined;
   if (bundle) {
     bundle.name = 'staticBundle';
     // dressing + the other static island meshes (tops, walls, bunkers, structures, backdrop): visible, never toggled,
@@ -388,8 +452,42 @@ export function* buildIslandsSteps(def: MapDef, teamColors: number[], scatter?: 
     }
     root.add(bundle);
   }
-  return { collidables, root };
+  return { collidables, root, clusterLod };
 }
+
+/**
+ * Per cluster, a cheap stand-in shown instead of its detailed group when the whole cluster is far (clusterLod.ts):
+ * each island's rim band (the hidden baked quay modules; slab + wall are map-wide and stay), the centre island as a
+ * 24-sided cylinder and the bunkers' exact wall boxes, one merged concrete mesh (the bunkers' material: no new
+ * pipeline), casting no shadow.
+ */
+function clusterStandIns(def: MapDef, groups: THREE.Group[], root: THREE.Group, wallTop: number): ClusterLod {
+  const M = mats();
+  const cs = mapCenters(def);
+  return new ClusterLod(groups.map((detail, k) => {
+    const far = new StaticBatch(), discs: Disc[] = [];
+    for (const isl of def.islands) {
+      if (clusterOf(isl) !== k) continue;
+      const { x, z } = isl.center, r = isl.radius, g = isl.groundY;
+      discs.push({ x, z, r });
+      // the map-wide slab + wall stay; the rim band above wallTop (the baked quay modules, hidden) as an open band
+      if (g > wallTop) far.add(M.concrete, new THREE.CylinderGeometry(r, r, g - wallTop, 48, 1, true), mat(x, (g + wallTop) / 2, z), 0xcfc6ae, false);
+      for (const bx of bunkerWallBoxes(isl.bunker)) far.add(M.concrete, new THREE.BoxGeometry(bx.half.x * 2, bx.half.y * 2, bx.half.z * 2), mat(bx.center.x, bx.center.y, bx.center.z, 0, bx.rotY, 0), 0xd8d2c4, false);
+    }
+    // the centre island's own top + wall live in the cluster group: a closed 24-sided stand-in
+    const c = cs[k], cg = c.groundY;
+    far.add(M.concrete, new THREE.CylinderGeometry(c.radius, c.radius, cg + QUAY_DEPTH, 24), mat(c.center.x, (cg - QUAY_DEPTH) / 2, c.center.z), 0xcfc6ae, false);
+    discs.push({ x: c.center.x, z: c.center.z, r: c.radius });
+    const g = new THREE.Group();
+    g.name = `cluster${k}:far`;
+    far.build(g, 'standIn');
+    root.add(g);
+    return { detail, far: g, discs };
+  }));
+}
+
+/** Many-cluster maps: a dressing material lighter than this per cluster (average) stays one map-wide draw. */
+const CLUSTER_DRESS_MIN_TRIS = 20_000;
 
 /** static island meshes at least this big (bounding radius, m) are drawn from the render bundle (see buildIslandsSteps) */
 const BUNDLE_MIN_R = 120;
@@ -597,10 +695,10 @@ function gapCranes(b: StaticBatch, map: IslandLayout[], groundY: number, center:
   }
 }
 
-function distantIslands(b: StaticBatch, map: IslandLayout[]) {
+function distantIslands(b: StaticBatch, map: IslandLayout[], extent?: number) {
   const M = mats();
   const rng = makeRng(4242);
-  const ring = Math.hypot(map[0].center.x, map[0].center.z);
+  const ring = extent ?? Math.hypot(map[0].center.x, map[0].center.z);
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2 + rng.rr(-0.25, 0.25);
     const d = ring + rng.rr(380, 650), s = rng.rr(55, 120), peak = s * rng.rr(0.22, 0.4);

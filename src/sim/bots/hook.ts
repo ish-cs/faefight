@@ -39,7 +39,7 @@ export function crossTo(view: BotView, P: HookParams, node: NavNode): HookIntent
   const hit = view.castHook(norm(sub(to, eye)));
   if (!hit || hit.player !== null || hit.dist < GRAPPLE.minDist || hit.point.y < view.waterY + 0.5) return null;
   if (dist2D(hit.point, node.center) > node.radius + 0.5) return null;
-  return { why: 'cross', to: hit.point, node: node.index, note: `Hooking over to ${node.index === view.map.length ? 'the center island' : `island ${node.index}`} (${Math.round(hit.dist)} m)` };
+  return { why: 'cross', to: hit.point, node: node.index, note: `Hooking over to ${node.index >= view.map.length ? 'the center island' : `island ${node.index}`} (${Math.round(hit.dist)} m)` };
 }
 
 /** Somewhere solid away from `from` to hook to (furthest of a few headings), if any. */

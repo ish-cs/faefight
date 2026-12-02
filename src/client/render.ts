@@ -8,12 +8,13 @@ import { installRenderGroupPack } from './world/renderGroupPack';
 import * as THREE from 'three/webgpu';
 import { GENERATOR_MAX_LEVEL, LIFECYCLE, PLAYER, WEAPONS } from '../sim/constants';
 import { PROP_HALF } from '../sim/physics';
-import type { IslandLayout, MapDef } from '../sim/map';
+import { mapCenters, type IslandLayout, type MapDef } from '../sim/map';
 import type { MatchEvent, PieceKind, PieceState, Snapshot, TrapRequest, TurretRequest, Vec3, WeaponKind } from '../sim/types';
 import { buildMuzzleFlash, buildWeapon } from './characters/weapons';
 import { CharacterSystem, type Motion } from './characters/avatar';
 import { revealDebug, revealIds } from './characters/revealOutline';
 import { NpcSystem } from './characters/npcs';
+import { CLUSTER_LOD_HIDE } from './world/clusterLod';
 import { GunFx } from './gunFx';
 import { PlayerTrack, RenderClock } from './interp';
 import { pieceGeometry, World } from './world';
@@ -69,6 +70,9 @@ const THUD_SURFACE: Record<WorldSurface, Surface> = {
 const GPU_TIMING = typeof location !== 'undefined' && new URLSearchParams(location.search).get('gputime') === '1';
 
 type Fx = { mesh: THREE.Mesh; mat: THREE.MeshBasicNodeMaterial; born: number; life: number; grow?: number };
+
+/** Cluster maps: enemies farther than this (m, unzoomed) are drawn as stand-ins; your own cluster is within it. */
+const FAR_PLAYER_M = 150;
 
 export class Renderer {
   readonly scene = new THREE.Scene();
@@ -260,12 +264,17 @@ export class Renderer {
   async setMap(def: MapDef, humanId: number, onStep?: () => void) {
     this.map = def.islands;
     this.bodyFx.setMap(def.islands);
+    // Past 10 players (cluster maps): enemies beyond FAR_PLAYER_M are stand-in figures (characters/avatar.ts farM).
+    this.characters.farM = def.islands.length > 10 ? FAR_PLAYER_M : Infinity;
+    this.npcs.farM = def.islands.length > 10 ? CLUSTER_LOD_HIDE : Infinity; // shop keepers on far clusters: hidden
+    this.lootView.farM = def.islands.length > 10 ? FAR_PLAYER_M : Infinity; // dropped bags past the stand-in range: hidden
     this.humanId = humanId;
     setIslandPalette(def.colors);
+    this.world.detailFocus = Math.max(0, Math.min(def.islands.length - 1, humanId - 1));
     await this.world.setMapAsync(def, def.islands.map((isl) => islandColor(isl.index)), onStep);
     this.npcs.sync(); // keepers registered by the map art (before the loading warm-up compiles the scene)
     const map = def.islands;
-    this.storm.setMap(map, def.center);
+    this.storm.setMap(map, mapCenters(def));
     this.beacons.setMap(map, islandColor);
     this.dayNight.setCycle(def.settings?.suddenDeathSec ?? LIFECYCLE.suddenDeathAt);
     this.gunFx.warmUp([this.boomMat]);

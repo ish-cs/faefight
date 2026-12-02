@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { boxesOverlap, laneWidth, liftPast, MIN_LANE, type Box } from '../../src/client/ui/hudLayout';
+import { boxesOverlap, columnFloor, laneWidth, liftPast, MIN_LANE, type Box } from '../../src/client/ui/hudLayout';
 
 // Bottom-up coordinates: b / t are distances from the bottom edge of the window.
 const vitals: Box = { l: 16, r: 340, b: 16, t: 120 };
@@ -35,5 +35,13 @@ describe('hudLayout placement', () => {
 
   it('MIN_LANE stays readable', () => {
     expect(MIN_LANE).toBeGreaterThanOrEqual(280);
+  });
+
+  it('top-right column stops above a lifted hotbar it spans, ignores one beside it', () => {
+    // 1024x768 HUD 1.25 spectating (100p r10): bar [304..720] lifted to b 185..282; column [704..1012].
+    const bar: Box = { l: 304, r: 720, b: 185, t: 282 };
+    expect(columnFloor({ l: 704, r: 1012, b: 200, t: 752 }, [bar])).toBe(290);
+    expect(columnFloor({ l: 760, r: 1012, b: 200, t: 752 }, [bar])).toBe(0);
+    expect(columnFloor({ l: 704, r: 1012, b: 200, t: 752 }, [])).toBe(0);
   });
 });

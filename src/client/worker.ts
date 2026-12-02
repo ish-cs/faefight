@@ -9,6 +9,7 @@ import { MoveQueue } from './moveQueue';
 import { Recorder } from '../sim/replay/recorder';
 import { isRecordingLink, metaOf, type ReplayKind, type ReplayOp } from '../sim/replay/format';
 import type { FromWorker, ToWorker } from './protocol';
+import { PieceDiff } from './samePieces';
 import { BRAIN_HZ, type BrainDigest } from '../sim/bots/introspect';
 import { loadMatch, packMatch } from '../net/matchCheckpoint';
 import { gunzip } from '../net/checkpoint';
@@ -99,6 +100,8 @@ function pushInput(playerId: number, input: PlayerInput, cmds?: MoveCmd[]) {
   if (cmds?.length) moveQueues.get(playerId)?.push(cmds);
 }
 
+const pieceDiff = new PieceDiff();
+
 function step() {
   if (!match) return;
   const tickInputs = new Map<number, PlayerInput>();
@@ -112,7 +115,7 @@ function step() {
   }
   const snap = runTick(tickInputs, moves);
   lastTick = snap.tick;
-  post({ type: 'snapshot', snap });
+  post({ type: 'snapshot', ...pieceDiff.pack(snap) });
   postBrains();
   shadowSearch.step(match, snap, brainWatch);
 }

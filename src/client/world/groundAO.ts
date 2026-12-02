@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { attribute, float, length, max, min, renderGroup, smoothstep, uniform, vec2, vec3 } from 'three/tsl';
-import { bunkerWallBoxes, type MapDef } from '../../sim/map';
+import { bunkerWallBoxes, mapCenters, type MapDef } from '../../sim/map';
 import { CENTER_PROP_HALF, centerPropYaw, PROP_HALF } from '../../sim/physics';
 
 /**
@@ -32,8 +32,7 @@ export function groundFootprints(def: MapDef): Footprint[] {
       box({ x: p.x, y: p.y + h.y, z: p.z }, h, isl.bunker.facingYaw, 0.45);
     }
   }
-  const c = def.center;
-  for (const key of ['goldGen', 'supplyGen', 'potionShop'] as const) {
+  for (const c of mapCenters(def)) for (const key of ['goldGen', 'supplyGen', 'potionShop'] as const) {
     const p = c[key], h = CENTER_PROP_HALF[key];
     box({ x: p.x, y: p.y + h.y, z: p.z }, h, centerPropYaw(p, c.center), 0.45);
   }

@@ -146,9 +146,28 @@ export class SkyLighting {
     return mix(float(1), float(0.3), inside);
   }
 
+  /** All bunkers; more than the 8 slots (big maps): the 8 nearest the camera take them (followInteriors). */
+  private allInteriors: IslandLayout[] = [];
+  private interiorAt = { x: 1e9, z: 1e9 };
   setInteriors(map: IslandLayout[]) {
-    if (map.length > this.interiors.length) console.warn(`[world/sky] ${map.length} bunkers, interior AO covers only ${this.interiors.length}`);
-    map.slice(0, this.interiors.length).forEach((isl, i) => this.interiors[i].value.set(isl.bunker.center.x, isl.groundY, isl.bunker.center.z, isl.bunker.facingYaw));
+    this.allInteriors = map;
+    this.interiorAt = { x: 1e9, z: 1e9 };
+    this.fillInteriors(map.slice(0, this.interiors.length));
+  }
+  private fillInteriors(list: IslandLayout[]) {
+    this.interiors.forEach((u, i) => {
+      const isl = list[i];
+      if (isl) u.value.set(isl.bunker.center.x, isl.groundY, isl.bunker.center.z, isl.bunker.facingYaw);
+      else u.value.set(1e6, 0, 1e6, 0);
+    });
+  }
+  /** Big maps: give the interior-AO slots to the bunkers nearest (x, z); re-sorted after the camera moves 10 m. */
+  followInteriors(x: number, z: number) {
+    if (this.allInteriors.length <= this.interiors.length) return;
+    if (Math.hypot(x - this.interiorAt.x, z - this.interiorAt.z) < 10) return;
+    this.interiorAt = { x, z };
+    const d = (i: IslandLayout) => (i.bunker.center.x - x) ** 2 + (i.bunker.center.z - z) ** 2;
+    this.fillInteriors([...this.allInteriors].sort((a, b) => d(a) - d(b)).slice(0, this.interiors.length));
   }
 
   setQuality(q: Quality) {

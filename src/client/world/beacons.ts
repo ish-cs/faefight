@@ -4,7 +4,7 @@ import {
   positionWorld, pow, sin, smoothstep, step, time, uniform, uv, vec2, vec3,
 } from 'three/tsl';
 import { MAP } from '../../sim/constants';
-import type { IslandLayout } from '../../sim/map';
+import { MAX_MAP_PLAYERS, type IslandLayout } from '../../sim/map';
 import type { Snapshot } from '../../sim/types';
 import { playSfx } from '../audio/api';
 import { BeaconStates } from './beaconState';
@@ -21,7 +21,8 @@ const MIN_ANGULAR = 0.007;
 /** WebGPURenderer tone-maps unlit materials: pre-boost so the beam glows at night. By day a big boost would
  *  tone-map to white, so it drops to DAY_BOOST and the beam paints over the sky instead (`cover`). */
 const BOOST = 2.4, DAY_BOOST = 1.1;
-const MAX = 16;
+/** One beam per island, up to the biggest map (one instanced draw, so 100 cost about what 16 did). */
+const MAX = MAX_MAP_PLAYERS;
 /** ?nobeacons: perf A/B (tests/visual/perfMatch.mjs --query=nobeacons). */
 const NO_BEACONS = perfOff('nobeacons');
 

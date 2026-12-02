@@ -1,6 +1,7 @@
 import { WEAPONS } from '../../sim/constants';
 import { isGunItem } from '../../sim/hotbar';
-import type { IslandLayout } from '../../sim/map';
+import { clusterOf, type IslandLayout } from '../../sim/map';
+import { localStorm } from '../../sim/storm';
 import type { PlayerState, PlayerStats, ShopItem, Snapshot } from '../../sim/types';
 import { islandColor } from '../colors';
 import { ICONS, type IconKind } from '../icons';
@@ -108,7 +109,14 @@ class Compass {
       this.place(m, d < 4 ? null : barX(relAngle(yawToward(me, p), yaw), SPAN, this.halfW));
       if (m.x != null && m.label) labelled.push({ m, d });
     };
+    // Cluster maps (past 10 islands): only the islands of the cluster you're in (the nearest island's) get a marker,
+    // so the bar stays readable; owners looked up once, not per island.
+    const owners = new Map<number, Snapshot['players'][number]>();
+    for (const p of snap.players) if (!owners.has(p.island)) owners.set(p.island, p);
+    let near: IslandLayout | null = null;
+    if (map.length > 10) for (const isl of map) if (!near || Math.hypot(isl.center.x - me.x, isl.center.z - me.z) < Math.hypot(near.center.x - me.x, near.center.z - me.z)) near = isl;
     for (const isl of map) {
+      if (near && clusterOf(isl) !== clusterOf(near) && isl.index !== myIsland) { const old = this.markers.get(`isl${isl.index}`); if (old) this.place(old, null); continue; }
       if (isl.index === myIsland) {
         const home = this.marker('home', 'home', 'Home');
         // Doorways being blocked: the home marker pulses red until they're clear.
@@ -116,7 +124,7 @@ class Compass {
         at('home', isl.bunker.center);
         continue;
       }
-      const owner = snap.players.find((p) => p.island === isl.index);
+      const owner = owners.get(isl.index);
       if (!owner) continue; // centre island (no owner): marked below
       const key = `isl${isl.index}`;
       const m = this.marker(key, 'island', '');
@@ -162,7 +170,7 @@ class Compass {
     for (const isl of map) if (!owned.has(isl.index) && isl.index !== myIsland) { this.marker(`mid${isl.index}`, 'island center', 'Center'); at(`mid${isl.index}`, isl.center); }
     (snap.potionShops ?? []).forEach((sh, i) => { this.marker(`pot${i}`, 'potion', 'Potions'); at(`pot${i}`, sh.pos); });
     // Sudden-death storm: a marker toward the ring's centre with the distance to its edge (to safety when outside).
-    const st = snap.storm;
+    const st = snap.storm && localStorm(snap.storm, me.x, me.z);
     if (st) {
       const m = this.marker('storm', 'storm', '');
       const edge = Math.hypot(me.x - st.x, me.z - st.z) - st.r;

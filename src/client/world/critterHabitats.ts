@@ -3,7 +3,7 @@
  * Positions follow the art: island decor (decor.ts, island-local), the harbor backdrop quays (islands.ts
  * backdropFrame / buildBackdrop / buildBeach), container cover (MapDef.statics) and cosmetic props.
  */
-import type { MapDef } from '../../sim/map';
+import { mapCenters, type MapDef } from '../../sim/map';
 import { BACKDROP_DECOR, ISLAND_DECOR } from './decor';
 
 /** Vertical wall panel: bottom-left corner = the anchor's (x, y, z), horizontal unit (ux, uz), outward normal (nx, nz), w × h m. */
@@ -96,6 +96,7 @@ export function buildHabitats(def: MapDef, perches: PerchIn[] = []): Habitats {
     // dogs, pigeons: the open back half of the deck
     H.quay.push(W(-10, gy, 9, 4), W(10, gy, 9, 4), W(0, gy, -6, 3));
 
+    if (def.centers) continue; // many-cluster maps: no backdrop quays (islands.ts)
     const f = backdropFrameOf(isl, n);
     backs.push({ cx: isl.center.x, cz: isl.center.z, yaw, hw: f.hw, z0: f.z0 });
     if (!harbor) continue;
@@ -125,9 +126,8 @@ export function buildHabitats(def: MapDef, perches: PerchIn[] = []): Habitats {
     for (let x = -hw + 3, k = 0; x < hw - 1; x += 7, k++) if (k % 2 === 0) H.piling.push(W(x, top + 0.5, z0 + 0.6, 0, Math.PI));
   }
 
-  // center island
-  {
-    const cc = def.center;
+  // center island(s)
+  for (const cc of mapCenters(def)) {
     rim(cc.center.x, cc.center.z, cc.radius, cc.groundY);
     H.quay.push(A(cc.center.x, cc.groundY, cc.center.z, cc.radius * 0.5));
     // the open deck around the stalls: pigeons and gulls pick at scraps, so the neutral island isn't just rim rats
@@ -162,7 +162,7 @@ export function buildHabitats(def: MapDef, perches: PerchIn[] = []): Habitats {
     if (k.kind === 'palm') H.palm.push(A(k.pos.x, k.pos.y + 6, k.pos.z, 1));
   }
 
-  const discs = [...def.islands.map((i) => ({ x: i.center.x, z: i.center.z, r: i.radius, y: i.groundY })), { x: def.center.center.x, z: def.center.center.z, r: def.center.radius, y: def.center.groundY }];
+  const discs = [...def.islands.map((i) => ({ x: i.center.x, z: i.center.z, r: i.radius, y: i.groundY })), ...mapCenters(def).map((c) => ({ x: c.center.x, z: c.center.z, r: c.radius, y: c.groundY }))];
   const tops = def.islands.map((i) => backdropFrameOf(i, n).top);
   H.land = (x, z) => {
     for (const d of discs) if ((x - d.x) ** 2 + (z - d.z) ** 2 < (d.r + 1) ** 2) return true;

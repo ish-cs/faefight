@@ -72,6 +72,7 @@ export function resolveColors(picks: (number | null | undefined)[]): number[] {
     if (c !== null) return c;
     while (used.has(next)) next++;
     used.add(next);
-    return next % COLOR_COUNT;
+    // Past the lobby palette (more than 8 players): an index into the client's generated colours (colors.ts), unique.
+    return next;
   });
 }
